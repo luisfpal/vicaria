@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { nativeUpdater, semverGt, checkAndroidRelease, type Found, type NativeDeps } from "../src/ui/nativeupdate";
+import { nativeUpdater, semverGt, checkAndroidRelease, type Found, type NativeDeps, type DownloadEvent } from "../src/ui/nativeupdate";
 
 function rig(over: Partial<NativeDeps> = {}, found: Found | null = null) {
   const log: string[] = [];
@@ -12,11 +12,21 @@ function rig(over: Partial<NativeDeps> = {}, found: Found | null = null) {
     whenIdle: f => { idle.push(f); },
     offer: (v, install) => { log.push(`offer ${v}`); idle.push(install); },
     failed: (v, why) => log.push(`failed ${v}: ${why}`),
+    checkFailed: why => log.push(`checkFailed: ${why}`),
     ...over,
   };
   return { log, idle, deps, setBusy: (b: boolean) => { busy = b; } };
 }
-const upd = (log: string[], fail?: string): Found => ({ version: "0.9.2", downloadAndInstall: async () => { if (fail) throw new Error(fail); log.push("install"); } });
+const upd = (log: string[], fail?: string): Found => ({
+  version: "0.9.2",
+  downloadAndInstall: async (onEvent?: (ev: DownloadEvent) => void) => {
+    onEvent?.({ event: "Started", data: { contentLength: 100 } });
+    onEvent?.({ event: "Progress", data: { chunkLength: 50 } });
+    if (fail) throw new Error(fail);
+    onEvent?.({ event: "Finished" });
+    log.push("install");
+  },
+});
 
 describe("desktop updates", () => {
   it("installs at once at launch when nothing is busy, then restarts", async () => {
@@ -28,9 +38,27 @@ describe("desktop updates", () => {
     const r = rig(); const u = upd(r.log); r.deps.check = async () => u;
     const n = nativeUpdater(r.deps);
     await n.run(false); await n.run(false);
-    expect(r.log).toEqual(["offer 0.9.2"]); // the same version is offered once
+    expect(r.log).toEqual(["offer 0.9.2"]); // background poll offers the same version once
     r.idle[0](); r.idle[1]?.(); await new Promise(x => setTimeout(x));
     expect(r.log).toEqual(["offer 0.9.2", "install", "relaunch"]);
+  });
+  it("manual Check for updates installs immediately when idle and reports progress", async () => {
+    const pcts: number[] = [];
+    const r = rig({ progress: (_v, p) => pcts.push(p), installing: v => r.log.push(`installing ${v}`) });
+    const u = upd(r.log); r.deps.check = async () => u;
+    const n = nativeUpdater(r.deps);
+    await n.run(false); // background offer first
+    expect(r.log).toEqual(["offer 0.9.2"]);
+    await n.run(false, true); // explicit manual check in Settings installs immediately
+    await Promise.resolve(); await new Promise(x => setTimeout(x));
+    expect(pcts).toEqual([0, 50]);
+    expect(r.log).toEqual(["offer 0.9.2", "installing 0.9.2", "install", "installing 0.9.2", "relaunch"]);
+  });
+  it("manual Check for updates surfaces network or signature errors instead of saying up to date", async () => {
+    const r = rig({ check: async () => { throw new Error("network down"); } });
+    const found = await nativeUpdater(r.deps).run(false, true);
+    expect(found).toBe(false);
+    expect(r.log).toEqual(["checkFailed: network down"]);
   });
   it("at launch with open work it offers, and never restarts over that work", async () => {
     const r = rig(); const u = upd(r.log); r.deps.check = async () => u; r.setBusy(true);
@@ -42,7 +70,7 @@ describe("desktop updates", () => {
     await nativeUpdater(r.deps).run(true); await new Promise(x => setTimeout(x));
     expect(r.log).toEqual(["failed 0.9.2: signature refused"]);
   });
-  it("does nothing with no update or no connection", async () => {
+  it("does nothing silently on background check with no update or no connection", async () => {
     const r = rig(); await nativeUpdater(r.deps).run(true);
     const r2 = rig({ check: async () => { throw new Error("offline"); } }); await nativeUpdater(r2.deps).run(true);
     expect(r.log).toEqual([]); expect(r2.log).toEqual([]);
@@ -51,29 +79,34 @@ describe("desktop updates", () => {
 
 describe("Android APK release check", () => {
   it("compares semantic versions accurately", () => {
-    expect(semverGt("1.1.0", "1.0.1")).toBe(true);
-    expect(semverGt("v1.1.0", "1.0.1")).toBe(true);
+    expect(semverGt("1.2.0", "1.0.1")).toBe(true);
+    expect(semverGt("v1.2.0", "1.0.1")).toBe(true);
     expect(semverGt("1.0.1", "1.0.1")).toBe(false);
     expect(semverGt("1.0.0", "1.0.1")).toBe(false);
     expect(semverGt("2.0.0", "1.9.9")).toBe(true);
   });
 
-  it("finds the signed Android APK asset when a newer stable release is published", async () => {
+  it("finds the signed Android APK asset (versioned or stable name) when a newer release is published", async () => {
     const fakeFetch = (async () => ({
       ok: true,
       json: async () => ({
-        tag_name: "v1.1.0",
+        tag_name: "v1.2.0",
         draft: false,
         prerelease: false,
         assets: [
-          { name: "Vicaria_1.1.0_aarch64.dmg", browser_download_url: "https://dl.test/mac.dmg" },
-          { name: "Vicaria_1.1.0_android.apk", browser_download_url: "https://dl.test/Vicaria_1.1.0_android.apk" },
+          { name: "Vicaria_1.2.0_aarch64.dmg", browser_download_url: "https://dl.test/mac.dmg" },
+          { name: "Vicaria-Android.apk", browser_download_url: "https://dl.test/Vicaria-Android.apk" },
         ],
       }),
     })) as unknown as typeof fetch;
 
     const found = await checkAndroidRelease("1.0.1", fakeFetch);
-    expect(found).toEqual({ version: "1.1.0", url: "https://dl.test/Vicaria_1.1.0_android.apk" });
-    expect(await checkAndroidRelease("1.1.0", fakeFetch)).toBeNull();
+    expect(found).toEqual({ version: "1.2.0", url: "https://dl.test/Vicaria-Android.apk" });
+    expect(await checkAndroidRelease("1.2.0", fakeFetch)).toBeNull();
+  });
+
+  it("throws on HTTP failure so manual checks surface the error", async () => {
+    const badFetch = (async () => ({ ok: false, status: 503 })) as unknown as typeof fetch;
+    await expect(checkAndroidRelease("1.0.1", badFetch)).rejects.toThrow("HTTP 503");
   });
 });

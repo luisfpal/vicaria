@@ -23,7 +23,7 @@ function iosInstallGate(): boolean {
     ? (es
       ? "<ol style='text-align:left;max-width:22rem;margin:1.2rem auto;line-height:1.6'><li>Toca el botón <b>Compartir</b> en Safari.</li><li>Elige <b>Añadir a pantalla de inicio</b>.</li><li>Abre Vicaria desde tu pantalla de inicio.</li></ol>"
       : "<ol style='text-align:left;max-width:22rem;margin:1.2rem auto;line-height:1.6'><li>Tap the <b>Share</b> button in Safari.</li><li>Choose <b>Add to Home Screen</b>.</li><li>Open Vicaria from your Home Screen.</li></ol>")
-    : `<p style="color:var(--muted);max-width:26rem;margin:1rem auto 1.5rem">${es ? "Vicaria funciona como app local en Mac, Linux, Android, iPad y iPhone. Descarga la app para tu dispositivo." : "Vicaria runs as a local app on Mac, Linux, Android, iPad and iPhone. Download the app for your device."}</p><p><a class="btn" href="https://luisfpal.github.io/vicaria/">${es ? "Ir a descargas" : "Go to downloads"}</a></p>`;
+    : `<p style="color:var(--muted);max-width:26rem;margin:1rem auto 1.5rem">${es ? "Vicaria funciona como app local en Mac, Linux y Android. Descarga la app para tu dispositivo." : "Vicaria runs as a local app on Mac, Linux, and Android. Download the app for your device."}</p><p><a class="btn" href="https://github.com/luisfpal/vicaria#download">${es ? "Ir a descargas" : "Go to downloads"}</a></p>`;
   root.innerHTML = `<main style="max-width:32rem;margin:0 auto;padding:4rem 1.5rem;text-align:center"><h1 style="font-family:var(--serif);margin:0 0 .5rem">${title}</h1>${body}</main>`;
   return true;
 }

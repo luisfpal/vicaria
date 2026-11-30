@@ -8,7 +8,7 @@
   <description>
     <p>Vicaria is a fast, local-first EPUB and PDF reader with highlights, notes, semantic diagrams, on-device neural voices, multilingual dictation, and private device-to-device sync. No account and no cloud lock-in.</p>
   </description>
-  <url type="homepage">https://luisfpal.github.io/vicaria/</url>
+  <url type="homepage">https://github.com/luisfpal/vicaria</url>
   <url type="bugtracker">https://github.com/luisfpal/vicaria/issues</url>
   <url type="vcs-browser">https://github.com/luisfpal/vicaria</url>
   <launchable type="desktop-id">io.github.luisfpal.vicaria.desktop</launchable>

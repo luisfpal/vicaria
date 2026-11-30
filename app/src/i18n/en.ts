@@ -417,6 +417,8 @@ export const en = {
   "updates.download": "Download",
   "updates.updateNow": "Update",
   "updates.downloading": "Downloading Vicaria {version}… {pct}%",
+  "updates.installing": "Installing Vicaria {version} and restarting…",
+  "updates.checkFailed": "Could not check for updates. Check your connection and try again.",
   "updates.allowInstall": "Allow installs from Vicaria once, then press Back to finish updating.",
   "updates.installReady": "Opening installer for Vicaria {version}…",
   "updates.ready": "A new version of Vicaria is ready.",

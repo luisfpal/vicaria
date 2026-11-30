@@ -1,8 +1,31 @@
-<p align="center"><img src="docs/media/icon.png" width="96" height="96" alt=""></p>
+<p align="center"><img src="docs/media/icon.png" width="96" height="96" alt="Vicaria logo"></p>
 
-# Vicaria
+<h1 align="center">Vicaria</h1>
 
-**Read a book, ask it anything, keep what it taught you.**
+<p align="center"><strong>Read a book, ask it anything, keep what it taught you.</strong></p>
+
+<p align="center">
+  <a href="https://github.com/luisfpal/vicaria/releases/latest/download/Vicaria-Mac-AppleSilicon.dmg">
+    <img src="https://img.shields.io/badge/Download_for_Mac-Apple_Silicon-0ea5e9?style=for-the-badge&logo=apple&logoColor=white&labelColor=0b0d14" alt="Download for Mac (Apple Silicon)">
+  </a>
+  <a href="https://github.com/luisfpal/vicaria/releases/latest/download/Vicaria-Android.apk">
+    <img src="https://img.shields.io/badge/Download_for_Android-APK-0ea5e9?style=for-the-badge&logo=android&logoColor=white&labelColor=0b0d14" alt="Download for Android (APK)">
+  </a>
+  <a href="https://github.com/luisfpal/vicaria/releases/latest/download/Vicaria-Linux.AppImage">
+    <img src="https://img.shields.io/badge/Download_for_Linux-AppImage-0ea5e9?style=for-the-badge&logo=linux&logoColor=white&labelColor=0b0d14" alt="Download for Linux (AppImage)">
+  </a>
+</p>
+
+<p align="center">
+  Direct downloads:
+  <a href="https://github.com/luisfpal/vicaria/releases/latest/download/Vicaria-Mac-Intel.dmg">Mac Intel (.dmg)</a> ·
+  <a href="https://github.com/luisfpal/vicaria/releases/latest/download/Vicaria-Linux.deb">Ubuntu / Debian (.deb)</a> ·
+  <a href="https://github.com/luisfpal/vicaria/releases/latest">All releases</a>
+</p>
+
+<p align="center">
+  <sub>Free and open source (AGPL-3.0). Native offline apps for Mac, Android, and Linux. No account, no ads, no server of ours. Updates install inside the app.</sub>
+</p>
 
 <p align="center">
   <picture>
@@ -10,10 +33,6 @@
     <img src="docs/media/ask-desktop-light.jpg" alt="Vicaria open on Meditations: highlighted passages, and an answer that cites the passages it came from" width="880">
   </picture>
 </p>
-
-[**Download for your device**](https://luisfpal.github.io/vicaria/) · [**Android APK**](https://github.com/luisfpal/vicaria/releases/latest) · [**Mac and Linux**](https://luisfpal.github.io/vicaria/)
-
-Free and open source (AGPL-3.0). Local apps for Mac, Linux, Android, iPad and iPhone. No account, no ads, no server of ours.
 
 ## What it does
 
@@ -54,15 +73,23 @@ Free and open source (AGPL-3.0). Local apps for Mac, Linux, Android, iPad and iP
 
 <sub>Screenshots show a 29-book demo library from Standard Ebooks with real DeepSeek answers. Rebuild it with `app/e2e/demo-seed.mjs`; see `docs/media/demo-state/README.md`.</sub>
 
-## Install
+## Download
 
-| Where | How |
-|---|---|
-| Mac and Linux | `curl -fsSL https://luisfpal.github.io/vicaria/install.sh \| sh`, or pick a download on the [download page](https://luisfpal.github.io/vicaria/). |
-| Android | Download the APK from [Releases](https://github.com/luisfpal/vicaria/releases/latest) (or the [download page](https://luisfpal.github.io/vicaria/?for=android)). Install once; future updates download and install right inside Vicaria (**Settings > Check for updates**, or automatically on launch). |
-| iPad and iPhone | Open [the installer page](https://luisfpal.github.io/vicaria/ios/) in Safari, tap **Share**, then **Add to Home Screen**. Vicaria runs locally as its own app once added. |
+| Device | Direct download | Updates |
+|---|---|---|
+| **Mac (Apple Silicon)** | [Vicaria-Mac-AppleSilicon.dmg](https://github.com/luisfpal/vicaria/releases/latest/download/Vicaria-Mac-AppleSilicon.dmg) | Automatic inside the app (signed) |
+| **Mac (Intel)** | [Vicaria-Mac-Intel.dmg](https://github.com/luisfpal/vicaria/releases/latest/download/Vicaria-Mac-Intel.dmg) | Automatic inside the app (signed) |
+| **Android** | [Vicaria-Android.apk](https://github.com/luisfpal/vicaria/releases/latest/download/Vicaria-Android.apk) | Inside the app (**Settings > Check for updates** or on launch) |
+| **Linux (AppImage)** | [Vicaria-Linux.AppImage](https://github.com/luisfpal/vicaria/releases/latest/download/Vicaria-Linux.AppImage) | Automatic inside the app (signed) |
+| **Linux (Debian / Ubuntu)** | [Vicaria-Linux.deb](https://github.com/luisfpal/vicaria/releases/latest/download/Vicaria-Linux.deb) | Download new `.deb` or switch to AppImage |
 
-The Mac app is ad-hoc signed (no Apple Developer account), so the Terminal line above opens it without a Gatekeeper warning. The Linux AppImage needs FUSE 2 (`sudo apt install libfuse2t64` on Ubuntu 24.04 and later). Desktop apps verify signed updates on launch and every six hours.
+**Fastest Mac and Linux install (no Gatekeeper prompt on Mac):**
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/luisfpal/vicaria/main/scripts/install.sh | sh
+```
+
+The Mac app is ad-hoc signed (no Apple Developer account), so the Terminal line above opens it without a Gatekeeper warning. With the `.dmg`, open **System Settings > Privacy & Security** and choose **Open Anyway** once. On Ubuntu 24.04 and later, the AppImage needs FUSE 2 (`sudo apt install libfuse2t64`). On Android, your browser asks once to allow installing the APK; after that, future updates download and open the installer directly inside Vicaria.
 
 ## Books and articles
 
@@ -70,7 +97,7 @@ A classic is ready on your shelf the first time you open Vicaria. **Discover** s
 
 ## AI
 
-Reading, highlights, daily review, offline articles, listening, and sync all work with no AI key.
+Reading, highlights, daily review, offline articles, listening, and sync work with no AI key.
 
 When you want to ask a book or write custom lessons, open **Settings**:
 
@@ -85,7 +112,7 @@ Tap **Sync** in Settings, then point your other device's camera at the QR code. 
 
 ## Privacy and security
 
-Your books, notes, and keys stay on your devices. The GitHub Pages site only serves static files. AI requests go directly to the provider you chose, sending only the passages needed for your question.
+Your books, notes, and keys stay on your devices. AI requests go directly to the provider you chose, sending only the passages needed for your question.
 
 Untrusted EPUBs and PDFs downloaded from external archives are checked before opening: zip bombs are rejected, scripts and inline handlers are stripped, embedded SVGs and fixed-layout pages are locked down with a strict Content-Security-Policy, and remote tracking pixels are blocked. See the Privacy page inside Settings for the full list of network calls.
 

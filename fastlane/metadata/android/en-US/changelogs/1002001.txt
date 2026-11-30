@@ -1,0 +1,3 @@
+- Unified futuristic obsidian and electric AI blue 5-dot lattice icon across the app, launcher, and quote cards.
+- Improved in-app updates: tapping Check for updates in Settings downloads and launches the update directly with live progress and clear error reporting.
+- One-click direct downloads on GitHub Releases.

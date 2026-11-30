@@ -32,7 +32,7 @@ export function shareUrls(p: SharePayload): { x: string; whatsapp: string; teleg
   return {
     x: `https://x.com/intent/tweet?text=${encodeURIComponent(shortForX)}`,
     whatsapp: `https://wa.me/?text=${encodeURIComponent(full)}`,
-    telegram: `https://t.me/share/url?url=${encodeURIComponent("https://luisfpal.github.io/vicaria/")}&text=${encodeURIComponent(full)}`,
+    telegram: `https://t.me/share/url?url=${encodeURIComponent("https://github.com/luisfpal/vicaria")}&text=${encodeURIComponent(full)}`,
   };
 }
 

@@ -7,9 +7,9 @@ import { toast } from "./state";
 import { t } from "../core/i18n";
 
 const PALETTES: Record<CardTheme, { bg1: string; bg2: string; ink: string; muted: string; accent: string; ember: string; line: string }> = {
-  obsidian: { bg1: "#14161c", bg2: "#0b0c10", ink: "#f3f0e8", muted: "#9aa0ab", accent: "#5ce1e6", ember: "#ff6b3d", line: "rgba(255,255,255,0.12)" },
-  paper: { bg1: "#f9f5ec", bg2: "#efe7d6", ink: "#1c1915", muted: "#6b6358", accent: "#a34a28", ember: "#d95b26", line: "rgba(28,25,21,0.12)" },
-  ink: { bg1: "#ffffff", bg2: "#f5f6f8", ink: "#111318", muted: "#5c6270", accent: "#0f766e", ember: "#e04f26", line: "rgba(17,19,24,0.10)" },
+  obsidian: { bg1: "#141822", bg2: "#080a10", ink: "#f3f5f8", muted: "#94a3b8", accent: "#cbd5e1", ember: "#38bdf8", line: "rgba(255,255,255,0.12)" },
+  paper: { bg1: "#f9f5ec", bg2: "#efe7d6", ink: "#1c1915", muted: "#6b6358", accent: "#334155", ember: "#0284c7", line: "rgba(28,25,21,0.12)" },
+  ink: { bg1: "#ffffff", bg2: "#f5f7fa", ink: "#111318", muted: "#5c6270", accent: "#334155", ember: "#0ea5e9", line: "rgba(17,19,24,0.10)" },
 };
 
 export function drawQuoteCard(canvas: HTMLCanvasElement, payload: SharePayload, theme: CardTheme) {

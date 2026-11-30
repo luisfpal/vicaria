@@ -1,22 +1,21 @@
-# Free distribution channels for Vicaria
+# Distribution channels for Vicaria
 
-Vicaria ships directly from GitHub Releases and supports free, open distribution platforms across every desktop and mobile OS.
+Vicaria ships directly from GitHub Releases with stable one-click download URLs and in-app updates across Mac, Linux, and Android.
 
-## Already automated on every `v*` tag
+## Automated on every `v*` tag
 
-- **GitHub Releases + Desktop Auto-Updater:** Pushing a `vX.Y.Z` tag builds macOS (Apple Silicon & Intel `.dmg` + `.app.tar.gz`), Linux (`.AppImage` + `.deb`), Android (signed `.apk`), and `latest.json`.
-- **GitHub Pages (`https://luisfpal.github.io/vicaria/`):** Serves the download page, one-line Mac `install.sh`, Obtainium import file (`obtainium.json`), and the iPad/iPhone Home-Screen app at `/ios/`.
+- **GitHub Releases + In-App Auto-Updater:** Pushing a `vX.Y.Z` tag builds macOS (Apple Silicon and Intel `.dmg` + `.app.tar.gz`), Linux (`.AppImage` + `.deb`), Android (signed `.apk`), and `latest.json`, plus stable unversioned aliases (`Vicaria-Mac-AppleSilicon.dmg`, `Vicaria-Mac-Intel.dmg`, `Vicaria-Linux.AppImage`, `Vicaria-Linux.deb`, `Vicaria-Android.apk`) for permanent one-click downloads.
+- **Desktop updates:** Mac and Linux apps verify signed updates via `latest.json`, download with live progress, replace the bundle, and relaunch automatically.
+- **Android updates:** Vicaria checks GitHub Releases directly and downloads/installs signed APKs inside the app via `MainActivity`'s `VicariaUpdater` bridge.
 
-## Free third-party platforms (ready-to-submit manifests)
+## Third-party catalogs and stores
 
-1. **Android via Obtainium (zero account needed):**
-   Users import `https://luisfpal.github.io/vicaria/obtainium.json` or paste `https://github.com/luisfpal/vicaria` in Obtainium to receive automatic updates directly from GitHub Releases.
+1. **Google Play Store (zero Android install prompts):**
+   Play Store eliminates Android's one-time "Install unknown apps" and Play Protect warnings. Store metadata lives in `fastlane/metadata/android/` (English and Spanish).
 2. **Android via IzzyOnDroid / F-Droid (free FOSS catalog):**
-   - IzzyOnDroid tracks signed GitHub Release APKs directly (open an inclusion issue at `gitlab.com/IzzyOnDroid/repo` referencing `https://github.com/luisfpal/vicaria` and `fastlane/metadata/android/`).
-   - F-Droid reproducible source recipe starter lives in `packaging/fdroid/io.github.luisfpal.vicaria.yml`.
-3. **macOS via Homebrew Cask (free, single repository):**
-   - Ready cask formula lives directly inside this repository at `packaging/homebrew/vicaria.rb` (no second repo needed; users can run `brew install --cask https://raw.githubusercontent.com/luisfpal/vicaria/main/packaging/homebrew/vicaria.rb`, or it can be submitted directly to `Homebrew/homebrew-cask`).
-4. **Linux via Flathub (free Linux app store):**
-   - AppStream metadata lives in `packaging/flatpak/io.github.luisfpal.vicaria.metainfo.xml`. Submit via PR to `github.com/flathub/flathub`.
-5. **iPad & iPhone (free, no $99/yr Apple Developer account required):**
-   - Served as an offline-capable Home-Screen app at `https://luisfpal.github.io/vicaria/ios/`.
+   - IzzyOnDroid tracks signed GitHub Release APKs directly (referencing `https://github.com/luisfpal/vicaria` and `fastlane/metadata/android/`).
+   - F-Droid reproducible source recipe lives in `packaging/fdroid/io.github.luisfpal.vicaria.yml`.
+3. **macOS via Homebrew Cask (free, zero browser quarantine):**
+   - Formula lives at `packaging/homebrew/vicaria.rb`. Users can install via `curl -fsSL https://raw.githubusercontent.com/luisfpal/vicaria/main/scripts/install.sh | sh` without Gatekeeper warnings, or submit the cask to `Homebrew/homebrew-cask`.
+4. **Linux via Flathub:**
+   - AppStream metadata lives in `packaging/flatpak/io.github.luisfpal.vicaria.metainfo.xml`.

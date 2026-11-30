@@ -2,6 +2,12 @@
 
 Notable changes for readers and contributors. Newest first. Versions follow `app/package.json`.
 
+## 1.2.1 (2026-11-30)
+
+- **Futuristic obsidian and electric AI blue 5-dot lattice icon everywhere.** Unified across desktop, Android, iOS, app header, quote cards, README, and store assets.
+- **Verified in-app updates with live progress.** Fixed the bundled desktop updater public key (`tauri.conf.json`), surfaced manual update check errors instead of silent no-ops, added live download percentages, and made Settings > Check for updates install directly in one tap on Mac, Linux, and Android.
+- **One-click direct downloads.** Removed the separate GitHub Pages download site and published stable direct-download filenames (`Vicaria-Mac-AppleSilicon.dmg`, `Vicaria-Mac-Intel.dmg`, `Vicaria-Android.apk`, `Vicaria-Linux.AppImage`, `Vicaria-Linux.deb`) on every release.
+
 ## 1.2.0 (2026-11-30)
 
 - **Native in-app Android updates.** Install the APK once; future versions download with live progress and open Android's native package installer directly inside Vicaria (Settings > Check for updates, or quiet checks on launch). No third-party app manager needed.

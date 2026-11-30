@@ -1,0 +1,3 @@
+- Nuevo icono unificado de red de 5 puntos en negro obsidiana y azul eléctrico en toda la app y tarjetas.
+- Actualizaciones dentro de la app mejoradas: al tocar Buscar actualizaciones en Ajustes se descarga e instala directamente con progreso en vivo y errores claros.
+- Descargas directas en un clic desde GitHub Releases.

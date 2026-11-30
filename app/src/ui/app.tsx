@@ -104,7 +104,10 @@ export function App() {
       {!m && <BgLayer textShown appWideOnly />}
       {!m && (
         <header class="bar" ref={bar}>
-          <Link href="/" class="brand"><b>Vicaria</b></Link>
+          <Link href="/" class="brand">
+            <img class="brand-mark" src={`${BASE}/icons/favicon.svg`} width={20} height={20} alt="" />
+            <b>Vicaria</b>
+          </Link>
           <nav>
             <Link href="/" class={tab === "library" ? "on" : ""}>{t("app.library")}</Link>
             <Link href="/ideas" class={tab === "ideas" ? "on" : ""}>{t("app.ideas")}</Link>

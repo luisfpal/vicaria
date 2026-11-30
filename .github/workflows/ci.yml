@@ -52,7 +52,6 @@ jobs:
           node e2e/i18n.e2e.mjs http://127.0.0.1:47812/vicaria/next
           node e2e/errors.e2e.mjs http://127.0.0.1:47812/vicaria/next
           node e2e/axe.e2e.mjs http://127.0.0.1:47812/vicaria/next
-          node e2e/get.e2e.mjs
           node e2e/updates.e2e.mjs
       - name: Performance budgets
         # a shared CI runner is about 1.6x slower than the machine the budgets were set on

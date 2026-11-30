@@ -1,6 +1,6 @@
 name: Release
-# A tag like v1.0.0 builds every download: Mac (Apple silicon and Intel), Linux AppImage and .deb, the Android APK,
-# and latest.json for the desktop updater, then publishes them on the GitHub release (Obtainium tracks the APK there).
+# A tag like v1.2.1 builds every download: Mac (Apple silicon and Intel), Linux AppImage and .deb, the Android APK,
+# and latest.json for the desktop updater, then publishes both versioned and stable 1-click filenames on GitHub Releases.
 # Secrets (Settings > Secrets and variables > Actions):
 #   TAURI_SIGNING_PRIVATE_KEY, TAURI_SIGNING_PRIVATE_KEY_PASSWORD   the updater signing key (npx tauri signer generate)
 #   ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD   the APK keystore
@@ -57,11 +57,18 @@ jobs:
           mkdir out
           case "${{ matrix.os }}" in
             macos*) cp $B/dmg/*.dmg out/Vicaria_${V}_${{ matrix.arch }}.dmg
+                    if [ "${{ matrix.arch }}" = "aarch64" ]; then
+                      cp $B/dmg/*.dmg out/Vicaria-Mac-AppleSilicon.dmg
+                    else
+                      cp $B/dmg/*.dmg out/Vicaria-Mac-Intel.dmg
+                    fi
                     cp $B/macos/Vicaria.app.tar.gz out/Vicaria_${V}_${{ matrix.arch }}.app.tar.gz
                     cp $B/macos/Vicaria.app.tar.gz.sig out/Vicaria_${V}_${{ matrix.arch }}.app.tar.gz.sig ;;
             *)      cp $B/appimage/*.AppImage out/Vicaria_${V}_${{ matrix.arch }}.AppImage
+                    cp $B/appimage/*.AppImage out/Vicaria-Linux.AppImage
                     cp $B/appimage/*.AppImage.sig out/Vicaria_${V}_${{ matrix.arch }}.AppImage.sig
-                    cp $B/deb/*.deb out/Vicaria_${V}_${{ matrix.arch }}.deb ;;
+                    cp $B/deb/*.deb out/Vicaria_${V}_${{ matrix.arch }}.deb
+                    cp $B/deb/*.deb out/Vicaria-Linux.deb ;;
           esac
       - uses: actions/upload-artifact@v4
         with: { name: "desktop-${{ matrix.arch }}-${{ matrix.os }}", path: out/* }
@@ -103,6 +110,7 @@ jobs:
           V=$(node -p "require('./app/package.json').version")
           mkdir out
           cp app/src-tauri/gen/android/app/build/outputs/apk/universal/release/*.apk out/Vicaria_${V}_android.apk
+          cp app/src-tauri/gen/android/app/build/outputs/apk/universal/release/*.apk out/Vicaria-Android.apk
       - uses: actions/upload-artifact@v4
         with: { name: android, path: out/* }
   publish:

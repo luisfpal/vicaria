@@ -409,7 +409,7 @@ pub fn run() {
             native_stt_warm,
             native_stt_transcribe,
         ]);
-    // the self-updater is for the desktop shells; Android is updated by Obtainium
+    // Desktop shells use Tauri's signed updater; Android updates in-app via MainActivity's VicariaUpdater bridge.
     #[cfg(desktop)]
     let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
     let app = builder

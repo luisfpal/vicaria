@@ -1,6 +1,6 @@
 #!/bin/sh
 # Installs Vicaria for Mac or Linux from the latest GitHub release.
-#   curl -fsSL https://luisfpal.github.io/vicaria/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/luisfpal/vicaria/main/scripts/install.sh | sh
 # Files fetched by curl carry no quarantine mark, so macOS opens the app without the Gatekeeper prompt.
 # For tests: VIC_RELEASE_URL points at a folder holding the release files, VIC_APPS at the install folder.
 set -eu
@@ -41,5 +41,5 @@ case "$os" in
     say "Installed Vicaria $ver as $bin/Vicaria.AppImage."
     say "On Ubuntu 24.04 and later it needs FUSE 2: sudo apt install libfuse2t64"
     ;;
-  *) fail "this installer is for Mac and Linux; see https://luisfpal.github.io/vicaria/" ;;
+  *) fail "this installer is for Mac and Linux; see https://github.com/luisfpal/vicaria#download" ;;
 esac

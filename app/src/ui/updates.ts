@@ -1,38 +1,37 @@
-// Updates (DESIGN section 10). The service worker downloads a new build in the background. The page switches to it
-// only when that cuts nothing: right at launch before the reader has touched anything, or while the tab is hidden,
-// and only when this is the only Vicaria tab and nothing is busy (src/core/busy.ts). Otherwise it offers a reload,
-// which also waits for busy work to finish. Checks run at launch, every six hours, and on return after six hours.
-// update.json can mark a build bad: a device running it steps back to the build before. So does a build that cannot
-// open the library after a failed upgrade.
+// Updates (DESIGN section 10). Desktop shells use Tauri's signed updater (latest.json -> minisign verify -> install
+// -> relaunch); Android checks GitHub Releases directly and downloads/installs the signed APK via MainActivity's
+// VicariaUpdater bridge; web/PWA builds use the service worker with rollback on bad builds.
 import { toast, dismiss, BASE } from "./state";
 import { isBusy, whenIdle } from "../core/busy";
 import { openState } from "../core/idb";
 import { t } from "../core/i18n";
 import { isNative, isAndroidNative, nativeUpdater, checkAndroidRelease, NATIVE_CHECK_EVERY } from "./nativeupdate";
 
-// In the desktop shell the shell's own updater does what the service worker does on the web (see nativeupdate.ts).
-// On Android, Vicaria checks GitHub Releases directly and uses MainActivity's VicariaUpdater bridge to download
-// the signed APK and open Android's native in-place Update sheet right inside the app (no third-party app needed).
 interface AndroidUpdaterBridge { downloadAndInstall(url: string, version: string): void }
 let native: ReturnType<typeof nativeUpdater> | null = null;
 let androidOffered: string | null = null;
-let androidProgressToast: number | null = null;
+let progressToastId: number | null = null;
+
+function setProgressToast(msg: string, sticky = true) {
+  if (progressToastId != null) dismiss(progressToastId);
+  progressToastId = toast(msg, sticky ? { sticky: true } : { ms: 6000 });
+}
+function clearProgressToast() {
+  if (progressToastId != null) { dismiss(progressToastId); progressToastId = null; }
+}
+
 function startAndroidInstall(url: string, version: string) {
   const w = window as unknown as { VicariaUpdater?: AndroidUpdaterBridge; __vicUpdateState?: (state: string, val: number) => void };
   if (!w.VicariaUpdater) {
     window.open(url, "_blank", "noopener");
     return;
   }
-  const replaceToast = (msg: string, sticky = true) => {
-    if (androidProgressToast != null) dismiss(androidProgressToast);
-    androidProgressToast = toast(msg, sticky ? { sticky: true } : { ms: 6000 });
-  };
   w.__vicUpdateState = (state: string, val: number) => {
-    if (state === "progress") replaceToast(t("updates.downloading", { version, pct: Math.max(0, Math.min(99, val)) }), true);
-    else if (state === "permission") replaceToast(t("updates.allowInstall"), true);
-    else if (state === "ready") replaceToast(t("updates.installReady", { version }), false);
+    if (state === "progress") setProgressToast(t("updates.downloading", { version, pct: Math.max(0, Math.min(99, val)) }), true);
+    else if (state === "permission") setProgressToast(t("updates.allowInstall"), true);
+    else if (state === "ready") setProgressToast(t("updates.installReady", { version }), false);
     else if (state === "error") {
-      if (androidProgressToast != null) { dismiss(androidProgressToast); androidProgressToast = null; }
+      clearProgressToast();
       toast(t("updates.nativeFailed", { version }), {
         sticky: true,
         action: { label: t("updates.download"), run: () => window.open(url, "_blank", "noopener") },
@@ -41,18 +40,32 @@ function startAndroidInstall(url: string, version: string) {
   };
   w.VicariaUpdater.downloadAndInstall(url, version);
 }
-async function checkAndroid(quiet = false): Promise<boolean> {
-  const rel = await checkAndroidRelease(__APP_VERSION__);
-  if (!rel) return false;
-  if (!quiet || androidOffered !== rel.version) {
-    androidOffered = rel.version;
-    toast(t("updates.nativeReady", { version: rel.version }), {
-      sticky: true,
-      action: { label: t("updates.updateNow"), run: () => startAndroidInstall(rel.url, rel.version) },
-    });
+
+async function checkAndroid(quiet = false): Promise<"found" | "latest" | "error"> {
+  try {
+    const rel = await checkAndroidRelease(__APP_VERSION__);
+    if (!rel) return "latest";
+    if (!quiet) {
+      // Explicit click in Settings: download and open installer immediately (1-tap update).
+      androidOffered = rel.version;
+      startAndroidInstall(rel.url, rel.version);
+      return "found";
+    }
+    if (androidOffered !== rel.version) {
+      androidOffered = rel.version;
+      toast(t("updates.nativeReady", { version: rel.version }), {
+        sticky: true,
+        action: { label: t("updates.updateNow"), run: () => startAndroidInstall(rel.url, rel.version) },
+      });
+    }
+    return "found";
+  } catch {
+    if (!quiet) toast(t("updates.checkFailed"));
+    return "error";
   }
-  return true;
 }
+
+let desktopCheckFailed = false;
 function setupNative() {
   if (isAndroidNative()) {
     void checkAndroid(true);
@@ -64,7 +77,13 @@ function setupNative() {
     relaunch: async () => { const { relaunch } = await import("@tauri-apps/plugin-process"); return relaunch(); },
     isBusy, whenIdle,
     offer: (version, install) => toast(t("updates.nativeReady", { version }), { sticky: true, action: { label: t("updates.restart"), run: install } }),
-    failed: (version) => toast(t("updates.nativeFailed", { version }), { sticky: true, action: { label: t("updates.download"), run: () => window.open("https://github.com/luisfpal/vicaria/releases/latest", "_blank", "noopener") } }),
+    progress: (version, pct) => setProgressToast(t("updates.downloading", { version, pct }), true),
+    installing: (version) => setProgressToast(t("updates.installing", { version }), true),
+    failed: (version) => {
+      clearProgressToast();
+      toast(t("updates.nativeFailed", { version }), { sticky: true, action: { label: t("updates.download"), run: () => window.open("https://github.com/luisfpal/vicaria/releases/latest", "_blank", "noopener") } });
+    },
+    checkFailed: () => { desktopCheckFailed = true; toast(t("updates.checkFailed")); },
   });
   void native.run(true);
   setInterval(() => void native?.run(false), NATIVE_CHECK_EVERY);
@@ -98,13 +117,11 @@ async function decide() {
   const quiet = (!touched && performance.now() - started < 10_000) || document.hidden;
   if (alone && quiet) {
     if (!isBusy()) { apply(); return; }
-    // work from the launch itself (moving the 0.x library, changes not yet sent) is still open: look again when it is done
     whenIdle(() => void decide()); return;
   }
   if (!offered) { offered = true; toast(t("updates.ready"), { sticky: true, action: { label: t("updates.reload"), run: () => whenIdle(apply) } }); }
 }
 
-// the build this page runs (sw.js names its cache after it); null in development
 async function running(): Promise<string | null> {
   try { return (await (await fetch(`${BASE}/version.txt`)).text()).trim() || null; } catch { return null; }
 }
@@ -125,7 +142,6 @@ async function check() {
   } catch { /* no update.json, or offline */ }
 }
 
-// after the first open of the database: act on what the upgrade did
 export async function afterOpen() {
   if (openState.unusable) {
     if (await rollback(`library structure: ${openState.failed?.error ?? "missing " + openState.unusable.join(", ")}`)) return;
@@ -133,7 +149,7 @@ export async function afterOpen() {
   } else if (openState.failed) {
     console.warn("library upgrade did not finish; this version keeps working and tries again next launch:", openState.failed.error);
   } else if (openState.newer) {
-    await check(); // the newer build is probably waiting already
+    await check();
   }
 }
 
@@ -157,8 +173,6 @@ export function setupUpdates() {
     if (!document.hidden && Date.now() - lastCheck >= CHECK_EVERY) check();
     if (document.hidden && pending) whenIdle(() => { if (document.hidden) decide(); });
   });
-  // Reload when a new build takes over this page (never on the first install). Another tab can switch builds while
-  // this one is busy: then it reloads once the work is done.
   const hadController = !!navigator.serviceWorker.controller;
   let reloading = false;
   navigator.serviceWorker.addEventListener("controllerchange", () => {
@@ -168,11 +182,17 @@ export function setupUpdates() {
     whenIdle(() => location.reload());
   });
 }
-export async function checkForUpdate(): Promise<boolean> {
+
+export async function checkForUpdate(): Promise<"found" | "latest" | "error"> {
   if (isAndroidNative()) return checkAndroid(false);
-  if (native) return native.run(false);
-  if (!reg) return false;
+  if (native) {
+    desktopCheckFailed = false;
+    const found = await native.run(false, true);
+    if (found) return "found";
+    return desktopCheckFailed ? "error" : "latest";
+  }
+  if (!reg) return "latest";
   await check();
-  if (pending) { whenIdle(apply); return true; }
-  return !!(reg.installing || reg.waiting);
+  if (pending) { whenIdle(apply); return "found"; }
+  return (reg.installing || reg.waiting) ? "found" : "latest";
 }

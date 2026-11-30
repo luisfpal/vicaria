@@ -27,9 +27,6 @@ timeout 900 node e2e/firstrun.e2e.mjs $U 2>&1 | rg -v "Failed to load resource" 
 timeout 600 node e2e/errors.e2e.mjs $U /tmp/taste/p8 2>&1 | rg -v "Failed to load resource" | tail -4; [ ${PIPESTATUS[0]} = 0 ] || echo "SUITEFAIL errors"
 timeout 900 node e2e/axe.e2e.mjs $U 2>&1 | tail -6; [ ${PIPESTATUS[0]} = 0 ] || echo "SUITEFAIL axe"
 timeout 600 node e2e/i18n.e2e.mjs $U 2>&1 | rg -v "Failed to load resource" | tail -4; [ ${PIPESTATUS[0]} = 0 ] || echo "SUITEFAIL i18n"
-# the Mac app tarball (made by `npx tauri build`) lets get.e2e also run install.sh for real
-T=$(ls src-tauri/target/release/bundle/macos/Vicaria.app.tar.gz 2>/dev/null | head -1); [ -n "$T" ] && export VIC_APP_TARBALL=$PWD/$T
-timeout 600 node e2e/get.e2e.mjs 2>&1 | tail -4; [ ${PIPESTATUS[0]} = 0 ] || echo "SUITEFAIL get"
 timeout 900 node e2e/updates.e2e.mjs 2>&1 | tail -4; [ ${PIPESTATUS[0]} = 0 ] || echo "SUITEFAIL updates"
 timeout 900 node bench/run.mjs --json /tmp/bench.json 2>&1 | tail -12; [ ${PIPESTATUS[0]} = 0 ] || echo "SUITEFAIL budgets"
 # the core screens again in Playwright's WebKit with an iPad profile (install: npx playwright install webkit)

@@ -417,6 +417,8 @@ export const es: Record<keyof typeof en, string> = {
   "updates.download": "Descargar",
   "updates.updateNow": "Actualizar",
   "updates.downloading": "Descargando Vicaria {version}… {pct}%",
+  "updates.installing": "Instalando Vicaria {version} y reiniciando…",
+  "updates.checkFailed": "No se pudieron buscar actualizaciones. Revisa tu conexión e inténtalo de nuevo.",
   "updates.allowInstall": "Permite instalar desde Vicaria una vez y pulsa Atrás para terminar la actualización.",
   "updates.installReady": "Abriendo el instalador de Vicaria {version}…",
   "updates.ready": "Ya está lista una nueva versión de Vicaria.",

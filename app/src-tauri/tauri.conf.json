@@ -64,7 +64,7 @@
   "plugins": {
     "updater": {
       "requireSignedVersion": true,
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDcyNjc2RUU5MzE4Q0RENzEKUldSeDNZd3g2VzVuY3FmRjZvcDRmdTdmclMvVWJFRVJGdzErekcrU2JPblVKM0x2eTBldUg1RWsK",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDIzQUJGNzFBQkM4QUY1NDkKUldSSjlZcThHdmVySTRoa0RJanF1aEUvWGNzV0dwNXdLTkVSTjlGUEYwcUNFTnNaM013bElEZTYK",
       "endpoints": [
         "https://github.com/luisfpal/vicaria/releases/latest/download/latest.json"
       ]

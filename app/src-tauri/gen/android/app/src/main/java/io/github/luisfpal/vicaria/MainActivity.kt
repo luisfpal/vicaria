@@ -122,7 +122,9 @@ class MainActivity : TauriActivity() {
     fun downloadAndInstall(url: String, version: String) {
       val clean = url.trim()
       // Only allow signed release APKs hosted on this repository's GitHub Releases.
-      if (!clean.startsWith("https://github.com/luisfpal/vicaria/releases/download/") || !clean.endsWith(".apk")) {
+      val allowedPrefix = clean.startsWith("https://github.com/luisfpal/vicaria/releases/download/") ||
+        clean.startsWith("https://github.com/luisfpal/vicaria/releases/latest/download/")
+      if (!allowedPrefix || !clean.endsWith(".apk")) {
         emitUpdate("error", 0)
         return
       }
@@ -174,18 +176,23 @@ class MainActivity : TauriActivity() {
           }
           var received = 0L
           var lastPct = -1
+          val header = ByteArray(4)
+          var headerLen = 0
           var validZip = false
           active.inputStream.use { input ->
             tmp!!.outputStream().use { output ->
               val buf = ByteArray(64 * 1024)
-              var checked = false
               while (true) {
                 val n = input.read(buf)
                 if (n <= 0) break
-                if (!checked && n >= 4) {
-                  checked = true
-                  validZip = buf[0] == 0x50.toByte() && buf[1] == 0x4B.toByte() && buf[2] == 0x03.toByte() && buf[3] == 0x04.toByte()
-                  if (!validZip) break
+                if (headerLen < 4) {
+                  val take = minOf(4 - headerLen, n)
+                  System.arraycopy(buf, 0, header, headerLen, take)
+                  headerLen += take
+                  if (headerLen == 4) {
+                    validZip = header[0] == 0x50.toByte() && header[1] == 0x4B.toByte() && header[2] == 0x03.toByte() && header[3] == 0x04.toByte()
+                    if (!validZip) break
+                  }
                 }
                 received += n
                 if (received > maxBytes) {
@@ -195,7 +202,7 @@ class MainActivity : TauriActivity() {
                 output.write(buf, 0, n)
                 if (totalLen > 0) {
                   val pct = ((received * 100L) / totalLen).toInt().coerceIn(0, 99)
-                  if (pct >= lastPct + 5 || pct == 99) {
+                  if (pct >= lastPct + 5 || (pct == 99 && lastPct < 99)) {
                     lastPct = pct
                     emitUpdate("progress", pct)
                   }
