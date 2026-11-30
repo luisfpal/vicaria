@@ -22,6 +22,7 @@
 <p align="center">
   More direct downloads:
   <a href="https://github.com/luisfpal/vicaria/releases/latest/download/Vicaria-Mac-Intel.dmg">Mac Intel (.dmg)</a> ·
+  <a href="https://github.com/luisfpal/vicaria/releases/latest/download/Vicaria-iOS.ipa">iPad &amp; iPhone (.ipa)</a> ·
   <a href="https://github.com/luisfpal/vicaria/releases/latest/download/Vicaria-Linux.AppImage">Linux AppImage</a> ·
   <a href="https://github.com/luisfpal/vicaria/releases/latest">All releases</a>
 </p>
@@ -89,6 +90,7 @@
 | **Linux (Fedora / RHEL)** | [Vicaria-Linux.rpm](https://github.com/luisfpal/vicaria/releases/latest/download/Vicaria-Linux.rpm) (native app menu, zero FUSE needed) | Via `.rpm` or switch to AppImage |
 | **Linux (other distros)** | [Vicaria-Linux.AppImage](https://github.com/luisfpal/vicaria/releases/latest/download/Vicaria-Linux.AppImage) (portable) | Automatic inside the app (signed) |
 | **Android** | [Vicaria-Android.apk](https://github.com/luisfpal/vicaria/releases/latest/download/Vicaria-Android.apk) | Inside the app (**Settings > Check for updates** or on launch) |
+| **iPad & iPhone** | [Vicaria-iOS.ipa](https://github.com/luisfpal/vicaria/releases/latest/download/Vicaria-iOS.ipa) (install via [SideStore](https://sidestore.io) or [AltStore](https://altstore.io) with a free Apple ID) | Re-install new `.ipa` via SideStore / AltStore |
 
 **One-line installer for Mac and Linux (auto-picks `.deb`, `.rpm`, or desktop-integrated AppImage on Linux; zero Gatekeeper prompt on Mac):**
 
@@ -125,7 +127,7 @@ Untrusted EPUBs and PDFs downloaded from external archives are checked before op
 
 ## Known limits
 
-- Native iPad/iPhone (App Store) and Windows builds are not published yet.
+- There is no Windows desktop build yet, and iPad/iPhone installs use the unsigned `.ipa` via SideStore or AltStore until published on the Apple App Store.
 - PDFs: right-to-left text reads in order; vertical CJK text reads left to right, line by line. Image-only scans can be read and highlighted, but not searched, read aloud, or asked about.
 - The first PDF needs a connection once to fetch the PDF renderer (about 650 KB).
 

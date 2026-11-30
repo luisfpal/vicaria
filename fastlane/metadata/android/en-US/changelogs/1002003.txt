@@ -1,0 +1,1 @@
+- Added native unsigned iPad and iPhone (.ipa) builds to GitHub Releases for local installation via SideStore or AltStore.

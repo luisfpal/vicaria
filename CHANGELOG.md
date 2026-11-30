@@ -2,6 +2,10 @@
 
 Notable changes for readers and contributors. Newest first. Versions follow `app/package.json`.
 
+## 1.2.3 (2026-11-30)
+
+- **Native iPad & iPhone `.ipa` build.** GitHub Releases now builds a native unsigned iOS/iPadOS app (`Vicaria-iOS.ipa`) on every release, ready to install locally on iPad and iPhone via SideStore or AltStore with a free Apple ID (no browser needed).
+
 ## 1.2.2 (2026-11-30)
 
 - **Native Linux `.deb` and `.rpm` packages + smart installer.** Added native `.rpm` builds alongside `.deb` (zero FUSE 2 needed, full Applications menu and `.epub`/`.pdf` file-association integration). Upgraded `scripts/install.sh` to auto-install `.deb` on Ubuntu/Debian, `.rpm` on Fedora/RHEL/openSUSE, or a `.desktop`-integrated AppImage on other distros.

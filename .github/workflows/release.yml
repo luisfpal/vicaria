@@ -118,9 +118,39 @@ jobs:
           [ -n "$AAB" ] && cp "$AAB" out/Vicaria_${V}_android.aab
       - uses: actions/upload-artifact@v4
         with: { name: android, path: out/* }
+  ios:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, cache: npm, cache-dependency-path: app/package-lock.json }
+      - uses: dtolnay/rust-toolchain@stable
+        with: { targets: "aarch64-apple-ios" }
+      - uses: swatinem/rust-cache@v2
+        with: { workspaces: app/src-tauri }
+      - run: npm ci
+        working-directory: app
+      - name: Build unsigned iPad and iPhone app
+        working-directory: app
+        run: |
+          npx tauri ios init --ci --skip-targets-install
+          npx tauri ios build --ci --target aarch64 --no-sign --archive-only
+      - name: Package IPA
+        shell: bash
+        run: |
+          set -e
+          V=$(node -p "require('./app/package.json').version")
+          APP=$(find app/src-tauri/gen/apple/build -name 'Vicaria.app' -type d | head -1)
+          [ -n "$APP" ] || { echo "Vicaria.app not found in iOS archive"; find app/src-tauri/gen/apple/build -maxdepth 5; exit 1; }
+          mkdir -p out tmp-ipa/Payload
+          cp -R "$APP" tmp-ipa/Payload/Vicaria.app
+          (cd tmp-ipa && zip -qr ../out/Vicaria_${V}_ios.ipa Payload)
+          cp out/Vicaria_${V}_ios.ipa out/Vicaria-iOS.ipa
+      - uses: actions/upload-artifact@v4
+        with: { name: ios, path: out/* }
   publish:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [desktop, android]
+    needs: [desktop, android, ios]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

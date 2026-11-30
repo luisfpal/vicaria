@@ -4,6 +4,7 @@
 // through MainActivity's VicariaUpdater bridge.
 export const isNative = (): boolean => typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 export const isAndroidNative = (): boolean => isNative() && typeof navigator !== "undefined" && /Android/i.test(navigator.userAgent);
+export const isIosNative = (): boolean => isNative() && typeof navigator !== "undefined" && (/iPhone|iPad|iPod/i.test(navigator.userAgent) || (/Mac/i.test(navigator.platform) && navigator.maxTouchPoints > 1));
 
 // Compare dotted numeric semver tags (e.g. "v1.2.0" > "1.0.1"); ignores pre-release suffix when comparing stable.
 export function semverGt(remote: string, local: string): boolean {

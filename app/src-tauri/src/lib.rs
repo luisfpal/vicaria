@@ -1,14 +1,14 @@
 #[cfg(desktop)]
 mod ai_cli;
 mod web_rag;
-#[cfg(not(all(target_os = "macos", target_arch = "x86_64")))]
+#[cfg(not(any(target_os = "ios", all(target_os = "macos", target_arch = "x86_64"))))]
 mod stt;
-#[cfg(not(all(target_os = "macos", target_arch = "x86_64")))]
+#[cfg(not(any(target_os = "ios", all(target_os = "macos", target_arch = "x86_64"))))]
 mod tts;
 
-// Intel Macs have no prebuilt ORT 1.28 static binary; stub commands return "unsupported"
-// so the UI cleanly falls back to the built-in browser voice/dictation engines.
-#[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+// Intel Macs and iOS have no prebuilt ORT 1.28 static binary; stub commands return "unsupported"
+// so the UI cleanly falls back to the built-in OS voice/dictation engines.
+#[cfg(any(target_os = "ios", all(target_os = "macos", target_arch = "x86_64")))]
 mod tts {
     use serde::Serialize;
     use tauri::AppHandle;
@@ -22,7 +22,7 @@ mod tts {
     pub async fn speak_pcm_bytes(_: AppHandle, _: String, _: String, _: String, _: f32) -> Result<Vec<u8>, String> { Err("unsupported".into()) }
 }
 
-#[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+#[cfg(any(target_os = "ios", all(target_os = "macos", target_arch = "x86_64")))]
 mod stt {
     use serde::Serialize;
     use tauri::AppHandle;

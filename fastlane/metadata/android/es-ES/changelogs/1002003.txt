@@ -1,0 +1,1 @@
+- Añadidas compilaciones nativas para iPad y iPhone (.ipa) en GitHub Releases para instalación local con SideStore o AltStore.

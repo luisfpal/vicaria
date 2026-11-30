@@ -5,7 +5,7 @@ import { toast, dismiss, BASE } from "./state";
 import { isBusy, whenIdle } from "../core/busy";
 import { openState } from "../core/idb";
 import { t } from "../core/i18n";
-import { isNative, isAndroidNative, nativeUpdater, checkAndroidRelease, NATIVE_CHECK_EVERY } from "./nativeupdate";
+import { isNative, isAndroidNative, isIosNative, nativeUpdater, checkAndroidRelease, NATIVE_CHECK_EVERY } from "./nativeupdate";
 
 interface AndroidUpdaterBridge { downloadAndInstall(url: string, version: string): void }
 let native: ReturnType<typeof nativeUpdater> | null = null;
@@ -67,6 +67,7 @@ async function checkAndroid(quiet = false): Promise<"found" | "latest" | "error"
 
 let desktopCheckFailed = false;
 function setupNative() {
+  if (isIosNative()) return; // Native iOS updates through AltStore/SideStore or App Store
   if (isAndroidNative()) {
     void checkAndroid(true);
     setInterval(() => void checkAndroid(true), NATIVE_CHECK_EVERY);
@@ -184,6 +185,7 @@ export function setupUpdates() {
 }
 
 export async function checkForUpdate(): Promise<"found" | "latest" | "error"> {
+  if (isIosNative()) return "latest";
   if (isAndroidNative()) return checkAndroid(false);
   if (native) {
     desktopCheckFailed = false;
