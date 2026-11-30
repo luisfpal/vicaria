@@ -59,7 +59,7 @@ Free and open source (AGPL-3.0). Local apps for Mac, Linux, Android, iPad and iP
 | Where | How |
 |---|---|
 | Mac and Linux | `curl -fsSL https://luisfpal.github.io/vicaria/install.sh \| sh`, or pick a download on the [download page](https://luisfpal.github.io/vicaria/). |
-| Android | Download the APK from [Releases](https://github.com/luisfpal/vicaria/releases/latest). For automatic updates, add `https://github.com/luisfpal/vicaria` to [Obtainium](https://obtainium.imranr.dev/) (or open `obtainium://add/https://github.com/luisfpal/vicaria` on your phone). From 1.1.0 onward, Settings also checks for new APKs directly. |
+| Android | Download the APK from [Releases](https://github.com/luisfpal/vicaria/releases/latest) (or the [download page](https://luisfpal.github.io/vicaria/?for=android)). Install once; future updates download and install right inside Vicaria (**Settings > Check for updates**, or automatically on launch). |
 | iPad and iPhone | Open [the installer page](https://luisfpal.github.io/vicaria/ios/) in Safari, tap **Share**, then **Add to Home Screen**. Vicaria runs locally as its own app once added. |
 
 The Mac app is ad-hoc signed (no Apple Developer account), so the Terminal line above opens it without a Gatekeeper warning. The Linux AppImage needs FUSE 2 (`sudo apt install libfuse2t64` on Ubuntu 24.04 and later). Desktop apps verify signed updates on launch and every six hours.
@@ -107,7 +107,7 @@ npx tauri build          # Mac or Linux desktop app
 npx tauri android build --apk --target aarch64
 ```
 
-See [docs/RELEASING.md](docs/RELEASING.md) for signed releases and [docs/DISTRIBUTION.md](docs/DISTRIBUTION.md) for Homebrew, Flatpak, F-Droid, and Obtainium packaging.
+See [docs/RELEASING.md](docs/RELEASING.md) for signed releases and [docs/DISTRIBUTION.md](docs/DISTRIBUTION.md) for Homebrew, Flatpak, and F-Droid packaging.
 
 ## Documentation
 

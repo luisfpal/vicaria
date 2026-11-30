@@ -9,7 +9,7 @@ import { OnDevice } from "./ondevice";
 import { WiserSettings } from "./wiser-settings";
 import { ROUTES, getKey, setKey, hasKey, setModel, setActive, routeById, activeRoute, listModels, pickModel, stream, AiError, detectRouteFromKey, detectLocalTools, getLocalEnabled, setLocalEnabled, type Route, type DetectedLocalTool } from "../ai/providers";
 import { startConnect as orStart, pendingCode as orPending, finishConnect as orFinish } from "../ai/openrouter";
-import { isNative } from "./nativeupdate";
+import { isNative, isAndroidNative } from "./nativeupdate";
 import { Link } from "./app";
 import { currentReport } from "./errors";
 import { issueUrl } from "../core/feedback";
@@ -83,7 +83,7 @@ export function Settings() {
         <h2>{t("settings.aboutHeading")}</h2>
         <p class="muted">{t("settings.about", { version: VERSION })}</p>
         <div class="row">
-          <button class="btn ghost" onClick={async () => toast((await checkForUpdate()) ? t("settings.updating") : t("settings.latest"))}>{t("settings.checkUpdates")}</button>
+          <button class="btn ghost" onClick={async () => { const found = await checkForUpdate(); if (!found) toast(t("settings.latest")); else if (!isAndroidNative()) toast(t("settings.updating")); }}>{t("settings.checkUpdates")}</button>
           <a class="btn ghost" href={issueUrl(currentReport())} target="_blank" rel="noopener">{t("settings.feedback")}</a>
           <Link class="btn ghost" href="/privacy">{t("privacy.link")}</Link>
         </div>

@@ -35,31 +35,27 @@ export async function drawGraph(parent: HTMLElement, books: IdeaBook[], data: Gr
   const a = n > 300 ? 0.07 : 0.15, edgeColor = dark ? `rgba(200,200,215,${a})` : `rgba(60,60,80,${a + 0.02})`;
   for (const [a, b, w] of data.edges) g.addEdge(data.ids[a], data.ids[b], { size: Math.min(2, 0.3 + w * 0.3), color: edgeColor });
 
-  let live = true;
-  const sigma = new Sigma(g, el, { styles: { nodes: { color: { attribute: "color" }, size: { attribute: "size" }, label: { attribute: "label" }, labelColor: dark ? "#e8e2d6" : "#1d1a16", labelVisibility: { attribute: "forceLabel", then: "visible", else: "auto" } } }, settings: { labelDensity: 0.7, labelGridCellSize: 90, labelRenderedSizeThreshold: 6, hideEdgesOnMove: true, minCameraRatio: 0.03, maxCameraRatio: 8, enableEdgeEvents: false } });
-  const t1 = performance.now();
-  // layout in slices of iterations so scrolling, typing and taps stay live while it settles
-  // the layout runs on a copy sigma does not watch: every change to the drawn graph makes sigma draw a frame, and
-  // drawing 1,000 books after each slice cost more than the layout itself. The drawn graph takes the positions a few
-  // times a second, and once at the end.
-  const work = g.copy();
-  const settings = { ...forceAtlas2.inferSettings(g), barnesHutOptimize: n > 150, slowDown: 2 + Math.log(n + 1) };
-  const total = n > 400 ? 120 : 200, slice = 8;
+  // Lay out in slices before creating Sigma so scrolling and taps stay live and WebGL paints once on the settled positions.
+  const settings = {
+    ...forceAtlas2.inferSettings(g),
+    barnesHutOptimize: n > 150,
+    barnesHutTheta: n > 300 ? 1.0 : 0.5,
+    slowDown: 1.5 + Math.log(n + 1) * 0.6,
+  };
+  const total = n > 400 ? 64 : 180, slice = n > 400 ? 16 : 8;
   await new Promise<void>(done => {
-    let it = 0, drawn = performance.now();
+    let it = 0;
     const step = () => {
-      if (!live) return done();
-      forceAtlas2.assign(work, { iterations: slice, settings });
+      if (!el.isConnected) return done();
+      forceAtlas2.assign(g, { iterations: slice, settings });
       it += slice;
-      if (it >= total || performance.now() - drawn > 300) {
-        g.updateEachNodeAttributes((id, a) => { a.x = work.getNodeAttribute(id, "x"); a.y = work.getNodeAttribute(id, "y"); return a; }, { attributes: ["x", "y"] });
-        drawn = performance.now();
-      }
       if (it >= total) done(); else setTimeout(step, 0);
     };
     step();
   });
-  const layout = performance.now() - t1 + (t1 - t0);
+  if (!el.isConnected) return { ms: { layout: performance.now() - t0 }, destroy() { el.remove(); }, show() {}, select() {}, zoomTo() {} };
+  const sigma = new Sigma(g, el, { styles: { nodes: { color: { attribute: "color" }, size: { attribute: "size" }, label: { attribute: "label" }, labelColor: dark ? "#e8e2d6" : "#1d1a16", labelVisibility: { attribute: "forceLabel", then: "visible", else: "auto" } } }, settings: { labelDensity: 0.7, labelGridCellSize: 90, labelRenderedSizeThreshold: 6, hideEdgesOnMove: true, minCameraRatio: 0.03, maxCameraRatio: 8, enableEdgeEvents: false } });
+  const layout = performance.now() - t0;
 
   let sel: string | null = null, shown: Set<string> | null = null;
   const paint = () => {
@@ -75,7 +71,7 @@ export async function drawGraph(parent: HTMLElement, books: IdeaBook[], data: Gr
   sigma.on("clickStage", () => { if (sel) { sel = null; paint(); on.pick(null); } });
   return {
     ms: { layout },
-    destroy() { live = false; sigma.kill(); el.remove(); },
+    destroy() { sigma.kill(); el.remove(); },
     show(ids) { shown = ids; paint(); },
     select(id) { sel = id; paint(); },
     zoomTo(id) { const p = sigma.getNodeDisplayData(id); if (p) sigma.getCamera().animate({ x: p.x, y: p.y, ratio: 0.25 }, { duration: 300 }); },

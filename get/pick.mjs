@@ -21,8 +21,6 @@ export function assetFor(kind, assets) {
   return {};
 }
 
-export const obtainiumLink = `obtainium://add/https://github.com/${REPO}`;
-
 export const PLATFORMS = ["mac", "android", "linux", "ios"];
 
 export const TEXT = {
@@ -40,6 +38,7 @@ export const TEXT = {
       ["share", "One-tap quote cards", "Turn any highlight, thought, or lesson into a clean PNG card ready for X, WhatsApp, or Telegram."],
       ["ideas", "Ideas map", "See how your books connect through the tags and notes you made while reading."],
     ],
+    showcaseCaption: "Screenshots of the native Mac and Android apps. Everything runs locally on your device.",
     title: "Vicaria",
     lead: "Read a book, ask it anything, keep what it taught you.",
     copy: "Copy",
@@ -58,8 +57,7 @@ export const TEXT = {
     iosNote: "Runs locally on your device after you add it to your Home Screen.",
     android: "Download for Android",
     androidApk: "Download APK",
-    androidObt: "Auto-update with Obtainium",
-    androidNote: "Android asks once to allow installs from your browser. Obtainium keeps Vicaria updated automatically from GitHub releases, or tap Check for updates in Settings.",
+    androidNote: "Install once. Future updates download and install right inside Vicaria (Settings, Check for updates). Android asks once to allow installs from your browser.",
     mac: "Download for Mac",
     macCmd: "Install in one line (Terminal)",
     macArm: "Apple silicon (.dmg)",
@@ -76,7 +74,7 @@ export const TEXT = {
     pending: "Release downloads will appear here once published.",
     all: "All releases on GitHub",
     source: "Source code",
-    localBadge: "Local apps for your devices. Free, open source, no account.",
+    localBadge: "Native offline apps · Free, open source, no account",
   },
   es: {
     benefits: [
@@ -92,6 +90,7 @@ export const TEXT = {
       ["share", "Tarjetas para compartir", "Convierte cualquier cita, subrayado o lección en una imagen PNG limpia para X, WhatsApp o Telegram."],
       ["ideas", "Mapa de ideas", "Descubre cómo se conectan tus libros a través de las etiquetas y notas que escribiste."],
     ],
+    showcaseCaption: "Capturas de las apps nativas para Mac y Android. Todo funciona en local en tu dispositivo.",
     title: "Vicaria",
     lead: "Lee un libro, pregúntale lo que quieras y conserva lo que te enseñó.",
     copy: "Copiar",
@@ -110,8 +109,7 @@ export const TEXT = {
     iosNote: "Funciona en tu dispositivo una vez añadida a la pantalla de inicio.",
     android: "Descarga para Android",
     androidApk: "Descargar APK",
-    androidObt: "Actualizar con Obtainium",
-    androidNote: "Android pide una vez permiso para instalar desde tu navegador. Obtainium mantiene Vicaria al día automáticamente desde GitHub, o toca Buscar actualizaciones en Ajustes.",
+    androidNote: "Instala una sola vez. Las próximas versiones se descargan e instalan dentro de Vicaria (Ajustes, Buscar actualizaciones). Android pide una vez permiso para instalar desde tu navegador.",
     mac: "Descarga para Mac",
     macCmd: "Instala en una línea (Terminal)",
     macArm: "Apple silicon (.dmg)",
@@ -128,6 +126,6 @@ export const TEXT = {
     pending: "Las descargas aparecerán aquí cuando se publique la versión.",
     all: "Todas las versiones en GitHub",
     source: "Código fuente",
-    localBadge: "Apps locales para tus dispositivos. Gratis, código abierto, sin cuenta.",
+    localBadge: "Apps nativas sin conexión · Gratis, código abierto, sin cuenta",
   },
 };

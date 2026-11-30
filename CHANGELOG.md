@@ -2,6 +2,13 @@
 
 Notable changes for readers and contributors. Newest first. Versions follow `app/package.json`.
 
+## 1.2.0 (2026-11-30)
+
+- **Native in-app Android updates.** Install the APK once; future versions download with live progress and open Android's native package installer directly inside Vicaria (Settings > Check for updates, or quiet checks on launch). No third-party app manager needed.
+- **Refreshed lattice-of-dots icon.** Restored the 5-dot V-lattice on a warm light background with deep navy, electric cobalt, and a vivid neon-ember focal dot across Mac, Linux, Android, iOS, and the download site.
+- **Clearer download site.** Wrapped desktop and phone screenshots in native window and device frames and simplified the Android card to one download button.
+- **Faster 1,000-book Ideas graph.** Tuned ForceAtlas2 Barnes-Hut layout slices and redraw cadence so large libraries settle cleanly even on modest hardware.
+
 ## 1.1.1 (2026-11-30)
 
 - **Studio on-device voices and lock-screen playback.** Native 44.1 kHz neural TTS (Supertonic 3 ONNX) on Mac, Linux, and Android, paired with HTML audio WAV streaming, MediaSession lock-screen controls (-10s / +15s), Android foreground playback service, and saved listening positions with a 10-second rewind on resume.

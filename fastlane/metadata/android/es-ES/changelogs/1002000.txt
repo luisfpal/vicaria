@@ -1,0 +1,3 @@
+- Actualizaciones nativas dentro de Android: descarga e instala nuevas versiones desde Ajustes con progreso en vivo, sin apps de terceros.
+- Nuevo icono de red de 5 puntos sobre fondo claro cálido con punto focal neón.
+- Mapa de Ideas más rápido en bibliotecas grandes.

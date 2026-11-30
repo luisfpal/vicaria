@@ -5,13 +5,19 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.OpenableColumns
+import android.provider.Settings
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import androidx.activity.enableEdgeToEdge
+import androidx.core.content.FileProvider
 import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
 
 class MainActivity : TauriActivity() {
   private var appWebView: WebView? = null
+  @Volatile private var pendingUpdateApk: File? = null
+  @Volatile private var downloadingUpdate: Boolean = false
 
   override fun onCreate(savedInstanceState: Bundle?) {
     // Remote WebView debugging (chrome://inspect) only in debug builds; a release build never exposes the page.
@@ -25,6 +31,7 @@ class MainActivity : TauriActivity() {
     super.onWebViewCreate(webView)
     appWebView = webView
     webView.addJavascriptInterface(MediaBridge(), "VicariaMedia")
+    webView.addJavascriptInterface(UpdateBridge(), "VicariaUpdater")
     MediaPlaybackService.onCommand = { cmd ->
       // Strictly allowlist playback commands forwarded from the notification/lock-screen receiver.
       val allowed = setOf("play", "pause", "toggle", "next", "prev", "back", "forward")
@@ -32,6 +39,17 @@ class MainActivity : TauriActivity() {
         runOnUiThread {
           appWebView?.evaluateJavascript("window.__vicMediaAction && window.__vicMediaAction('$cmd')", null)
         }
+      }
+    }
+  }
+
+  override fun onResume() {
+    super.onResume()
+    val apk = pendingUpdateApk
+    if (apk != null && apk.exists()) {
+      if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || packageManager.canRequestPackageInstalls()) {
+        pendingUpdateApk = null
+        launchApkInstaller(apk)
       }
     }
   }
@@ -73,6 +91,148 @@ class MainActivity : TauriActivity() {
     fun stop() {
       MediaPlaybackService.isPlaying = false
       stopService(Intent(this@MainActivity, MediaPlaybackService::class.java))
+    }
+  }
+
+  private fun emitUpdate(state: String, value: Int) {
+    val allowed = setOf("progress", "permission", "ready", "error")
+    if (state !in allowed) return
+    runOnUiThread {
+      appWebView?.evaluateJavascript("window.__vicUpdateState && window.__vicUpdateState('$state', $value)", null)
+    }
+  }
+
+  private fun launchApkInstaller(apk: File) {
+    try {
+      val uri = FileProvider.getUriForFile(this, "${packageName}.fileprovider", apk)
+      val intent = Intent(Intent.ACTION_VIEW).apply {
+        setDataAndType(uri, "application/vnd.android.package-archive")
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      }
+      startActivity(intent)
+      emitUpdate("ready", 100)
+    } catch (_: Exception) {
+      emitUpdate("error", 0)
+    }
+  }
+
+  inner class UpdateBridge {
+    @JavascriptInterface
+    fun downloadAndInstall(url: String, version: String) {
+      val clean = url.trim()
+      // Only allow signed release APKs hosted on this repository's GitHub Releases.
+      if (!clean.startsWith("https://github.com/luisfpal/vicaria/releases/download/") || !clean.endsWith(".apk")) {
+        emitUpdate("error", 0)
+        return
+      }
+      if (downloadingUpdate) return
+      downloadingUpdate = true
+      emitUpdate("progress", 0)
+      Thread {
+        var tmp: File? = null
+        try {
+          val dir = File(cacheDir, "updates").apply { mkdirs() }
+          // Remove stale APKs so cache stays clean
+          dir.listFiles()?.forEach { it.delete() }
+          val safeVer = version.replace(Regex("[^0-9A-Za-z._-]"), "").take(24).ifEmpty { "latest" }
+          tmp = File(dir, "vicaria-$safeVer.apk.part")
+          val dest = File(dir, "vicaria-$safeVer.apk")
+
+          // Follow HTTPS redirects manually (up to 5 hops) so GitHub -> objects.githubusercontent.com works safely.
+          var currentUrl = clean
+          var conn: HttpURLConnection? = null
+          for (hop in 0..5) {
+            val u = URL(currentUrl)
+            if (u.protocol != "https") throw SecurityException("HTTPS required")
+            val c = (u.openConnection() as HttpURLConnection).apply {
+              instanceFollowRedirects = false
+              connectTimeout = 20_000
+              readTimeout = 45_000
+              setRequestProperty("User-Agent", "Vicaria-Android-Updater")
+            }
+            val code = c.responseCode
+            if (code in 300..399) {
+              val loc = c.getHeaderField("Location") ?: throw IllegalStateException("missing redirect")
+              c.disconnect()
+              currentUrl = URL(u, loc).toString()
+              continue
+            }
+            if (code != 200) {
+              c.disconnect()
+              throw IllegalStateException("HTTP $code")
+            }
+            conn = c
+            break
+          }
+          val active = conn ?: throw IllegalStateException("too many redirects")
+          val totalLen = active.contentLengthLong
+          val maxBytes = 150L * 1024L * 1024L
+          if (totalLen > maxBytes) {
+            active.disconnect()
+            throw IllegalStateException("APK too large")
+          }
+          var received = 0L
+          var lastPct = -1
+          var validZip = false
+          active.inputStream.use { input ->
+            tmp!!.outputStream().use { output ->
+              val buf = ByteArray(64 * 1024)
+              var checked = false
+              while (true) {
+                val n = input.read(buf)
+                if (n <= 0) break
+                if (!checked && n >= 4) {
+                  checked = true
+                  validZip = buf[0] == 0x50.toByte() && buf[1] == 0x4B.toByte() && buf[2] == 0x03.toByte() && buf[3] == 0x04.toByte()
+                  if (!validZip) break
+                }
+                received += n
+                if (received > maxBytes) {
+                  validZip = false
+                  break
+                }
+                output.write(buf, 0, n)
+                if (totalLen > 0) {
+                  val pct = ((received * 100L) / totalLen).toInt().coerceIn(0, 99)
+                  if (pct >= lastPct + 5 || pct == 99) {
+                    lastPct = pct
+                    emitUpdate("progress", pct)
+                  }
+                }
+              }
+            }
+          }
+          active.disconnect()
+          if (!validZip || received <= 0L) {
+            tmp?.delete()
+            emitUpdate("error", 0)
+            return@Thread
+          }
+          if (!tmp!!.renameTo(dest)) {
+            tmp!!.copyTo(dest, overwrite = true)
+            tmp!!.delete()
+          }
+          runOnUiThread {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !packageManager.canRequestPackageInstalls()) {
+              pendingUpdateApk = dest
+              emitUpdate("permission", 100)
+              try {
+                startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
+              } catch (_: Exception) {
+                launchApkInstaller(dest)
+              }
+            } else {
+              launchApkInstaller(dest)
+            }
+          }
+        } catch (_: Exception) {
+          tmp?.delete()
+          emitUpdate("error", 0)
+        } finally {
+          downloadingUpdate = false
+        }
+      }.start()
     }
   }
 

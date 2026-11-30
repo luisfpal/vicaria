@@ -90,7 +90,7 @@ export function drawQuoteCard(canvas: HTMLCanvasElement, payload: SharePayload, 
   ctx.lineTo(W - padX, gy - 36);
   ctx.stroke();
 
-  // Mini 5-node V-graph icon
+  // Mini 5-dot V-lattice icon (consistent with app icon)
   const gx = padX, gm = gy + 4;
   const pts: [number, number][] = [
     [gx + 2, gm - 16],
@@ -101,17 +101,16 @@ export function drawQuoteCard(canvas: HTMLCanvasElement, payload: SharePayload, 
   ];
   ctx.strokeStyle = p.accent;
   ctx.lineWidth = 2.4;
+  ctx.lineCap = "round";
   ctx.beginPath();
   pts.forEach(([x, y], i) => (i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y)));
+  ctx.moveTo(pts[1][0], pts[1][1]);
+  ctx.lineTo(pts[3][0], pts[3][1]);
   ctx.stroke();
   pts.forEach(([x, y], i) => {
     ctx.fillStyle = i === 2 ? p.ember : p.accent;
     ctx.beginPath();
-    ctx.moveTo(x, y - 4.5);
-    ctx.lineTo(x + 4.5, y);
-    ctx.lineTo(x, y + 4.5);
-    ctx.lineTo(x - 4.5, y);
-    ctx.closePath();
+    ctx.arc(x, y, i === 2 ? 4.4 : 3.6, 0, Math.PI * 2);
     ctx.fill();
   });
 

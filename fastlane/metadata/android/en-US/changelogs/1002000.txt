@@ -1,0 +1,3 @@
+- Native in-app Android updates: download and install new releases directly from Settings with live progress, no third-party updater required.
+- Restored the 5-dot lattice icon on a warm light background with a vivid neon-ember focal dot.
+- Faster Ideas graph layout on large libraries.

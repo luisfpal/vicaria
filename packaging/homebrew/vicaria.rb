@@ -1,7 +1,7 @@
 cask "vicaria" do
   arch arm: "aarch64", intel: "x64"
 
-  version "1.1.1"
+  version "1.2.0"
   sha256 :no_check
 
   url "https://github.com/luisfpal/vicaria/releases/download/v#{version}/Vicaria_#{version}_#{arch}.dmg"

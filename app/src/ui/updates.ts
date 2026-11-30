@@ -4,17 +4,43 @@
 // which also waits for busy work to finish. Checks run at launch, every six hours, and on return after six hours.
 // update.json can mark a build bad: a device running it steps back to the build before. So does a build that cannot
 // open the library after a failed upgrade.
-import { toast, BASE } from "./state";
+import { toast, dismiss, BASE } from "./state";
 import { isBusy, whenIdle } from "../core/busy";
 import { openState } from "../core/idb";
 import { t } from "../core/i18n";
 import { isNative, isAndroidNative, nativeUpdater, checkAndroidRelease, NATIVE_CHECK_EVERY } from "./nativeupdate";
 
 // In the desktop shell the shell's own updater does what the service worker does on the web (see nativeupdate.ts).
-// On Android, Obtainium tracks GitHub releases directly; we also check the latest signed APK here so Settings >
-// Check for updates works even without Obtainium.
+// On Android, Vicaria checks GitHub Releases directly and uses MainActivity's VicariaUpdater bridge to download
+// the signed APK and open Android's native in-place Update sheet right inside the app (no third-party app needed).
+interface AndroidUpdaterBridge { downloadAndInstall(url: string, version: string): void }
 let native: ReturnType<typeof nativeUpdater> | null = null;
 let androidOffered: string | null = null;
+let androidProgressToast: number | null = null;
+function startAndroidInstall(url: string, version: string) {
+  const w = window as unknown as { VicariaUpdater?: AndroidUpdaterBridge; __vicUpdateState?: (state: string, val: number) => void };
+  if (!w.VicariaUpdater) {
+    window.open(url, "_blank", "noopener");
+    return;
+  }
+  const replaceToast = (msg: string, sticky = true) => {
+    if (androidProgressToast != null) dismiss(androidProgressToast);
+    androidProgressToast = toast(msg, sticky ? { sticky: true } : { ms: 6000 });
+  };
+  w.__vicUpdateState = (state: string, val: number) => {
+    if (state === "progress") replaceToast(t("updates.downloading", { version, pct: Math.max(0, Math.min(99, val)) }), true);
+    else if (state === "permission") replaceToast(t("updates.allowInstall"), true);
+    else if (state === "ready") replaceToast(t("updates.installReady", { version }), false);
+    else if (state === "error") {
+      if (androidProgressToast != null) { dismiss(androidProgressToast); androidProgressToast = null; }
+      toast(t("updates.nativeFailed", { version }), {
+        sticky: true,
+        action: { label: t("updates.download"), run: () => window.open(url, "_blank", "noopener") },
+      });
+    }
+  };
+  w.VicariaUpdater.downloadAndInstall(url, version);
+}
 async function checkAndroid(quiet = false): Promise<boolean> {
   const rel = await checkAndroidRelease(__APP_VERSION__);
   if (!rel) return false;
@@ -22,7 +48,7 @@ async function checkAndroid(quiet = false): Promise<boolean> {
     androidOffered = rel.version;
     toast(t("updates.nativeReady", { version: rel.version }), {
       sticky: true,
-      action: { label: t("updates.download"), run: () => window.open(rel.url, "_blank", "noopener") },
+      action: { label: t("updates.updateNow"), run: () => startAndroidInstall(rel.url, rel.version) },
     });
   }
   return true;
