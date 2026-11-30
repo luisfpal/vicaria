@@ -1,0 +1,3 @@
+- Added native Linux .rpm packages and distro-aware installer (zero FUSE 2 on Ubuntu/Debian/Fedora).
+- Restored iPad and iPhone Home Screen offline installer in Safari.
+- Published Homebrew tap (brew install --cask luisfpal/tap/vicaria) and signed Android AAB.

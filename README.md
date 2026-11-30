@@ -6,25 +6,33 @@
 
 <p align="center">
   <a href="https://github.com/luisfpal/vicaria/releases/latest/download/Vicaria-Mac-AppleSilicon.dmg">
-    <img src="https://img.shields.io/badge/Download_for_Mac-Apple_Silicon-0ea5e9?style=for-the-badge&logo=apple&logoColor=white&labelColor=0b0d14" alt="Download for Mac (Apple Silicon)">
+    <img src="https://img.shields.io/badge/Mac-Apple_Silicon_.dmg-0ea5e9?style=for-the-badge&logo=apple&logoColor=white&labelColor=0b0d14" alt="Download for Mac (Apple Silicon)">
   </a>
   <a href="https://github.com/luisfpal/vicaria/releases/latest/download/Vicaria-Android.apk">
-    <img src="https://img.shields.io/badge/Download_for_Android-APK-0ea5e9?style=for-the-badge&logo=android&logoColor=white&labelColor=0b0d14" alt="Download for Android (APK)">
+    <img src="https://img.shields.io/badge/Android-APK-0ea5e9?style=for-the-badge&logo=android&logoColor=white&labelColor=0b0d14" alt="Download for Android (APK)">
   </a>
-  <a href="https://github.com/luisfpal/vicaria/releases/latest/download/Vicaria-Linux.AppImage">
-    <img src="https://img.shields.io/badge/Download_for_Linux-AppImage-0ea5e9?style=for-the-badge&logo=linux&logoColor=white&labelColor=0b0d14" alt="Download for Linux (AppImage)">
+  <a href="https://luisfpal.github.io/vicaria/">
+    <img src="https://img.shields.io/badge/iPad_%26_iPhone-Install_in_Safari-0ea5e9?style=for-the-badge&logo=ios&logoColor=white&labelColor=0b0d14" alt="Install on iPad and iPhone">
+  </a>
+  <a href="https://github.com/luisfpal/vicaria/releases/latest/download/Vicaria-Linux.deb">
+    <img src="https://img.shields.io/badge/Linux-Ubuntu_%2F_Debian_.deb-0ea5e9?style=for-the-badge&logo=ubuntu&logoColor=white&labelColor=0b0d14" alt="Download for Ubuntu and Debian (.deb)">
   </a>
 </p>
 
 <p align="center">
-  Direct downloads:
+  More direct downloads:
   <a href="https://github.com/luisfpal/vicaria/releases/latest/download/Vicaria-Mac-Intel.dmg">Mac Intel (.dmg)</a> ·
-  <a href="https://github.com/luisfpal/vicaria/releases/latest/download/Vicaria-Linux.deb">Ubuntu / Debian (.deb)</a> ·
+  <a href="https://github.com/luisfpal/vicaria/releases/latest/download/Vicaria-Linux.rpm">Fedora / RHEL (.rpm)</a> ·
+  <a href="https://github.com/luisfpal/vicaria/releases/latest/download/Vicaria-Linux.AppImage">Linux AppImage</a> ·
   <a href="https://github.com/luisfpal/vicaria/releases/latest">All releases</a>
 </p>
 
 <p align="center">
-  <sub>Free and open source (AGPL-3.0). Native offline apps for Mac, Android, and Linux. No account, no ads, no server of ours. Updates install inside the app.</sub>
+  <sub>Mac Homebrew (zero Gatekeeper prompt): <code>brew install --cask luisfpal/tap/vicaria</code></sub>
+</p>
+
+<p align="center">
+  <sub>Free and open source (AGPL-3.0). Native offline apps for Mac, Android, Linux, iPad, and iPhone. No account, no ads, no server of ours. Updates install inside the app.</sub>
 </p>
 
 <p align="center">
@@ -75,21 +83,22 @@
 
 ## Download
 
-| Device | Direct download | Updates |
+| Device | Simplest install | Updates |
 |---|---|---|
-| **Mac (Apple Silicon)** | [Vicaria-Mac-AppleSilicon.dmg](https://github.com/luisfpal/vicaria/releases/latest/download/Vicaria-Mac-AppleSilicon.dmg) | Automatic inside the app (signed) |
-| **Mac (Intel)** | [Vicaria-Mac-Intel.dmg](https://github.com/luisfpal/vicaria/releases/latest/download/Vicaria-Mac-Intel.dmg) | Automatic inside the app (signed) |
+| **Mac** | `brew install --cask luisfpal/tap/vicaria` (no Gatekeeper prompt), or [Apple Silicon .dmg](https://github.com/luisfpal/vicaria/releases/latest/download/Vicaria-Mac-AppleSilicon.dmg) / [Intel .dmg](https://github.com/luisfpal/vicaria/releases/latest/download/Vicaria-Mac-Intel.dmg) | Automatic inside the app (signed) |
+| **Linux (Ubuntu / Debian)** | [Vicaria-Linux.deb](https://github.com/luisfpal/vicaria/releases/latest/download/Vicaria-Linux.deb) (native app menu, zero FUSE needed) | Via `.deb` or switch to AppImage |
+| **Linux (Fedora / RHEL)** | [Vicaria-Linux.rpm](https://github.com/luisfpal/vicaria/releases/latest/download/Vicaria-Linux.rpm) (native app menu, zero FUSE needed) | Via `.rpm` or switch to AppImage |
+| **Linux (other distros)** | [Vicaria-Linux.AppImage](https://github.com/luisfpal/vicaria/releases/latest/download/Vicaria-Linux.AppImage) (portable) | Automatic inside the app (signed) |
 | **Android** | [Vicaria-Android.apk](https://github.com/luisfpal/vicaria/releases/latest/download/Vicaria-Android.apk) | Inside the app (**Settings > Check for updates** or on launch) |
-| **Linux (AppImage)** | [Vicaria-Linux.AppImage](https://github.com/luisfpal/vicaria/releases/latest/download/Vicaria-Linux.AppImage) | Automatic inside the app (signed) |
-| **Linux (Debian / Ubuntu)** | [Vicaria-Linux.deb](https://github.com/luisfpal/vicaria/releases/latest/download/Vicaria-Linux.deb) | Download new `.deb` or switch to AppImage |
+| **iPad & iPhone** | Open [the Safari installer](https://luisfpal.github.io/vicaria/), tap **Share**, then **Add to Home Screen** | Automatic inside the app |
 
-**Fastest Mac and Linux install (no Gatekeeper prompt on Mac):**
+**One-line installer for Mac and Linux (auto-picks `.deb`, `.rpm`, or desktop-integrated AppImage on Linux; no Gatekeeper prompt on Mac):**
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/luisfpal/vicaria/main/scripts/install.sh | sh
 ```
 
-The Mac app is ad-hoc signed (no Apple Developer account), so the Terminal line above opens it without a Gatekeeper warning. With the `.dmg`, open **System Settings > Privacy & Security** and choose **Open Anyway** once. On Ubuntu 24.04 and later, the AppImage needs FUSE 2 (`sudo apt install libfuse2t64`). On Android, your browser asks once to allow installing the APK; after that, future updates download and open the installer directly inside Vicaria.
+The Mac app is ad-hoc signed, so Homebrew (`brew install --cask luisfpal/tap/vicaria`) or the Terminal command above opens it with zero Gatekeeper warning. With the `.dmg`, open **System Settings > Privacy & Security** and choose **Open Anyway** once. On Android, your browser asks once to allow installing the APK; after that, future updates download and open the installer directly inside Vicaria.
 
 ## Books and articles
 

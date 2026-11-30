@@ -1,0 +1,3 @@
+- Paquetes nativos .rpm para Linux e instalador automático por distribución (sin FUSE 2 en Ubuntu/Debian/Fedora).
+- Instalador en Safari para iPad y iPhone (app offline en pantalla de inicio).
+- Tap de Homebrew para Mac y AAB firmado de Android listo para Play Store.

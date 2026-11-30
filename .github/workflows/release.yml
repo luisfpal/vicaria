@@ -21,7 +21,7 @@ jobs:
         include:
           - { os: macos-latest, target: aarch64-apple-darwin, arch: aarch64, bundles: "app,dmg" }
           - { os: macos-15-intel, target: x86_64-apple-darwin, arch: x64, bundles: "app,dmg" }
-          - { os: ubuntu-24.04, target: x86_64-unknown-linux-gnu, arch: amd64, bundles: "appimage,deb" }
+          - { os: ubuntu-24.04, target: x86_64-unknown-linux-gnu, arch: amd64, bundles: "appimage,deb,rpm" }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -32,7 +32,7 @@ jobs:
       - uses: swatinem/rust-cache@v2
         with: { workspaces: app/src-tauri }
       - if: startsWith(matrix.os, 'ubuntu')
-        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libfuse2t64
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libfuse2t64 rpm
       - run: npm ci
         working-directory: app
       - name: Build
@@ -68,7 +68,10 @@ jobs:
                     cp $B/appimage/*.AppImage out/Vicaria-Linux.AppImage
                     cp $B/appimage/*.AppImage.sig out/Vicaria_${V}_${{ matrix.arch }}.AppImage.sig
                     cp $B/deb/*.deb out/Vicaria_${V}_${{ matrix.arch }}.deb
-                    cp $B/deb/*.deb out/Vicaria-Linux.deb ;;
+                    cp $B/deb/*.deb out/Vicaria-Linux.deb
+                    RPM=$(find "$B/rpm" -name '*.rpm' | head -1)
+                    cp "$RPM" out/Vicaria_${V}_${{ matrix.arch }}.rpm
+                    cp "$RPM" out/Vicaria-Linux.rpm ;;
           esac
       - uses: actions/upload-artifact@v4
         with: { name: "desktop-${{ matrix.arch }}-${{ matrix.os }}", path: out/* }
@@ -104,13 +107,15 @@ jobs:
           NDK_BIN="$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
           export CC_aarch64_linux_android="$NDK_BIN/aarch64-linux-android24-clang"
           export AR_aarch64_linux_android="$NDK_BIN/llvm-ar"
-          npx tauri android build --apk --target aarch64
+          npx tauri android build --apk --aab --target aarch64
       - name: Collect
         run: |
           V=$(node -p "require('./app/package.json').version")
           mkdir out
           cp app/src-tauri/gen/android/app/build/outputs/apk/universal/release/*.apk out/Vicaria_${V}_android.apk
           cp app/src-tauri/gen/android/app/build/outputs/apk/universal/release/*.apk out/Vicaria-Android.apk
+          AAB=$(find app/src-tauri/gen/android/app/build/outputs/bundle -name '*.aab' | head -1)
+          [ -n "$AAB" ] && cp "$AAB" out/Vicaria_${V}_android.aab
       - uses: actions/upload-artifact@v4
         with: { name: android, path: out/* }
   publish:

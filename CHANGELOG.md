@@ -2,6 +2,13 @@
 
 Notable changes for readers and contributors. Newest first. Versions follow `app/package.json`.
 
+## 1.2.2 (2026-11-30)
+
+- **Native Linux `.deb` and `.rpm` packages + smart installer.** Added native `.rpm` builds alongside `.deb` (zero FUSE 2 needed, full Applications menu and `.epub`/`.pdf` file-association integration). Upgraded `scripts/install.sh` to auto-install `.deb` on Ubuntu/Debian, `.rpm` on Fedora/RHEL/openSUSE, or a `.desktop`-integrated AppImage on other distros.
+- **iPad & iPhone Home Screen app restored (no separate marketing site).** Opening the iOS installer in Safari on iPad/iPhone adds Vicaria as a full-screen offline Home Screen app; any non-iOS browser immediately redirects to GitHub Releases.
+- **macOS Homebrew tap (`brew install --cask luisfpal/tap/vicaria`).** Zero Gatekeeper prompt on install.
+- **Play-Store-ready signed Android `.aab`.** Built alongside the direct-download `.apk` on every release.
+
 ## 1.2.1 (2026-11-30)
 
 - **Futuristic obsidian and electric AI blue 5-dot lattice icon everywhere.** Unified across desktop, Android, iOS, app header, quote cards, README, and store assets.
