@@ -10,7 +10,6 @@ export default defineConfig({
   define: {
     __APP_VERSION__: JSON.stringify(pkg.version),
     __BUILD__: JSON.stringify(build),
-    __IOS_INSTALL_ONLY__: JSON.stringify(process.env.VIC_IOS_INSTALL_ONLY === "1"),
   },
   worker: { format: "es" },
   build: { manifest: true, target: "es2022", modulePreload: { polyfill: false }, assetsInlineLimit: 0, reportCompressedSize: false },

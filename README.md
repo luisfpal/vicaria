@@ -11,18 +11,17 @@
   <a href="https://github.com/luisfpal/vicaria/releases/latest/download/Vicaria-Android.apk">
     <img src="https://img.shields.io/badge/Android-APK-0ea5e9?style=for-the-badge&logo=android&logoColor=white&labelColor=0b0d14" alt="Download for Android (APK)">
   </a>
-  <a href="https://luisfpal.github.io/vicaria/">
-    <img src="https://img.shields.io/badge/iPad_%26_iPhone-Install_in_Safari-0ea5e9?style=for-the-badge&logo=ios&logoColor=white&labelColor=0b0d14" alt="Install on iPad and iPhone">
-  </a>
   <a href="https://github.com/luisfpal/vicaria/releases/latest/download/Vicaria-Linux.deb">
     <img src="https://img.shields.io/badge/Linux-Ubuntu_%2F_Debian_.deb-0ea5e9?style=for-the-badge&logo=ubuntu&logoColor=white&labelColor=0b0d14" alt="Download for Ubuntu and Debian (.deb)">
+  </a>
+  <a href="https://github.com/luisfpal/vicaria/releases/latest/download/Vicaria-Linux.rpm">
+    <img src="https://img.shields.io/badge/Linux-Fedora_%2F_RHEL_.rpm-0ea5e9?style=for-the-badge&logo=fedora&logoColor=white&labelColor=0b0d14" alt="Download for Fedora and RHEL (.rpm)">
   </a>
 </p>
 
 <p align="center">
   More direct downloads:
   <a href="https://github.com/luisfpal/vicaria/releases/latest/download/Vicaria-Mac-Intel.dmg">Mac Intel (.dmg)</a> ·
-  <a href="https://github.com/luisfpal/vicaria/releases/latest/download/Vicaria-Linux.rpm">Fedora / RHEL (.rpm)</a> ·
   <a href="https://github.com/luisfpal/vicaria/releases/latest/download/Vicaria-Linux.AppImage">Linux AppImage</a> ·
   <a href="https://github.com/luisfpal/vicaria/releases/latest">All releases</a>
 </p>
@@ -32,7 +31,7 @@
 </p>
 
 <p align="center">
-  <sub>Free and open source (AGPL-3.0). Native offline apps for Mac, Android, Linux, iPad, and iPhone. No account, no ads, no server of ours. Updates install inside the app.</sub>
+  <sub>Free and open source (AGPL-3.0). Native local apps for Mac, Android, and Linux. No browser install, no account, no ads, no server of ours. Updates install inside the app.</sub>
 </p>
 
 <p align="center">
@@ -85,14 +84,13 @@
 
 | Device | Simplest install | Updates |
 |---|---|---|
-| **Mac** | `brew install --cask luisfpal/tap/vicaria` (no Gatekeeper prompt), or [Apple Silicon .dmg](https://github.com/luisfpal/vicaria/releases/latest/download/Vicaria-Mac-AppleSilicon.dmg) / [Intel .dmg](https://github.com/luisfpal/vicaria/releases/latest/download/Vicaria-Mac-Intel.dmg) | Automatic inside the app (signed) |
+| **Mac** | `brew install --cask luisfpal/tap/vicaria` (zero Gatekeeper prompt), or [Apple Silicon .dmg](https://github.com/luisfpal/vicaria/releases/latest/download/Vicaria-Mac-AppleSilicon.dmg) / [Intel .dmg](https://github.com/luisfpal/vicaria/releases/latest/download/Vicaria-Mac-Intel.dmg) | Automatic inside the app (signed) |
 | **Linux (Ubuntu / Debian)** | [Vicaria-Linux.deb](https://github.com/luisfpal/vicaria/releases/latest/download/Vicaria-Linux.deb) (native app menu, zero FUSE needed) | Via `.deb` or switch to AppImage |
 | **Linux (Fedora / RHEL)** | [Vicaria-Linux.rpm](https://github.com/luisfpal/vicaria/releases/latest/download/Vicaria-Linux.rpm) (native app menu, zero FUSE needed) | Via `.rpm` or switch to AppImage |
 | **Linux (other distros)** | [Vicaria-Linux.AppImage](https://github.com/luisfpal/vicaria/releases/latest/download/Vicaria-Linux.AppImage) (portable) | Automatic inside the app (signed) |
 | **Android** | [Vicaria-Android.apk](https://github.com/luisfpal/vicaria/releases/latest/download/Vicaria-Android.apk) | Inside the app (**Settings > Check for updates** or on launch) |
-| **iPad & iPhone** | Open [the Safari installer](https://luisfpal.github.io/vicaria/), tap **Share**, then **Add to Home Screen** | Automatic inside the app |
 
-**One-line installer for Mac and Linux (auto-picks `.deb`, `.rpm`, or desktop-integrated AppImage on Linux; no Gatekeeper prompt on Mac):**
+**One-line installer for Mac and Linux (auto-picks `.deb`, `.rpm`, or desktop-integrated AppImage on Linux; zero Gatekeeper prompt on Mac):**
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/luisfpal/vicaria/main/scripts/install.sh | sh
@@ -127,7 +125,7 @@ Untrusted EPUBs and PDFs downloaded from external archives are checked before op
 
 ## Known limits
 
-- There is no Windows desktop app yet.
+- Native iPad/iPhone (App Store) and Windows builds are not published yet.
 - PDFs: right-to-left text reads in order; vertical CJK text reads left to right, line by line. Image-only scans can be read and highlighted, but not searched, read aloud, or asked about.
 - The first PDF needs a connection once to fetch the PDF renderer (about 650 KB).
 

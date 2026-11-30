@@ -44,7 +44,7 @@
   <releases>
     <release version="1.2.2" date="2026-11-30">
       <description>
-        <p>Adds native Linux .rpm packages, distro-aware Linux installer, iPad and iPhone Home Screen installer, and Homebrew tap support.</p>
+        <p>Adds native Linux .rpm packages, distro-aware Linux installer, Homebrew tap support, and signed Android AAB builds.</p>
       </description>
     </release>
   </releases>
