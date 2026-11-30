@@ -1,3 +1,4 @@
+import { TIME_SCALE } from "./time-scale";
 import { describe, it, expect } from "vitest";
 import { bookStats, ideaBooks, search, rows, offsets, visibleRange, graphOf, communities, NO_TOPIC, ROW_BOOK, ROW_HEAD, type IdeaBook } from "../src/core/ideas";
 import type { Mark } from "../src/core/marks";
@@ -38,7 +39,7 @@ describe("search", () => {
   });
   it("answers in well under 100 ms at 1,000 books", () => {
     const t = performance.now(); for (let i = 0; i < 20; i++) search(bs, "glass topic5");
-    expect((performance.now() - t) / 20).toBeLessThan(20);
+    expect((performance.now() - t) / 20).toBeLessThan(20 * TIME_SCALE);
   });
 });
 

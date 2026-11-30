@@ -15,11 +15,11 @@ const good: Card = {
 };
 
 describe("chapter cards", () => {
-  it("a good card has no problems and shows as Markdown with a diagram", () => {
+  it("a good card has no problems and shows as Markdown with a semantic diagram", () => {
     expect(problems(good)).toEqual([]);
     const md = cardMarkdown(good);
-    expect(md).toContain("**Each morning"); expect(md).toContain("1. **Wrongdoers"); expect(md).toContain("```mermaid\nflowchart LR");
-    expect(md).toContain('na -->|"prompts"| nb'); expect(md).not.toContain("\u2014");
+    expect(md).toContain("**Each morning"); expect(md).toContain("1. **Wrongdoers"); expect(md).toContain("```diagram\n");
+    expect(md).toContain('"label":"prompts"'); expect(md).not.toContain("\u2014");
   });
   it("finds lines that repeat each other, and limits", () => {
     const c = { ...good, remember: "Expect difficult people each morning, they act from ignorance and cannot harm your mind." };
@@ -66,4 +66,14 @@ it("each lesson ends its bold line and the reason starts on the next", async () 
   const { renderAnswer } = await import("../src/ai/render");
   const html = renderAnswer(cardMarkdown(good), { sent: new Set() });
   expect(String(html)).toMatch(/<strong>Wrongdoers share your nature and reason\.<\/strong><br>/);
+});
+
+it("verifyQuotes keeps only verbatim phrases present in the chapter text", async () => {
+  const { verifyQuotes } = await import("../src/ai/cards");
+  const chapter = "Begin the morning by saying to thyself, I shall meet with the busybody. Harm comes only from your own judgment.";
+  const got = verifyQuotes([
+    { quote: "Harm comes only from your own judgment.", why: "Core Stoic reframe." },
+    { quote: "This sentence was completely hallucinated by the AI.", why: "Fake." },
+  ], chapter);
+  expect(got).toEqual([{ quote: "Harm comes only from your own judgment.", why: "Core Stoic reframe." }]);
 });

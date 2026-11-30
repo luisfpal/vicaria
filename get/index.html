@@ -3,61 +3,321 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Get Vicaria</title>
+<title>Vicaria</title>
+<meta name="description" content="Read a book, ask it anything, keep what it taught you.">
+<link rel="icon" type="image/svg+xml" href="media/favicon.svg">
+<link rel="icon" type="image/png" href="media/icon.png">
+<link rel="apple-touch-icon" href="media/icon.png">
 <style>
-  :root { color-scheme: light dark; --bg: #f7f4ee; --fg: #1d1a16; --muted: #6b645a; --accent: #b4532a; }
-  @media (prefers-color-scheme: dark) { :root { --bg: #141210; --fg: #eee8dc; --muted: #a39a8b; --accent: #e59a6f; } }
-  body { margin: 0; background: var(--bg); color: var(--fg); font: 18px/1.55 Georgia, serif; }
-  main { max-width: 34rem; margin: 0 auto; padding: 3rem 1.25rem 4rem; }
-  h1 { font-size: 2.4rem; margin: 0 0 .25rem; } h2 { font-size: 1.3rem; margin: 2.2rem 0 .6rem; }
-  p.lead, .muted { color: var(--muted); } .muted { font-size: .9rem; }
-  .btn { display: inline-block; background: var(--accent); color: var(--bg); padding: .75rem 1.3rem; border-radius: 999px; text-decoration: none; font: 600 1rem system-ui, sans-serif; margin: .3rem .4rem .3rem 0; }
-  .btn.alt { background: transparent; color: var(--fg); border: 1px solid var(--muted); }
-  pre { background: rgba(127,127,127,.15); padding: .8rem 1rem; border-radius: .6rem; overflow-x: auto; font-size: .85rem; user-select: all; }
-  .logo { border-radius: 14px; display: block; margin-bottom: 1rem; } .shot { width: 100%; height: auto; border-radius: .6rem; border: 1px solid rgba(127,127,127,.3); margin: 1.6rem 0 .4rem; }
-  ul#benefits { list-style: none; padding: 0; } #benefits li { margin: .8rem 0; } #benefits b { display: block; }
-  ol { padding-left: 1.3rem; } [hidden] { display: none; }
+  :root {
+    color-scheme: light dark;
+    --bg: #faf8f4;
+    --surface: #ffffff;
+    --fg: #181614;
+    --muted: #6c665d;
+    --line: rgba(24, 22, 20, .1);
+    --accent: #9a4a24;
+    --btn-bg: #181614;
+    --btn-fg: #faf8f4;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #11100f;
+      --surface: #191816;
+      --fg: #f0ebe2;
+      --muted: #9c9589;
+      --line: rgba(240, 235, 226, .12);
+      --accent: #e59a6f;
+      --btn-bg: #f0ebe2;
+      --btn-fg: #11100f;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--fg);
+    font: 17px/1.6 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  main { max-width: 44rem; margin: 0 auto; padding: 3.5rem 1.5rem 5rem; }
+  .hero { text-align: center; margin-bottom: 2.5rem; }
+  .logo { border-radius: 18px; display: block; margin: 0 auto 1.25rem; box-shadow: 0 8px 24px rgba(0, 0, 0, .12); }
+  h1 {
+    font-family: Georgia, "Iowan Old Style", "New York", serif;
+    font-size: clamp(2.1rem, 5vw, 3rem);
+    font-weight: 600;
+    letter-spacing: -.02em;
+    margin: 0 0 .5rem;
+    line-height: 1.1;
+  }
+  p.lead {
+    font-size: clamp(1.05rem, 2.5vw, 1.25rem);
+    color: var(--muted);
+    margin: 0 auto .75rem;
+    max-width: 30rem;
+    line-height: 1.45;
+  }
+  .badge { font-size: .85rem; color: var(--muted); letter-spacing: .01em; margin: 0; }
+  .tabs {
+    display: flex;
+    justify-content: center;
+    gap: .35rem;
+    flex-wrap: wrap;
+    margin: 2rem 0 1.25rem;
+  }
+  .tab {
+    background: transparent;
+    color: var(--muted);
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    padding: .42rem .95rem;
+    font: 500 .9rem inherit;
+    cursor: pointer;
+    transition: background .15s, color .15s, border-color .15s;
+  }
+  .tab:hover { color: var(--fg); border-color: var(--muted); }
+  .tab[aria-selected="true"] {
+    background: var(--btn-bg);
+    color: var(--btn-fg);
+    border-color: var(--btn-bg);
+  }
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 18px;
+    padding: 1.5rem 1.6rem;
+    box-shadow: 0 2px 16px rgba(0, 0, 0, .04);
+  }
+  .card h2 {
+    font-family: Georgia, "Iowan Old Style", serif;
+    font-size: 1.25rem;
+    font-weight: 600;
+    margin: 0 0 1rem;
+  }
+  .cmd-wrap {
+    display: flex;
+    align-items: center;
+    gap: .5rem;
+    background: var(--bg);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    padding: .5rem .6rem .5rem .9rem;
+    margin: .5rem 0 1rem;
+  }
+  .cmd-wrap pre {
+    margin: 0;
+    flex: 1;
+    overflow-x: auto;
+    font: 13.5px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
+    user-select: all;
+  }
+  .copy-btn {
+    flex: none;
+    background: var(--surface);
+    color: var(--fg);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    padding: .35rem .7rem;
+    font: 500 .8rem inherit;
+    cursor: pointer;
+  }
+  .copy-btn:hover { border-color: var(--muted); }
+  .actions { display: flex; flex-wrap: wrap; gap: .6rem; margin-top: .25rem; }
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--btn-bg);
+    color: var(--btn-fg);
+    padding: .7rem 1.35rem;
+    border-radius: 999px;
+    text-decoration: none;
+    font: 600 .95rem inherit;
+    transition: opacity .15s;
+  }
+  .btn:hover { opacity: .88; }
+  .btn.alt {
+    background: transparent;
+    color: var(--fg);
+    border: 1px solid var(--line);
+    font-weight: 500;
+  }
+  .btn.alt:hover { border-color: var(--muted); opacity: 1; }
+  .muted { color: var(--muted); font-size: .88rem; margin: .85rem 0 0; line-height: 1.5; }
+  .cmd-label { font-size: .85rem; color: var(--muted); margin: 0 0 .25rem; }
+  ol { padding-left: 1.3rem; margin: 0 0 1rem; }
+  ol li { margin: .35rem 0; }
+  .shot {
+    width: 100%;
+    height: auto;
+    border-radius: 14px;
+    border: 1px solid var(--line);
+    margin: 2.5rem 0 2.2rem;
+    display: block;
+    box-shadow: 0 12px 36px rgba(0, 0, 0, .08);
+  }
+  ul#benefits {
+    list-style: none;
+    padding: 0;
+    margin: 0 0 2.5rem;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr));
+    gap: 1.4rem 2rem;
+  }
+  #benefits li { font-size: .95rem; color: var(--muted); line-height: 1.5; }
+  #benefits b { display: block; color: var(--fg); font-size: 1rem; margin-bottom: .2rem; }
+  .gal-title {
+    font-family: Georgia, "Iowan Old Style", serif;
+    font-size: 1.35rem;
+    font-weight: 600;
+    margin: 0 0 1rem;
+  }
+  .gallery {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(17rem, 1fr));
+    gap: 1.25rem;
+    margin: 0 0 2.5rem;
+  }
+  .gitem {
+    margin: 0;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    overflow: hidden;
+  }
+  .gitem img {
+    width: 100%;
+    height: auto;
+    display: block;
+    border-bottom: 1px solid var(--line);
+  }
+  .gitem figcaption {
+    padding: .8rem 1rem .95rem;
+    font-size: .88rem;
+    color: var(--muted);
+    line-height: 1.45;
+  }
+  .gitem figcaption b {
+    display: block;
+    color: var(--fg);
+    font-size: .95rem;
+    margin-bottom: .2rem;
+  }
+  footer {
+    border-top: 1px solid var(--line);
+    padding-top: 1.4rem;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 1rem 1.5rem;
+    align-items: center;
+    font-size: .9rem;
+    color: var(--muted);
+  }
+  footer a { color: var(--fg); text-decoration: none; }
+  footer a:hover { text-decoration: underline; }
+  [hidden] { display: none !important; }
 </style>
 </head>
 <body>
 <main>
-  <img class="logo" src="media/icon.png" width="64" height="64" alt="">
-  <h1 id="title">Get Vicaria</h1>
-  <p class="lead" id="lead"></p>
-  <section id="primary"></section>
+  <header class="hero">
+    <img class="logo" src="media/icon.png" width="72" height="72" alt="">
+    <h1 id="title">Vicaria</h1>
+    <p class="lead" id="lead"></p>
+    <p class="badge" id="badge"></p>
+  </header>
+
+  <div class="tabs" id="tabs" role="tablist"></div>
+  <section class="card" id="primary"></section>
+  <p class="muted" id="pending" hidden></p>
+
   <picture>
     <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="media/ask-phone-dark.jpg">
     <source media="(max-width: 600px)" srcset="media/ask-phone-light.jpg">
     <source media="(prefers-color-scheme: dark)" srcset="media/ask-desktop-dark.jpg">
     <img class="shot" src="media/ask-desktop-light.jpg" alt="" width="1600" height="1000">
   </picture>
+
   <ul id="benefits"></ul>
-  <h2 id="other-h"></h2>
-  <p><a id="web" class="btn alt"></a> <a id="all" class="btn alt"></a></p>
-  <p class="muted" id="pending" hidden></p>
+
+  <h2 class="gal-title" id="galTitle"></h2>
+  <div class="gallery" id="gallery"></div>
+
+  <footer>
+    <a id="all"></a>
+    <a id="source"></a>
+  </footer>
 </main>
 <script type="module">
-import { detect, assetFor, obtainiumLink, INSTALL, WEB, REPO, TEXT } from "./pick.mjs";
+import { detect, assetFor, obtainiumLink, INSTALL, IOS_APP, REPO, PLATFORMS, TEXT } from "./pick.mjs";
 const lang = (navigator.languages || [navigator.language]).map(l => l.slice(0, 2)).find(l => l in TEXT) || "en";
-const T = TEXT[lang], kind = new URLSearchParams(location.search).get("for") || detect(navigator.userAgent, navigator.platform, navigator.maxTouchPoints);
+const T = TEXT[lang];
+let current = new URLSearchParams(location.search).get("for") || detect(navigator.userAgent, navigator.platform, navigator.maxTouchPoints);
 document.documentElement.lang = lang;
-document.title = T.title; title.textContent = T.title; lead.textContent = T.lead;
-$("other-h", T.other); web.textContent = T.web; web.href = WEB; all.textContent = T.all; all.href = `https://github.com/${REPO}/releases`;
-function $(id, text) { document.getElementById(id).textContent = text; }
+document.title = T.title;
+title.textContent = T.title;
+lead.textContent = T.lead;
+badge.textContent = T.localBadge;
+all.textContent = T.all; all.href = `https://github.com/${REPO}/releases`;
+source.textContent = T.source; source.href = `https://github.com/${REPO}`;
 const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
 const btn = (text, href, alt) => el("a", { className: "btn" + (alt ? " alt" : ""), href, textContent: text });
-const sec = (h, ...kids) => { primary.replaceChildren(el("h2", { textContent: h }), ...kids); };
+const cmdBox = (label, cmd) => {
+  const c = el("button", { type: "button", className: "copy-btn", textContent: T.copy });
+  c.addEventListener("click", async () => {
+    try { await navigator.clipboard.writeText(cmd); c.textContent = T.copied; setTimeout(() => { c.textContent = T.copy; }, 1800); } catch {}
+  });
+  return [el("p", { className: "cmd-label", textContent: label }), el("div", { className: "cmd-wrap" }, el("pre", { textContent: cmd }), c)];
+};
+
 benefits.replaceChildren(...T.benefits.map(([h, t]) => el("li", {}, el("b", { textContent: h }), t)));
+galTitle.textContent = T.galleryHeading;
+gallery.replaceChildren(...T.gallery.map(([slug, heading, desc]) => {
+  const srcDark = el("source", { media: "(prefers-color-scheme: dark)", srcset: `media/${slug}-desktop-dark.jpg` });
+  const img = el("img", { src: `media/${slug}-desktop-light.jpg`, alt: heading, loading: "lazy", width: 1600, height: 1000 });
+  const pic = el("picture", {}, srcDark, img);
+  return el("figure", { className: "gitem" }, pic, el("figcaption", {}, el("b", { textContent: heading }), desc));
+}));
+
+const tabLabel = { mac: T.tabMac, android: T.tabAndroid, linux: T.tabLinux, ios: T.tabIos };
 let assets = [];
-try { assets = (await (await fetch(`https://api.github.com/repos/${REPO}/releases/latest`)).json()).assets || []; } catch { /* offline, or no release yet */ }
-const a = assetFor(kind, assets), rel = `https://github.com/${REPO}/releases/latest`;
-if (kind === "ios") sec(T.ios, el("ol", {}, ...T.iosSteps.map(s => el("li", { textContent: s }))), btn(T.iosOpen, WEB));
-else if (kind === "android") sec(T.android, btn(T.androidApk, a.apk || rel), btn(T.androidObt, obtainiumLink, true), el("p", { className: "muted", textContent: T.androidNote }));
-else if (kind === "mac") sec(T.mac, el("p", { textContent: T.macCmd }), el("pre", { textContent: INSTALL }), btn(T.macArm, a.arm || rel, true), btn(T.macIntel, a.intel || rel, true), el("p", { className: "muted", textContent: T.macNote }));
-else if (kind === "linux") sec(T.linux, el("p", { textContent: T.linuxCmd }), el("pre", { textContent: INSTALL }), btn(T.linuxAppimage, a.appimage || rel, true), btn(T.linuxDeb, a.deb || rel, true), el("p", { className: "muted", textContent: T.linuxNote }));
-else if (kind === "windows") sec(T.windows, el("p", { textContent: T.windowsNote }));
-else sec(T.title, btn(T.web, WEB));
-if (!assets.length && ["android", "mac", "linux"].includes(kind)) { pending.textContent = T.pending; pending.hidden = false; }
+const rel = `https://github.com/${REPO}/releases/latest`;
+
+function render(kind) {
+  current = kind;
+  tabs.replaceChildren(...PLATFORMS.map(p => {
+    const b = el("button", { type: "button", className: "tab", role: "tab", textContent: tabLabel[p] });
+    b.setAttribute("aria-selected", String(kind === p));
+    b.addEventListener("click", () => render(p));
+    return b;
+  }));
+  const a = assetFor(kind, assets);
+  const sec = (h, ...kids) => primary.replaceChildren(el("h2", { textContent: h }), ...kids);
+  if (kind === "ios") {
+    sec(T.ios, el("ol", {}, ...T.iosSteps.map(s => el("li", { textContent: s }))), el("div", { className: "actions" }, btn(T.iosOpen, IOS_APP)), el("p", { className: "muted", textContent: T.iosNote }));
+  } else if (kind === "android") {
+    sec(T.android, el("div", { className: "actions" }, btn(T.androidApk, a.apk || rel), btn(T.androidObt, obtainiumLink, true)), el("p", { className: "muted", textContent: T.androidNote }));
+  } else if (kind === "mac") {
+    sec(T.mac, ...cmdBox(T.macCmd, INSTALL), el("div", { className: "actions" }, btn(T.macArm, a.arm || rel, true), btn(T.macIntel, a.intel || rel, true)), el("p", { className: "muted", textContent: T.macNote }));
+  } else if (kind === "linux") {
+    sec(T.linux, ...cmdBox(T.linuxCmd, INSTALL), el("div", { className: "actions" }, btn(T.linuxAppimage, a.appimage || rel, true), btn(T.linuxDeb, a.deb || rel, true)), el("p", { className: "muted", textContent: T.linuxNote }));
+  } else if (kind === "windows") {
+    sec(T.windows, el("p", { className: "muted", textContent: T.windowsNote }), el("div", { className: "actions", style: "margin-top:1rem" }, btn(T.all, rel, true)));
+  } else {
+    render("mac");
+    return;
+  }
+  const needRel = !assets.length && ["android", "mac", "linux"].includes(kind);
+  pending.textContent = T.pending;
+  pending.hidden = !needRel;
+}
+
+render(current);
+try {
+  assets = (await (await fetch(`https://api.github.com/repos/${REPO}/releases/latest`)).json()).assets || [];
+  render(current);
+} catch { /* offline, or no release yet */ }
 </script>
 </body>
 </html>

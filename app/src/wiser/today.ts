@@ -12,6 +12,7 @@ export interface Today { thought: Thought; tier: Tier; lang: string }
 export interface TodayDeps {
   load: () => Promise<Source>; bundled: () => Promise<BundledThought[]>; say: Say; lang: string;
   ai?: { route: Route; key: string } | null; recent?: string[]; now?: number; fetch?: typeof fetch; timeoutMs?: number;
+  fresh?: boolean;
 }
 const SEEN = "wiser:seen", TODAY = "wiser:today";
 export const loadSeen = async () => (await get<Seen>("kv", SEEN)) ?? {};
@@ -21,9 +22,12 @@ export async function cachedToday(day: string, lang: string): Promise<Today | nu
 }
 
 export async function todayThought(d: TodayDeps): Promise<Today> {
-  const now = d.now ?? Date.now(), day = dayOf(now), hit = await cachedToday(day, d.lang);
-  if (hit) return hit;
-  const src = await d.load(), seen = await loadSeen(), rand = rng(day);
+  const now = d.now ?? Date.now(), day = dayOf(now);
+  if (!d.fresh) {
+    const hit = await cachedToday(day, d.lang);
+    if (hit) return hit;
+  }
+  const src = await d.load(), seen = await loadSeen(), seed = d.fresh ? `${day}:${now}` : day, rand = rng(seed);
   let tier = tierOf(src, !!d.ai), thought: Thought | null = null, used: string[] = [];
   if (tier === "ai") {
     const got = await viaModel(d, src, seen, day, now, rand).catch(() => null);
@@ -31,10 +35,11 @@ export async function todayThought(d: TodayDeps): Promise<Today> {
   }
   if (!thought && tier === "mine") { const c = sample(src.items, seen, 1, now, rand)[0]; if (c) { thought = highlightThought(c, day, now); used = [c.id]; } else tier = "ideas"; }
   if (!thought && tier === "ideas") { thought = latticeThought(src, day, now, rand, d.say); if (!thought) tier = "bundled"; }
-  if (!thought) { const b = bundledPick(await d.bundled(), seen, day); thought = bundledThought(b, day, now); used = [b.id]; tier = "bundled"; }
+  if (!thought) { const b = bundledPick(await d.bundled(), seen, seed); thought = bundledThought(b, day, now); used = [b.id]; tier = "bundled"; }
+  if (d.fresh && thought.src === "ai") thought = { ...thought, id: `ai-${day}-${now.toString(36)}` };
   const today: Today = { thought, tier: thought.src === "ai" ? "ai" : tier, lang: d.lang };
   await put("kv", seenAfter(seen, used, now), SEEN);
-  await put("kv", { day, today }, TODAY);
+  if (!d.fresh) await put("kv", { day, today }, TODAY);
   return today;
 }
 

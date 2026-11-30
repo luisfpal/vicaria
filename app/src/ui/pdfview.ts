@@ -13,7 +13,13 @@ async function open(sha: string): Promise<PDFDocumentProxy> {
       const pdfjs = await import("pdfjs-dist");
       pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
       const blob = await readOriginal(sha); if (!blob) throw new Error("The original PDF is not on this device.");
-      return pdfjs.getDocument({ data: new Uint8Array(await blob.arrayBuffer()), verbosity: 0 }).promise;
+      return pdfjs.getDocument({
+        data: new Uint8Array(await blob.arrayBuffer()),
+        enableXfa: false,
+        disableAutoFetch: true,
+        disableStream: true,
+        verbosity: 0,
+      }).promise;
     })();
     d.catch(() => docs.delete(sha));
     docs.set(sha, d);

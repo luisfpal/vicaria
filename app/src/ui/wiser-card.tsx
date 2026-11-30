@@ -25,6 +25,7 @@ export function ThoughtView({ today, children }: { today: Today; children?: prea
     <p class="wsrc muted small">{[th.by, th.from && t("wiser.from", { from: th.from }), t(`wiser.tier.${today.tier}`)].filter(Boolean).join(" · ")}</p>
     <div class="row wrow">
       <button class={`icon wheart ${saved ? "on" : ""}`} aria-pressed={saved} aria-label={saved ? t("wiser.saved") : t("wiser.save")} title={saved ? t("wiser.saved") : t("wiser.save")} onClick={toggle}><Heart on={saved} /></button>
+      <button type="button" class="link small" onClick={() => import("./share").then(m => m.openShare({ text: th.text, note: th.act, author: th.by, source: th.from, domain: th.domain }))}>{t("share.button")}</button>
       {children}
     </div>
   </>;

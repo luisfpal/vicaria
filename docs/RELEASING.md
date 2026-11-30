@@ -7,11 +7,11 @@ drafts a release. A maintainer reads the draft and publishes it.
 
 | Channel | How it updates | Where it comes from |
 | --- | --- | --- |
-| Web app (PWA) | A service worker fetches the new build in the background and switches when nothing is busy | GitHub Pages, deployed by `.github/workflows/pages.yml` on every push to `main` |
+| iPad and iPhone | Installed from Safari to the Home Screen (`/ios/`); a service worker updates it in the background when nothing is busy | GitHub Pages, deployed by `.github/workflows/pages.yml` on every push to `main` |
 | Mac and Linux | The Tauri updater checks at launch and every six hours, verifies a signature, and offers a restart | `latest.json` and signed bundles on the GitHub release |
 | Android | The APK is signed with the release keystore; Obtainium (or a manual download) follows GitHub releases | The release APK |
 
-The web app is served under `/next/` while 0.x is still served at the site root; see `docs/ARCHITECTURE.md`.
+The GitHub Pages site root serves the download page (`get/`); there is no browser-tab version of the app. `/ios/` only runs once added to the Home Screen on iPad or iPhone.
 
 ## Making a release
 

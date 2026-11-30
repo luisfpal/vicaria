@@ -10,7 +10,8 @@ import { exportFiles, type ExportBook, type Labels } from "../core/export";
 import { migrate } from "../core/migrate";
 import { legacyStamp, readLegacy, migrateLegacy, relocateStale, reanchorAll } from "../core/legacy";
 import { get, put } from "../core/idb";
-import { zipSync, unzipSync, strToU8, strFromU8 } from "fflate";
+import { zipSync, strToU8, strFromU8 } from "fflate";
+import { safeUnzip } from "../core/book-safety";
 import type { Op } from "../core/types";
 import type { LibraryBook } from "../core/read";
 
@@ -129,7 +130,7 @@ serve({
   },
   async restore(bytes: ArrayBuffer) {
     await migrate();
-    const files = unzipSync(new Uint8Array(bytes));
+    const files = safeUnzip(new Uint8Array(bytes), { maxArchiveBytes: 1024 * 1024 * 1024, maxTotalBytes: 1536 * 1024 * 1024, maxEntries: 10000 });
     const man = files["manifest.json"] && JSON.parse(strFromU8(files["manifest.json"]));
     if (man?.format !== "vicaria-backup") throw new Error("This is not a Vicaria backup file.");
     const books = Object.keys(files).filter(k => k.startsWith("books/") && k.endsWith(".epub"));

@@ -16,6 +16,13 @@ describe("sentences", () => {
     const s = sentences("¿Qué quiere decir el autor? Resume el argumento sobre la ira. …", "es");
     expect(s.map(x => x.text.trim())).toEqual(["¿Qué quiere decir el autor?", "Resume el argumento sobre la ira."]);
   });
+  it("splits very long sentences at clause boundaries while keeping exact offsets", () => {
+    const t = "Begin the morning by saying to thyself, I shall meet with the busybody, the ungrateful, arrogant, deceitful, envious, unsocial; all these things happen to them by reason of their ignorance of what is good and evil, yet none of them can injure my mind.";
+    const s = sentences(t);
+    expect(s.length).toBeGreaterThanOrEqual(2);
+    expect(s.every(x => x.text.length <= 185)).toBe(true);
+    for (const x of s) expect(t.slice(x.start, x.end)).toBe(x.text);
+  });
 });
 describe("rankVoices", () => {
   const v = (name: string, lang: string, localService = true, d = false) => ({ name, lang, localService, default: d });

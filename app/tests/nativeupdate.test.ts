@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { nativeUpdater, type Found, type NativeDeps } from "../src/ui/nativeupdate";
+import { nativeUpdater, semverGt, checkAndroidRelease, type Found, type NativeDeps } from "../src/ui/nativeupdate";
 
 function rig(over: Partial<NativeDeps> = {}, found: Found | null = null) {
   const log: string[] = [];
@@ -46,5 +46,34 @@ describe("desktop updates", () => {
     const r = rig(); await nativeUpdater(r.deps).run(true);
     const r2 = rig({ check: async () => { throw new Error("offline"); } }); await nativeUpdater(r2.deps).run(true);
     expect(r.log).toEqual([]); expect(r2.log).toEqual([]);
+  });
+});
+
+describe("Android APK release check", () => {
+  it("compares semantic versions accurately", () => {
+    expect(semverGt("1.1.0", "1.0.1")).toBe(true);
+    expect(semverGt("v1.1.0", "1.0.1")).toBe(true);
+    expect(semverGt("1.0.1", "1.0.1")).toBe(false);
+    expect(semverGt("1.0.0", "1.0.1")).toBe(false);
+    expect(semverGt("2.0.0", "1.9.9")).toBe(true);
+  });
+
+  it("finds the signed Android APK asset when a newer stable release is published", async () => {
+    const fakeFetch = (async () => ({
+      ok: true,
+      json: async () => ({
+        tag_name: "v1.1.0",
+        draft: false,
+        prerelease: false,
+        assets: [
+          { name: "Vicaria_1.1.0_aarch64.dmg", browser_download_url: "https://dl.test/mac.dmg" },
+          { name: "Vicaria_1.1.0_android.apk", browser_download_url: "https://dl.test/Vicaria_1.1.0_android.apk" },
+        ],
+      }),
+    })) as unknown as typeof fetch;
+
+    const found = await checkAndroidRelease("1.0.1", fakeFetch);
+    expect(found).toEqual({ version: "1.1.0", url: "https://dl.test/Vicaria_1.1.0_android.apk" });
+    expect(await checkAndroidRelease("1.1.0", fakeFetch)).toBeNull();
   });
 });

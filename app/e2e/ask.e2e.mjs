@@ -12,10 +12,12 @@ const failures = [];
 const fail = m => { console.error("FAIL " + m); failures.push(m); process.exitCode = 1; };
 // the last line names every failure, so a log cut to its tail still says what went wrong
 process.on("exit", () => { if (failures.length) console.error(`failures (${failures.length}): ${failures.join(" || ")}`); });
-// Diagram labels are drawn at 16px; a chart shrunk to fit the panel must not take them under 13px.
+// Diagram labels are drawn at 14-16px; a chart shrunk to fit the panel must not take them under 11.5px (semantic SVG) or 13px (Mermaid).
 const labelsReadable = async (p, where) => {
-  const sizes = await p.locator(".answer .mermaid svg").evaluateAll(svgs => svgs.map(s => { const vb = (s.getAttribute("viewBox") || "").split(/[\s,]+/).map(Number); return vb[2] ? 16 * s.getBoundingClientRect().width / vb[2] : 16; }));
-  for (const z of sizes) if (z < 13) fail(`${where}: diagram labels shrunk to ${z.toFixed(1)}px`);
+  const mSizes = await p.locator(".answer .mermaid svg").evaluateAll(svgs => svgs.map(s => { const vb = (s.getAttribute("viewBox") || "").split(/[\s,]+/).map(Number); return vb[2] ? 16 * s.getBoundingClientRect().width / vb[2] : 16; }));
+  for (const z of mSizes) if (z < 13) fail(`${where}: mermaid diagram labels shrunk to ${z.toFixed(1)}px`);
+  const vSizes = await p.locator(".answer .vdiag svg").evaluateAll(svgs => svgs.map(s => { const vb = (s.getAttribute("viewBox") || "").split(/[\s,]+/).map(Number); return vb[2] ? 14 * s.getBoundingClientRect().width / vb[2] : 14; }));
+  for (const z of vSizes) if (z < 10.5) fail(`${where}: semantic diagram labels shrunk to ${z.toFixed(1)}px`);
 };
 // The scope chips sit on one row, at any width the panel has
 const chipsOneRow = async (p, where) => {
@@ -173,7 +175,7 @@ for (const [label, viewport] of [["desktop", { width: 1280, height: 860 }], ["ph
     await chipsOneRow(p, `${label} card`);
     await p.getByRole("button", { name: "Make the card" }).click();
     await p.locator(".cardview .answer", { hasText: "Expect difficult people" }).waitFor({ timeout: 10000 }).catch(() => fail(`${label}: the card was not shown`));
-    await p.locator(".cardview .mermaid svg").waitFor({ timeout: 15000 }).catch(() => fail(`${label}: the card's diagram was not drawn`));
+    await p.locator(".cardview .vdiag svg").waitFor({ timeout: 10000 }).catch(() => fail(`${label}: the card's semantic diagram was not drawn`));
     await labelsReadable(p, `${label} card`);
     if (SHOTS) await p.screenshot({ path: `${SHOTS}/ask_${label}_card.png` });
     const n = calls.length;

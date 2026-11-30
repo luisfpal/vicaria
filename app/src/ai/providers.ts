@@ -7,7 +7,7 @@ export interface Msg { role: "system" | "user" | "assistant"; content: string | 
 export interface Route {
   id: string;
   name: string;
-  kind: "openai" | "anthropic";
+  kind: "openai" | "anthropic" | "cli";
   base: string;        // e.g. https://api.deepseek.com
   model: string;
   vision: boolean;     // accepts images
@@ -15,6 +15,43 @@ export interface Route {
   extra?: Record<string, unknown>; // body fields this route needs (e.g. thinking off)
   tokenKey?: "max_tokens" | "max_completion_tokens"; // the name of the output limit (OpenAI's newer models want the second)
   cheap?: RegExp;      // what a small, fast model of this provider is called, to choose one when the default is gone
+}
+
+export interface DetectedLocalTool {
+  id: string;
+  name: string;
+  detail: string;
+  model?: string | null;
+}
+
+// Local desktop plug-and-play routes (user's own signed-in CLI or Ollama; zero API key needed).
+export const LOCAL_ROUTES: Route[] = [
+  { id: "local-claude", name: "Claude (local)", kind: "cli", base: "", model: "claude", vision: false, keyUrl: "" },
+  { id: "local-codex", name: "ChatGPT / Codex (local)", kind: "cli", base: "", model: "codex", vision: false, keyUrl: "" },
+  { id: "local-gemini", name: "Google Gemini (local)", kind: "cli", base: "", model: "gemini", vision: false, keyUrl: "" },
+  { id: "local-ollama", name: "Ollama (local)", kind: "cli", base: "http://127.0.0.1:11434", model: "local", vision: false, keyUrl: "" },
+];
+
+// Infer the right provider from an API key's prefix so readers never have to hunt through a dropdown.
+export function detectRouteFromKey(raw: string): string | null {
+  const k = raw.trim();
+  if (!k) return null;
+  if (k.startsWith("sk-or-")) return "openrouter";
+  if (k.startsWith("sk-ant-")) return "anthropic";
+  if (k.startsWith("AIza")) return "gemini";
+  if (k.startsWith("xai-")) return "xai";
+  if (k.startsWith("sk-proj-") || k.startsWith("sk-svcacct-")) return "openai";
+  return null;
+}
+
+export async function detectLocalTools(): Promise<DetectedLocalTool[]> {
+  if (typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) return [];
+  try {
+    const { invoke } = await import("@tauri-apps/api/core");
+    return await invoke<DetectedLocalTool[]>("native_ai_detect");
+  } catch {
+    return [];
+  }
 }
 // The routes offered in Settings. Every one answers a browser directly (cross-origin requests allowed, checked with a
 // preflight on 2026-11-23), so a key goes from this device to the provider and nowhere else. Model names change
@@ -66,7 +103,35 @@ function anthropicBody(r: Route, msgs: Msg[], o: StreamOpts) {
 }
 
 export async function stream(r: Route, key: string, msgs: Msg[], o: StreamOpts = {}): Promise<Result> {
-  const f = o.fetch ?? fetch, t0 = performance.now();
+  const t0 = performance.now();
+  if (r.kind === "cli") {
+    const sys = msgs.filter(m => m.role === "system").map(m => typeof m.content === "string" ? m.content : m.content.map(p => p.type === "text" ? p.text : "").join("")).join("\n\n");
+    const prompt = msgs.filter(m => m.role !== "system").map(m => {
+      const txt = typeof m.content === "string" ? m.content : m.content.map(p => p.type === "text" ? p.text : "[image]").join("");
+      return `${m.role === "user" ? "User" : "Assistant"}:\n${txt}`;
+    }).join("\n\n");
+    const reqId = `ai-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+    let text = "", firstMs: number | undefined;
+    let unlisten: (() => void) | null = null;
+    try {
+      const [{ invoke }, { listen }] = await Promise.all([import("@tauri-apps/api/core"), import("@tauri-apps/api/event")]);
+      unlisten = await listen<{ reqId: string; delta: string }>("native-ai-chunk", ev => {
+        if (ev.payload.reqId !== reqId) return;
+        if (firstMs === undefined) firstMs = performance.now() - t0;
+        text += ev.payload.delta;
+        o.onText?.(ev.payload.delta, text);
+      });
+      const out = await invoke<string>("native_ai_ask", { tool: r.id, reqId, system: sys, prompt, model: r.model || null });
+      if (!text && out) { text = out; o.onText?.(out, out); }
+      return { text, ms: performance.now() - t0, firstMs };
+    } catch (e) {
+      if (o.signal?.aborted) throw new AiError("Stopped.", "cancelled");
+      throw new AiError(String((e as Error)?.message ?? e) || `Could not reach ${r.name}.`, "provider");
+    } finally {
+      unlisten?.();
+    }
+  }
+  const f = o.fetch ?? fetch;
   const url = r.kind === "openai" ? `${r.base}/chat/completions` : `${r.base}/v1/messages`;
   const headers: Record<string, string> = { "content-type": "application/json" };
   if (r.kind === "openai") headers.authorization = `Bearer ${key}`;
@@ -118,7 +183,7 @@ const lsGet = (k: string) => { try { return localStorage.getItem(k) || ""; } cat
 const lsSet = (k: string, v: string) => { try { if (v) localStorage.setItem(k, v); else localStorage.removeItem(k); } catch { /* private mode: the setting lasts until the page closes */ } };
 export const getKey = (id: string) => lsGet(KEY(id));
 export const setKey = (id: string, key: string) => lsSet(KEY(id), key.trim());
-export const baseRoute = (id: string) => ROUTES.find(r => r.id === id);
+export const baseRoute = (id: string) => ROUTES.find(r => r.id === id) ?? LOCAL_ROUTES.find(r => r.id === id);
 // a route with the reader's own model applied
 export function routeById(id: string): Route | undefined {
   const r = baseRoute(id); if (!r) return undefined;
@@ -127,11 +192,27 @@ export function routeById(id: string): Route | undefined {
 }
 export const setModel = (id: string, model: string) => lsSet(`vic:aimodel:${id}`, model.trim());
 export const setActive = (id: string) => lsSet("vic:ai:active", id);
+export const getLocalEnabled = () => lsGet("vic:ai:local");
+export const setLocalEnabled = (id: string, model?: string | null) => {
+  lsSet("vic:ai:local", id);
+  if (id && model) setModel(id, model);
+  if (id) setActive(id);
+};
 export const hasKey = (id: string) => !!getKey(id);
-// the provider in use: the one the reader chose if it has a key, else the first with a key
+// the provider in use: the one the reader chose (local CLI or API key), else the first configured
 export function activeRoute(): { route: Route; key: string } | null {
-  const pref = lsGet("vic:ai:active"), order = [...ROUTES].sort((a, b) => (a.id === pref ? -1 : 0) - (b.id === pref ? -1 : 0));
+  const pref = lsGet("vic:ai:active");
+  const localId = getLocalEnabled();
+  if (localId && (pref === localId || !pref)) {
+    const lr = routeById(localId);
+    if (lr) return { route: lr, key: "local" };
+  }
+  const order = [...ROUTES].sort((a, b) => (a.id === pref ? -1 : 0) - (b.id === pref ? -1 : 0));
   for (const b of order) { const k = getKey(b.id); if (k) { const route = routeById(b.id)!; if (route.model) return { route, key: k }; } }
+  if (localId) {
+    const lr = routeById(localId);
+    if (lr) return { route: lr, key: "local" };
+  }
   return null;
 }
 

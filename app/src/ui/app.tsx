@@ -1,12 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, useState, useErrorBoundary } from "preact/hooks";
 import { route, use, go, toasts, dismiss, BASE, books, setLibrary, library, toast, progressStore } from "./state";
 import { Library } from "./library";
-import { applySyncedBg } from "./background";
+import { applySyncedBg, BgLayer } from "./background";
 import type { FunctionComponent } from "preact";
 import { ErrorScreen } from "./errors";
 import { listBooks } from "../core/read";
 import { setupUpdates, afterOpen } from "./updates";
-import { importFiles, ensureClassic, moveLegacy } from "./importer";
+import { importFiles, ensureClassic, moveLegacy, pickupNativeIncoming } from "./importer";
 import { startSync, pickUpPairLink } from "./sync-ui";
 import { t } from "../core/i18n";
 
@@ -68,10 +68,16 @@ export function App() {
     const drop = (e: DragEvent) => { e.preventDefault(); if (e.dataTransfer?.files.length) importFiles([...e.dataTransfer.files]); };
     const over = (e: DragEvent) => e.preventDefault();
     addEventListener("drop", drop); addEventListener("dragover", over);
-    // files opened with Vicaria from the system (installed app)
+    // files opened with Vicaria from the system (installed app or native Tauri shell)
     const lq = (window as unknown as { launchQueue?: { setConsumer(f: (p: { files: FileSystemFileHandle[] }) => void): void } }).launchQueue;
     lq?.setConsumer(async p => { if (p.files?.length) importFiles(await Promise.all(p.files.map(f => f.getFile()))); });
-    return () => { removeEventListener("drop", drop); removeEventListener("dragover", over); };
+    const onFocus = () => { if ("__TAURI_INTERNALS__" in window) void pickupNativeIncoming(); };
+    if ("__TAURI_INTERNALS__" in window) {
+      void pickupNativeIncoming();
+      import("@tauri-apps/api/event").then(m => m.listen("native-incoming-file", () => void pickupNativeIncoming())).catch(() => {});
+    }
+    addEventListener("focus", onFocus);
+    return () => { removeEventListener("drop", drop); removeEventListener("dragover", over); removeEventListener("focus", onFocus); };
   }, []);
   useEffect(() => { if (pr && pr.done >= pr.total) setTimeout(() => progressStore.set(null), 800); }, [pr]);
   void toast;
@@ -95,6 +101,7 @@ export function App() {
   const tab = m ? "read" : r.startsWith("/discover") ? "discover" : r.startsWith("/settings") ? "settings" : r.startsWith("/places") ? "places" : r.startsWith("/ideas") ? "ideas" : r.startsWith("/wiser") ? "wiser" : r.startsWith("/privacy") ? "privacy" : "library";
   return (
     <>
+      {!m && <BgLayer textShown appWideOnly />}
       {!m && (
         <header class="bar" ref={bar}>
           <Link href="/" class="brand"><b>Vicaria</b></Link>

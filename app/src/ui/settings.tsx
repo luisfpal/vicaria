@@ -1,17 +1,19 @@
 import { useEffect, useState } from "preact/hooks";
-import { books, library, use, toast, setLibrary, progressStore, store, BASE } from "./state";
+import { books, library, use, toast, setLibrary, progressStore, store, BASE, prefs, setPrefs } from "./state";
+import { BgPicker } from "./background";
 import { listBooks, type LibraryBook } from "../core/read";
 import { checkForUpdate, VERSION } from "./updates";
 import { fullLabels } from "./marks-ui";
 import { Devices } from "./sync-ui";
 import { OnDevice } from "./ondevice";
 import { WiserSettings } from "./wiser-settings";
-import { ROUTES, getKey, setKey, hasKey, setModel, setActive, routeById, activeRoute, listModels, pickModel, stream, AiError, type Route } from "../ai/providers";
+import { ROUTES, getKey, setKey, hasKey, setModel, setActive, routeById, activeRoute, listModels, pickModel, stream, AiError, detectRouteFromKey, detectLocalTools, getLocalEnabled, setLocalEnabled, type Route, type DetectedLocalTool } from "../ai/providers";
 import { startConnect as orStart, pendingCode as orPending, finishConnect as orFinish } from "../ai/openrouter";
 import { isNative } from "./nativeupdate";
 import { Link } from "./app";
 import { currentReport } from "./errors";
 import { issueUrl } from "../core/feedback";
+import { loadSkills, addSkill, updateSkill, deleteSkill, resetExampleSkills, draftSkillFromIdea, onSkills, type Skill } from "../ai/skills";
 import { t, tparts, lang, setLang, LANGS, type Lang } from "../core/i18n";
 
 const save = (blob: Blob, name: string) => { const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); };
@@ -19,6 +21,7 @@ const mb = (n: number) => (n / 1e6).toFixed(n > 1e8 ? 0 : 1) + " MB";
 
 export function Settings() {
   const bs = use(library);
+  const pr = use(prefs);
   const [est, setEst] = useState<{ usage?: number; quota?: number } | null>(null);
   const [persisted, setPersisted] = useState<boolean | null>(null);
   useEffect(() => {
@@ -31,44 +34,61 @@ export function Settings() {
   return (
     <section class="page settings">
       <h1>{t("settings.title")}</h1>
-      <label class="row lang">{t("settings.language")}{" "}
-        <select value={lang} onChange={e => setLang((e.target as HTMLSelectElement).value as Lang)}>
-          {LANGS.map(l => <option key={l} value={l}>{{ en: "English", es: "Español" }[l]}</option>)}
-        </select>
-      </label>
-      <h2>{t("settings.libraryHeading")}</h2>
-      <p>{est?.usage != null ? t("settings.libraryUsed", { n: bs.length, size: mb(est.usage) }) : t("settings.library", { n: bs.length })}{" "}
-        {persisted === true ? t("settings.kept") : persisted === false ? t("settings.mayClear") : ""}</p>
-      {persisted === false && <button class="btn ghost" onClick={async () => setPersisted(await navigator.storage.persist())}>{t("settings.askKeep")}</button>}
-      <Devices />
-      <h2>{t("settings.backupHeading")}</h2>
-      <p class="muted">{t("settings.backupBody")}</p>
-      <div class="row">
-        <button class="btn" onClick={async () => { try { save(await books.call<Blob>("backup"), `vicaria-backup-${day}.zip`); } catch (e) { toast(t("settings.backupFailed", { error: (e as Error).message })); } finally { progressStore.set(null); } }}>{t("settings.saveBackup")}</button>
-        <label class="btn ghost">{t("settings.restoreBackup")}<input type="file" accept=".zip,application/zip" hidden onChange={async e => {
-          const f = (e.target as HTMLInputElement).files?.[0]; if (!f) return;
-          try { const buf = await f.arrayBuffer(); const r = await books.call<{ books: number; ops: number }>("restore", [buf], [buf]); setLibrary(await listBooks()); toast(t("settings.restored", { books: r.books, ops: r.ops })); }
-          catch (x) { toast((x as Error).message); } finally { progressStore.set(null); }
-        }} /></label>
+      <div class="setcard">
+        <label class="row lang">{t("settings.language")}{" "}
+          <select value={lang} onChange={e => setLang((e.target as HTMLSelectElement).value as Lang)}>
+            {LANGS.map(l => <option key={l} value={l}>{{ en: "English", es: "Español" }[l]}</option>)}
+          </select>
+        </label>
+        <h2>{t("settings.libraryHeading")}</h2>
+        <p>{est?.usage != null ? t("settings.libraryUsed", { n: bs.length, size: mb(est.usage) }) : t("settings.library", { n: bs.length })}{" "}
+          {persisted === true ? t("settings.kept") : persisted === false ? t("settings.mayClear") : ""}</p>
+        {persisted === false && <button class="btn ghost" onClick={async () => setPersisted(await navigator.storage.persist())}>{t("settings.askKeep")}</button>}
       </div>
-      <h2>{t("settings.exportMarks")}</h2>
-      <p class="muted">{t("settings.exportBody")}</p>
-      <button class="btn ghost" onClick={async () => save(await books.call<Blob>("markdown", [fullLabels()]), `vicaria-highlights-${day}.zip`)}>{t("settings.exportMarks")}</button>
-      <Previous />
-      <AiKey />
-      <WiserSettings />
-      <OnDevice />
-      <h2>{t("settings.booksHeading")}</h2>
-      {bs.length ? <ul class="manage">{bs.map(b => <BookRow key={b.id} b={b} />)}</ul> : <p class="muted">{t("settings.noBooks")}</p>}
-      <Removed />
-      <h2>{t("settings.aboutHeading")}</h2>
-      <p class="muted">{t("settings.about", { version: VERSION })}</p>
-      <div class="row">
-        <button class="btn ghost" onClick={async () => toast((await checkForUpdate()) ? t("settings.updating") : t("settings.latest"))}>{t("settings.checkUpdates")}</button>
-        <a class="btn ghost" href={issueUrl(currentReport())} target="_blank" rel="noopener">{t("settings.feedback")}</a>
-        <Link class="btn ghost" href="/privacy">{t("privacy.link")}</Link>
+      <div class="setcard"><AiKey /></div>
+      <div class="setcard"><OnDevice /></div>
+      <div class="setcard"><Devices /></div>
+      <div class="setcard"><WiserSettings /></div>
+      <div class="setcard" id="skills"><SkillsSettings /></div>
+      <div class="setcard" id="appearance">
+        <h2>{t("settings.appearanceHeading")}</h2>
+        <p class="muted small">{t("settings.appearanceBody")}</p>
+        <div class="row" style="margin-bottom:12px">
+          {(["auto", "light", "sepia", "dark"] as const).map(th => (
+            <button key={th} type="button" class={`chip ${pr.theme === th ? "on" : ""}`} onClick={() => setPrefs({ theme: th })}>
+              {{ auto: t("reader.auto"), light: t("reader.light"), sepia: t("reader.sepia"), dark: t("reader.dark") }[th]}
+            </button>
+          ))}
+        </div>
+        <BgPicker />
       </div>
-      <BeforeUpdate />
+      <div class="setcard">
+        <h2>{t("settings.backupHeading")}</h2>
+        <p class="muted">{t("settings.backupBody")}</p>
+        <div class="row">
+          <button class="btn" onClick={async () => { try { save(await books.call<Blob>("backup"), `vicaria-backup-${day}.zip`); } catch (e) { toast(t("settings.backupFailed", { error: (e as Error).message })); } finally { progressStore.set(null); } }}>{t("settings.saveBackup")}</button>
+          <label class="btn ghost">{t("settings.restoreBackup")}<input type="file" accept=".zip,application/zip" hidden onChange={async e => {
+            const f = (e.target as HTMLInputElement).files?.[0]; if (!f) return;
+            try { const buf = await f.arrayBuffer(); const r = await books.call<{ books: number; ops: number }>("restore", [buf], [buf]); setLibrary(await listBooks()); toast(t("settings.restored", { books: r.books, ops: r.ops })); }
+            catch (x) { toast((x as Error).message); } finally { progressStore.set(null); }
+          }} /></label>
+          <button class="btn ghost" onClick={async () => save(await books.call<Blob>("markdown", [fullLabels()]), `vicaria-highlights-${day}.zip`)}>{t("settings.exportMarks")}</button>
+        </div>
+        <Previous />
+        <h2>{t("settings.booksHeading")}</h2>
+        {bs.length ? <ul class="manage">{bs.map(b => <BookRow key={b.id} b={b} />)}</ul> : <p class="muted">{t("settings.noBooks")}</p>}
+        <Removed />
+      </div>
+      <div class="setcard">
+        <h2>{t("settings.aboutHeading")}</h2>
+        <p class="muted">{t("settings.about", { version: VERSION })}</p>
+        <div class="row">
+          <button class="btn ghost" onClick={async () => toast((await checkForUpdate()) ? t("settings.updating") : t("settings.latest"))}>{t("settings.checkUpdates")}</button>
+          <a class="btn ghost" href={issueUrl(currentReport())} target="_blank" rel="noopener">{t("settings.feedback")}</a>
+          <Link class="btn ghost" href="/privacy">{t("privacy.link")}</Link>
+        </div>
+        <BeforeUpdate />
+      </div>
     </section>
   );
 }
@@ -142,12 +162,18 @@ function BeforeUpdate() {
 // The reader's own key for asking about books, for any of the providers in ROUTES. It stays on this device: never
 // synced, never in a backup.
 function AiKey() {
-  const [id, setId] = useState(() => activeRoute()?.route.id ?? ROUTES[0].id);
+  const [id, setId] = useState(() => {
+    const a = activeRoute()?.route.id;
+    return a && ROUTES.some(x => x.id === a) ? a : ROUTES[0].id;
+  });
   const [, bump] = useState(0), again = () => bump(n => n + 1);
   const r = routeById(id)!, has = hasKey(id), using = activeRoute()?.route.id === id;
   const [val, setVal] = useState("");
   const [models, setModels] = useState<string[]>([]);
   const [state, setState] = useState<string>("");
+  const [localTools, setLocalTools] = useState<DetectedLocalTool[]>([]);
+  const activeLocal = getLocalEnabled();
+  useEffect(() => { void detectLocalTools().then(setLocalTools); }, []);
   // coming back from OpenRouter's sign-in with a code in the address
   useEffect(() => {
     const code = orPending(); if (!code) return;
@@ -159,20 +185,41 @@ function AiKey() {
     const pick = pickModel(ids, route.model, route.cheap);
     if (pick && pick !== route.model) { setModel(route.id, pick); again(); }
   }
-  const check = async (k: string) => {
-    const route = routeById(id)!;
+  const check = async (k: string, targetId = id) => {
+    const route = routeById(targetId)!;
     setState(t("settings.checking"));
     try {
-      const now = route;
-      await stream(now, k, [{ role: "user", content: "Reply with the single word OK." }], { maxTokens: 16 });
-      setState(t("settings.keyAccepted", { name: r.name })); void learnModels(now, k); return true;
+      await stream(route, k, [{ role: "user", content: "Reply with the single word OK." }], { maxTokens: 16 });
+      setState(t("settings.keyAccepted", { name: route.name })); void learnModels(route, k); return true;
     }
     catch (e) { setState(e instanceof AiError ? e.message : t("settings.keyUnchecked")); return false; }
   };
-  const add = async (k: string) => { if (await check(k)) { setKey(id, k); setActive(id); setVal(""); again(); } };
+  const add = async (k: string) => {
+    const guessed = detectRouteFromKey(k);
+    const target = guessed ?? id;
+    if (guessed && guessed !== id) setId(guessed);
+    if (await check(k, target)) { setKey(target, k); setActive(target); setVal(""); again(); }
+  };
   return (
     <>
       <h2 id="ai">{t("settings.aiHeading")}</h2>
+      {localTools.length > 0 && (
+        <div class="local-ai">
+          <p class="small"><b>{t("settings.localAiTitle")}</b> <span class="muted">{t("settings.localAiBody")}</span></p>
+          <div class="row">
+            {localTools.map(tool => {
+              const on = activeRoute()?.route.id === tool.id;
+              return (
+                <button key={tool.id} type="button" class={`chip ${on ? "on" : ""}`} title={tool.detail} onClick={() => {
+                  if (on && activeLocal === tool.id) setLocalEnabled("");
+                  else setLocalEnabled(tool.id, tool.model);
+                  again();
+                }}>{on ? "✓ " : ""}{tool.name}</button>
+              );
+            })}
+          </div>
+        </div>
+      )}
       <p class="muted">{t("settings.aiBody", { name: r.name })}</p>
       <label class="row">{t("settings.provider")} <select value={id} onChange={e => { setId((e.target as HTMLSelectElement).value); setVal(""); setState(""); setModels([]); }}>
         {ROUTES.slice(0, 2).map(x => <option key={x.id} value={x.id}>{hasKey(x.id) ? "✓ " : ""}{x.name}</option>)}
@@ -187,7 +234,12 @@ function AiKey() {
         </div>
       ) : (
         <form class="row" onSubmit={e => { e.preventDefault(); const k = val.trim(); if (k) void add(k); }}>
-          <input type="password" autocomplete="off" spellcheck={false} placeholder={t("settings.keyPlaceholder", { name: r.name })} aria-label={t("settings.keyPlaceholder", { name: r.name })} value={val} onInput={e => setVal((e.target as HTMLInputElement).value)} />
+          <input type="password" autocomplete="off" spellcheck={false} placeholder={t("settings.keyPlaceholder", { name: r.name })} aria-label={t("settings.keyPlaceholder", { name: r.name })} value={val} onInput={e => {
+            const v = (e.target as HTMLInputElement).value;
+            setVal(v);
+            const g = detectRouteFromKey(v);
+            if (g && g !== id) setId(g);
+          }} />
           <button class="btn" disabled={!val.trim()}>{t("settings.addKey")}</button>
           <a href={r.keyUrl} target="_blank" rel="noopener">{t("settings.getKey")}</a>
         </form>
@@ -199,5 +251,84 @@ function AiKey() {
       </label>}
       {state && <p class="muted small" role="status">{state}</p>}
     </>
+  );
+}
+
+function SkillsSettings() {
+  const [list, setList] = useState<Skill[]>(() => loadSkills(lang));
+  const [name, setName] = useState("");
+  const [prompt, setPrompt] = useState("");
+  const [idea, setIdea] = useState("");
+  const [drafting, setDrafting] = useState(false);
+  const [editing, setEditing] = useState<string | null>(null);
+  const ai = activeRoute();
+  useEffect(() => onSkills(() => setList(loadSkills(lang))), []);
+  return (
+    <div class="skills-set">
+      <h2>{t("skills.heading")}</h2>
+      <p class="muted small">{t("skills.body")}</p>
+      {ai && (
+        <form class="row skill-creator" onSubmit={async e => {
+          e.preventDefault();
+          if (!idea.trim() || drafting) return;
+          setDrafting(true);
+          try {
+            const d = await draftSkillFromIdea(ai.route, ai.key, idea, lang);
+            setName(d.name);
+            setPrompt(d.prompt);
+            setIdea("");
+            toast(t("skills.draftReady"));
+          } catch (err) {
+            toast((err as Error).message || t("chat.somethingWrong"));
+          } finally {
+            setDrafting(false);
+          }
+        }}>
+          <input value={idea} maxLength={400} placeholder={t("skills.creatorPlaceholder")} aria-label={t("skills.creatorPlaceholder")} onInput={e => setIdea((e.target as HTMLInputElement).value)} />
+          <button type="submit" class="btn ghost" disabled={!idea.trim() || drafting}>{drafting ? t("skills.drafting") : t("skills.draftBtn")}</button>
+        </form>
+      )}
+      {list.length > 0 ? (
+        <ul class="skills-list">
+          {list.map(sk => (
+            <li key={sk.id}>
+              {editing === sk.id ? (
+                <div class="skill-edit">
+                  <input value={sk.name} maxLength={48} aria-label={t("skills.nameLabel")}
+                    onInput={e => setList(updateSkill(sk.id, { name: (e.target as HTMLInputElement).value }, lang))} />
+                  <textarea rows={2} value={sk.prompt} maxLength={1200} aria-label={t("skills.promptLabel")}
+                    onInput={e => setList(updateSkill(sk.id, { prompt: (e.target as HTMLTextAreaElement).value }, lang))} />
+                  <button type="button" class="btn ghost small" onClick={() => setEditing(null)}>{t("marks.done")}</button>
+                </div>
+              ) : (
+                <>
+                  <span><b>{sk.name}</b> <span class="muted small">{sk.prompt.length > 90 ? sk.prompt.slice(0, 90) + "…" : sk.prompt}</span></span>
+                  <span class="row">
+                    <button type="button" class="link" onClick={() => setEditing(sk.id)}>{t("skills.edit")}</button>
+                    <button type="button" class="link danger" onClick={() => setList(deleteSkill(sk.id, lang))}>{t("settings.remove")}</button>
+                  </span>
+                </>
+              )}
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p class="muted small">{t("skills.empty")}</p>
+      )}
+      <form class="skill-add" onSubmit={e => {
+        e.preventDefault();
+        if (!name.trim() || !prompt.trim()) return;
+        setList(addSkill(name, prompt, lang));
+        setName("");
+        setPrompt("");
+      }}>
+        <input value={name} maxLength={48} placeholder={t("skills.namePlaceholder")} aria-label={t("skills.nameLabel")} onInput={e => setName((e.target as HTMLInputElement).value)} />
+        <textarea rows={2} value={prompt} maxLength={1200} placeholder={t("skills.promptPlaceholder")} aria-label={t("skills.promptLabel")} onInput={e => setPrompt((e.target as HTMLTextAreaElement).value)} />
+        <div class="row">
+          <button type="submit" class="btn" disabled={!name.trim() || !prompt.trim()}>{t("skills.add")}</button>
+          <button type="button" class="link" onClick={() => setList(resetExampleSkills(lang))}>{t("skills.restoreExamples")}</button>
+        </div>
+      </form>
+    </div>
   );
 }

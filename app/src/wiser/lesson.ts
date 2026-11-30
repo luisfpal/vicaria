@@ -2,6 +2,7 @@
 // key chat:lesson:<id> and the same streaming call. A long thread folds its older part into one summary turn.
 import { stream, type Route, type Msg } from "../ai/providers";
 import { loadChat, saveChat, type Turn } from "../ai/ask";
+import { searchWeb, formatWebContext } from "../ai/web-rag";
 import { LESSON_MAX_OUT, SUMMARY_MAX_OUT, estimate, room, spent, loadSpend, saveSpend, dayOf } from "./budget";
 import { lessonMessages, parseLesson, LANG_NAME } from "./prompts";
 import { sample, spread, rng, type Source } from "./pick";
@@ -18,7 +19,16 @@ const chars = (ms: Msg[]) => ms.reduce((n, m) => n + (typeof m.content === "stri
 export async function makeLesson(d: LessonDeps): Promise<Lesson> {
   const now = d.now ?? Date.now(), day = dayOf(now), src = await d.load();
   const items = spread(sample(src.items, {}, 4, now, rng(`lesson${now}`)));
-  const msgs = lessonMessages({ prefs: d.prefs, lang: d.lang, library: src.books, memory: memoryFor(d.lessons), items, topic: d.topic, people: d.people });
+  // Enrich on-demand lessons with live ad-free web context (Wikipedia / DuckDuckGo) when online and not mocked
+  let webContext = "";
+  if (!d.fetch) {
+    const query = [d.topic, ...(d.people?.length ? d.people : d.prefs.people.slice(0, 2)), ...(!d.topic ? d.prefs.topics.slice(0, 1) : [])].filter(Boolean).join(" ").trim();
+    if (query) {
+      const hits = await searchWeb(query, d.lang, 3).catch(() => []);
+      webContext = formatWebContext(hits);
+    }
+  }
+  const msgs = lessonMessages({ prefs: d.prefs, lang: d.lang, library: src.books, memory: memoryFor(d.lessons), items, topic: d.topic, people: d.people, webContext });
   const need = estimate(chars(msgs)) + LESSON_MAX_OUT;
   if (!room(loadSpend(), day, need)) throw new LimitError();
   const r = await stream(d.ai.route, d.ai.key, msgs, { json: true, maxTokens: LESSON_MAX_OUT, signal: d.signal, fetch: d.fetch });

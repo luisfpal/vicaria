@@ -41,5 +41,5 @@ case "$os" in
     say "Installed Vicaria $ver as $bin/Vicaria.AppImage."
     say "On Ubuntu 24.04 and later it needs FUSE 2: sudo apt install libfuse2t64"
     ;;
-  *) fail "this installer is for Mac and Linux; see https://luisfpal.github.io/vicaria/get/" ;;
+  *) fail "this installer is for Mac and Linux; see https://luisfpal.github.io/vicaria/" ;;
 esac

@@ -2,6 +2,19 @@
 
 Notable changes for readers and contributors. Newest first. Versions follow `app/package.json`.
 
+## 1.1.0 (2026-11-30)
+
+- **Studio on-device voices and lock-screen playback.** Native 44.1 kHz neural TTS (Supertonic 3 ONNX) on Mac, Linux, and Android, paired with HTML audio WAV streaming, MediaSession lock-screen controls (-10s / +15s), Android foreground playback service, and saved listening positions with a 10-second rewind on resume.
+- **Hands-free voice chat and spoken replies.** On-device multilingual Whisper STT with automatic English/Spanish switching, 1-tap Listen on AI answers and Wiser lessons, and a live "Talk to the book" overlay with barge-in.
+- **Spaced-repetition Daily Review and life-domain archive.** Review highlights and saved thoughts on an SM-2 schedule inside Wiser, organize standalone nuggets under editable life domains (Wisdom, Psychology, Business, Investing, Health, Science, Character, Culture), and pull additional thoughts on demand.
+- **Substack and web articles offline.** Paste any public Substack, newsletter, or essay URL (or paste text directly) in Discover to strip ads and save it as a clean offline EPUB with highlights, audio, and Ask.
+- **1-tap PNG and social share cards.** Export any highlight, thought, nugget, or lesson as a 1080x1080 Obsidian, Paper, or Ink quote card or clean text for X, WhatsApp, or Telegram.
+- **Smarter Ask and modular AI skills.** Semantic SVG diagrams (cause, process, cycle, map, compare, timeline, plot), verified verbatim quotes on Chapter Cards with 1-tap highlighting, highlight-to-Ask distillation ("Keep the lesson"), live ad-free web context (Wikipedia and DuckDuckGo), editable and deletable AI skills with a conversational Skill Creator, and automatic detection of signed-in desktop CLIs (`claude`, `codex`, `gemini`, `ollama`) plus smart API key auto-detection.
+- **Discover and OS integration.** 1-tap native Gutenberg and Open Library downloads, Anna's Archive mirror switcher and EPUB-only filter, and OS "Open with Vicaria" for EPUB and PDF files on Mac, Linux, and Android.
+- **App-wide Ambient Background Studio and refreshed neon V-graph icon.** Added Midnight, Ember, and Sage presets, an app-wide toggle with automatic WCAG AA contrast dimming, and a sharper faceted 5-node V-graph icon for Mac, Linux, Android, and iOS.
+- **Untrusted-book security hardening.** Added zip-bomb protection, embedded SVG sanitization, strict CSP and tracker blocking on fixed-layout EPUBs, PDF.js XFA/remote-fetch lockdown, Rust SSRF and redirect-hop guards, Android incoming-intent size and magic-byte validation, and math-evaluator bounds.
+- **Android in-app update check.** Settings > Check for updates now checks GitHub Releases directly on Android alongside Obtainium.
+
 ## 1.0.1 (2026-11-23)
 
 - A rewrite of the app in TypeScript (`app/`), served at `/next/` next to the previous version while 1.0 is prepared.
@@ -10,13 +23,13 @@ Notable changes for readers and contributors. Newest first. Versions follow `app
   Anthropic, Google Gemini and xAI.
 - Library: a thin bar under each book shows how far you have read.
 - Ideas: a map of how your books connect, fast at 1,000 books.
-- Listen: any book read aloud, with a voice that runs on the device.
+- Listen: any book read aloud, with a voice that runs on your device.
 - PDF support, including right-to-left text.
 - Sync between devices by scanning a code; encrypted, peer to peer, with public relays as fallback.
 - Desktop apps (Mac, Linux) and an Android app, all a Tauri shell around the same web app, with signed updates.
 - Interface in English and Spanish.
-- New hourglass icon and a Get page with the right download for your device.
+- New icon and a Get page with the right download for your device.
 
 ## 0.x
 
-The Python-in-the-browser version, still served at the site root. See the git history of `book_reader/`.
+The Python-in-the-browser version. See the git history of `book_reader/`.

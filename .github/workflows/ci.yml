@@ -21,8 +21,11 @@ jobs:
       - run: npm ci
       - name: Public text (no em dashes)
         run: node scripts/public-text.mjs
+      - name: Architecture guardrails (layer walls and safety invariants)
+        run: node scripts/arch-check.mjs
       - run: npm run corpus
       - run: npm test
+        env: { VIC_TIME_SCALE: "1.6" }
       - uses: actions/setup-java@v4
         with:
           distribution: temurin

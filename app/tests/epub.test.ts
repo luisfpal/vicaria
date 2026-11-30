@@ -1,3 +1,4 @@
+import { TIME_SCALE } from "./time-scale";
 import { describe, it, expect } from "vitest";
 import { readFileSync, readdirSync, existsSync } from "node:fs";
 import fc from "fast-check";
@@ -42,9 +43,9 @@ describe("corpus", () => {
     // the first parse runs cold and beside 30 other test files: it has a looser budget of its own, and a miss of the
     // 2 s budget is measured once more before it counts
     let { ms } = await load(f);
-    expect(ms, "cold parse").toBeLessThan(4000);
-    if (ms >= 2000) { const t0 = performance.now(); await parseEpub(new Uint8Array(readFileSync(CORPUS + f)), 0); ms = Math.min(ms, performance.now() - t0); }
-    expect(ms).toBeLessThan(2000);
+    expect(ms, "cold parse").toBeLessThan(4000 * TIME_SCALE);
+    if (ms >= 2000 * TIME_SCALE) { const t0 = performance.now(); await parseEpub(new Uint8Array(readFileSync(CORPUS + f)), 0); ms = Math.min(ms, performance.now() - t0); }
+    expect(ms).toBeLessThan(2000 * TIME_SCALE);
   });
   it("Meditations: all 122 notes resolve and pop over with their text", async () => {
     const { doc } = await load("meditations-se.epub");

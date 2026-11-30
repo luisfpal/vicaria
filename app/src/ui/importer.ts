@@ -34,6 +34,42 @@ export async function importUrl(url: string, name: string, open = true) {
   } finally { const { dismiss } = await import("./state"); dismiss(id); }
 }
 
+// Direct HTTPS download through the native Tauri shell (bypasses browser CORS for Gutenberg / Internet Archive).
+export async function importNativeUrl(url: string, filename: string, title: string, open = true) {
+  if (typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) return importUrl(url, title, open);
+  const id = toast(t("importer.adding", { name: title }), { sticky: true });
+  try {
+    const { invoke } = await import("@tauri-apps/api/core");
+    const buf = await whileBusy("import", () => invoke<ArrayBuffer>("native_fetch_bytes", { url }));
+    const b = await whileBusy("import", () => books.call<LibraryBook>("importFile", [buf, filename], [buf]));
+    setLibrary(await listBooks()); persist();
+    if (open) go(`/book/${b.id}`);
+    return b;
+  } finally { const { dismiss } = await import("./state"); dismiss(id); }
+}
+
+// Pick up EPUB/PDF files handed to Vicaria via OS "Open with Vicaria" or Android Share.
+let checkingIncoming = false;
+export async function pickupNativeIncoming() {
+  if (checkingIncoming || typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) return;
+  checkingIncoming = true;
+  try {
+    const { invoke } = await import("@tauri-apps/api/core");
+    const names = await invoke<string[]>("native_list_incoming");
+    if (!names.length) return;
+    const files: File[] = [];
+    for (const name of names) {
+      try {
+        const buf = await invoke<ArrayBuffer>("native_read_incoming", { name });
+        const mime = /\.pdf$/i.test(name) ? "application/pdf" : "application/epub+zip";
+        files.push(new File([buf], name, { type: mime }));
+      } catch { /* skip unreadable */ }
+    }
+    if (files.length) await importFiles(files, true);
+  } catch { /* ignore */ }
+  finally { checkingIncoming = false; }
+}
+
 // The 0.x app on this device: its books, highlights, positions and cards move over in the background the first
 // time, and again whenever the 0.x app changed something (it keeps working side by side until it is retired).
 export interface LegacyResult { first: boolean; report: { books: { id: string }[]; highlights: { total: number; placed: number }; reader: Record<string, unknown> | null } }

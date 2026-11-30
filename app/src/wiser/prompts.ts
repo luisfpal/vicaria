@@ -63,7 +63,7 @@ export function fill(tpl: string, slots: Record<(typeof SLOTS)[number], string>)
 export interface LessonInput {
   prefs: Prefs; lang: string; library: { author: string; title: string }[];
   memory: { title: string; people: string[]; models: string[]; summary: string }[];
-  items: Cand[]; topic?: string; people?: string[];
+  items: Cand[]; topic?: string; people?: string[]; webContext?: string;
 }
 export function lessonMessages(i: LessonInput): Msg[] {
   const [lo, hi] = LENGTH_WORDS[i.prefs.length];
@@ -75,8 +75,9 @@ export function lessonMessages(i: LessonInput): Msg[] {
   const tpl = i.prefs.template.trim() || DEFAULT_TEMPLATE;
   const sys = [fill(tpl, { tone: TONE_WORDS[i.prefs.tone], people, topics, length: `${lo} to ${hi}`, avoid }), BLUEPRINT, `Write the lesson in ${LANG_NAME[i.lang] ?? "English"}.`].join("\n\n");
   const mats = i.items.slice(0, MAX_ITEMS).map((c, n) => `[${n + 1}] (${clip(c.title, 80)}${c.author ? `, ${clip(c.author, 60)}` : ""}) "${clip(c.text, ITEM_CHARS)}"${c.note ? ` Reader's note: ${clip(c.note, 160)}` : ""}`);
-  const user = mats.length ? `Things the reader marked, for a connection if one is natural (never required):\n${mats.join("\n")}` : "The reader has no marks yet. Pick a model that serves everyday life.";
-  return [{ role: "system", content: sys }, { role: "user", content: user }];
+  const parts = [mats.length ? `Things the reader marked, for a connection if one is natural (never required):\n${mats.join("\n")}` : "The reader has no marks yet. Pick a model that serves everyday life."];
+  if (i.webContext?.trim()) parts.push(`Live web research notes (use concrete facts, dates, or cases where helpful; never fabricate):\n${i.webContext.trim()}`);
+  return [{ role: "system", content: sys }, { role: "user", content: parts.join("\n\n") }];
 }
 export interface Parsed { title: string; body: string; people: string[]; models: string[]; summary: string }
 export function parseLesson(raw: string): Parsed | null {

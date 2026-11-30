@@ -1,5 +1,34 @@
 // Reading aloud, the parts that need no browser: sentences of a block, and which installed voice to use first.
 
+const MAX_CLAUSE = 180;
+
+// Split very long sentences (>180 chars) at natural clause boundaries (semicolon, colon, comma) so the first
+// spoken chunk starts immediately and cadence stays natural. Preserves exact character offsets.
+function splitLong(text: string, start: number, end: number): { start: number; end: number; text: string }[] {
+  const seg = text.slice(start, end);
+  if (seg.length <= MAX_CLAUSE) return [{ start, end, text: seg }];
+  const out: { start: number; end: number; text: string }[] = [];
+  let cur = start;
+  while (end - cur > MAX_CLAUSE) {
+    const slice = text.slice(cur, cur + MAX_CLAUSE);
+    // Prefer semicolon/colon, then comma, then space after at least 60 chars
+    let cut = -1;
+    for (const re of [/[;:][ \t]+/g, /,[ \t]+/g, /[ \t]+/g]) {
+      let m: RegExpExecArray | null;
+      while ((m = re.exec(slice))) {
+        const at = m.index + m[0].length;
+        if (at >= 60) cut = at;
+      }
+      if (cut >= 60) break;
+    }
+    if (cut < 60) break;
+    out.push({ start: cur, end: cur + cut, text: text.slice(cur, cur + cut) });
+    cur += cut;
+  }
+  if (cur < end) out.push({ start: cur, end, text: text.slice(cur, end) });
+  return out;
+}
+
 // Sentences of a text with their offsets. Very short pieces ("Mr.", "I.", a lone quote) join the next sentence,
 // so the voice does not stop after them.
 export function sentences(text: string, lang = "en"): { start: number; end: number; text: string }[] {
@@ -11,9 +40,9 @@ export function sentences(text: string, lang = "en"): { start: number; end: numb
   for (const p of parts) {
     const start: number = carry ?? p.start; carry = null;
     if (text.slice(start, p.end).trim().length < 12 && p !== parts[parts.length - 1]) { carry = start; continue; }
-    out.push({ start, end: p.end, text: text.slice(start, p.end) });
+    out.push(...splitLong(text, start, p.end));
   }
-  if (carry != null) out.push({ start: carry, end: text.length, text: text.slice(carry) });
+  if (carry != null) out.push(...splitLong(text, carry, text.length));
   return out.filter(s => /[\p{L}\p{N}]/u.test(s.text));
 }
 

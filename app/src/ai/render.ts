@@ -3,6 +3,7 @@
 // only open http(s) pages in a new tab, and images are never loaded (a model could put the reader's data in an image
 // address). KaTeX and Mermaid are passed in only once loaded, so a plain answer costs neither.
 import { Marked, type Tokens } from "marked";
+import { renderDiagram } from "./diagram";
 
 type Slot = { k: "math"; tex: string; display: boolean } | { k: "cite"; ids: string[] };
 export interface KatexLike { renderToString(tex: string, o: { displayMode: boolean; throwOnError: boolean; output?: "html" | "htmlAndMathml" | "mathml" }): string }
@@ -34,10 +35,16 @@ md.use({
     image(t: Tokens.Image) { return esc(t.text || ""); },
     link(t: Tokens.Link) {
       const inner = this.parser.parseInline(t.tokens);
-      return /^https?:\/\//i.test(t.href) ? `<a href="${esc(t.href)}" target="_blank" rel="noopener noreferrer nofollow">${inner}</a>` : inner;
+      const href = (t.href || "").trim();
+      return /^https?:\/\//i.test(href) && !/[\u0000-\u001f]/.test(href) ? `<a href="${esc(href)}" target="_blank" rel="noopener noreferrer nofollow">${inner}</a>` : inner;
     },
     code(t: Tokens.Code) {
       const lang = (t.lang || "").trim().split(/\s/)[0].toLowerCase();
+      if (lang === "diagram") {
+        const rendered = renderDiagram(t.text);
+        if (rendered) return rendered;
+        return `<pre><code class="lang-diagram">${esc(t.text)}</code></pre>`;
+      }
       if (lang === "mermaid") return `<div class="mermaid-src"><pre><code>${esc(t.text)}</code></pre></div>`;
       return `<pre><code${lang ? ` class="lang-${esc(lang)}"` : ""}>${esc(t.text)}</code></pre>`;
     },

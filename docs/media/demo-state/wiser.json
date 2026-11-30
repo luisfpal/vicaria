@@ -5,6 +5,7 @@
    "act": "Name one thing today that is not yours to control, and let it go.",
    "by": "Marcus Aurelius",
    "from": "Meditations",
+   "domain": "Wisdom",
    "src": "bundled",
    "daysAgo": 2
   },
@@ -13,6 +14,7 @@
    "act": "Do one small thing today you would admire in someone else.",
    "by": "Marcus Aurelius",
    "from": "Meditations, 10.16",
+   "domain": "Character",
    "src": "bundled",
    "daysAgo": 6
   },
@@ -21,6 +23,7 @@
    "act": "Find one hour you will give away today, and take it back.",
    "by": "Seneca",
    "from": "On the Shortness of Life",
+   "domain": "Psychology",
    "src": "bundled",
    "daysAgo": 11
   }

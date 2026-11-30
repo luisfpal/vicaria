@@ -16,4 +16,15 @@ let pending: Promise<Today> | null = null;
 export function getToday(): Promise<Today> {
   return pending ??= readAll().then(({ thoughts }) => todayThought({ load: loadSource, bundled: async () => (await loadBundled()).thoughts, say, lang, ai: dailyOff() ? null : activeRoute(), recent: thoughts.slice(0, 3).map(x => x.text) })).finally(() => { pending = null; });
 }
+export function getAnotherThought(recentText?: string): Promise<Today> {
+  return readAll().then(({ thoughts }) => todayThought({
+    load: loadSource,
+    bundled: async () => (await loadBundled()).thoughts,
+    say,
+    lang,
+    ai: dailyOff() ? null : activeRoute(),
+    recent: [recentText, ...thoughts.slice(0, 3).map(x => x.text)].filter((x): x is string => !!x),
+    fresh: true,
+  }));
+}
 export const openLessons = () => go("/wiser");

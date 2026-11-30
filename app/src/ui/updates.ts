@@ -8,11 +8,31 @@ import { toast, BASE } from "./state";
 import { isBusy, whenIdle } from "../core/busy";
 import { openState } from "../core/idb";
 import { t } from "../core/i18n";
-import { isNative, nativeUpdater, NATIVE_CHECK_EVERY } from "./nativeupdate";
+import { isNative, isAndroidNative, nativeUpdater, checkAndroidRelease, NATIVE_CHECK_EVERY } from "./nativeupdate";
 
-// In the desktop shell the shell's own updater does what the service worker does on the web (see nativeupdate.ts)
+// In the desktop shell the shell's own updater does what the service worker does on the web (see nativeupdate.ts).
+// On Android, Obtainium tracks GitHub releases directly; we also check the latest signed APK here so Settings >
+// Check for updates works even without Obtainium.
 let native: ReturnType<typeof nativeUpdater> | null = null;
+let androidOffered: string | null = null;
+async function checkAndroid(quiet = false): Promise<boolean> {
+  const rel = await checkAndroidRelease(__APP_VERSION__);
+  if (!rel) return false;
+  if (!quiet || androidOffered !== rel.version) {
+    androidOffered = rel.version;
+    toast(t("updates.nativeReady", { version: rel.version }), {
+      sticky: true,
+      action: { label: t("updates.download"), run: () => window.open(rel.url, "_blank", "noopener") },
+    });
+  }
+  return true;
+}
 function setupNative() {
+  if (isAndroidNative()) {
+    void checkAndroid(true);
+    setInterval(() => void checkAndroid(true), NATIVE_CHECK_EVERY);
+    return;
+  }
   native = nativeUpdater({
     check: async () => { const { check } = await import("@tauri-apps/plugin-updater"); return check(); },
     relaunch: async () => { const { relaunch } = await import("@tauri-apps/plugin-process"); return relaunch(); },
@@ -123,6 +143,7 @@ export function setupUpdates() {
   });
 }
 export async function checkForUpdate(): Promise<boolean> {
+  if (isAndroidNative()) return checkAndroid(false);
   if (native) return native.run(false);
   if (!reg) return false;
   await check();

@@ -5,7 +5,7 @@ import { cachedHead as loadHead, cachedSection as loadSection, lastSpot } from "
 import type { Section, Note, Anchor } from "../core/types";
 import { addOp, bookOps, anchorsMap, resolver, position as readPosition, onOp, onAnchors } from "../core/ops";
 import { foldMarks, type Mark, type Color } from "../core/marks";
-import { createMark, MarkError } from "../core/marks-io";
+import { createMark, removeMark, setNote as saveMarkNote, MarkError } from "../core/marks-io";
 import { BgLayer, BgPicker } from "./background";
 import { paintMarks, glyphsFor, markAt, canHighlight, type Glyph } from "./paint";
 import { SelectionBar, MarkSheet, MarksPanel, NoteDraft } from "./marks-ui";
@@ -52,7 +52,7 @@ export function Reader({ id }: { id: string }) {
   const [sel, setSel] = useState<{ a: Anchor; x: number; y: number } | null>(null);
   const [edit, setEdit] = useState<{ id: string; x: number; y: number; focusNote?: boolean } | null>(null);
   const [draft, setDraft] = useState<{ a: Anchor; x: number; y: number; sticky: boolean } | null>(null);
-  const [askSel, setAskSel] = useState<{ section: number; block: number; text: string } | null>(null);
+  const [askSel, setAskSel] = useState<{ section: number; block: number; text: string; markId?: string } | null>(null);
   const [pic, setPic] = useState<{ img: HTMLImageElement; block: number; x: number; y: number } | null>(null);
   const [askPic, setAskPic] = useState<Blob | null>(null);
   const [Ask, setAsk] = useState<typeof import("./chat").AskPanel | null>(null);
@@ -319,7 +319,7 @@ export function Reader({ id }: { id: string }) {
   const pos = sec ? linear.findIndex(s => s.idx === sec.idx) : -1;
   const prev = pos > 0 ? linear[pos - 1] : null, next = pos >= 0 && pos < linear.length - 1 ? linear[pos + 1] : null;
   const chapterOf = (s: number) => (h?.meta.format === "pdf" && h.toc.find(x => x.section === s) || h?.toc.filter(x => x.section <= s).pop())?.title || info?.[s]?.title || "";
-  const listenMeta = () => ({ title: h?.meta.title || "", author: h?.meta.author || "", chapter: sec ? chapterOf(sec.idx) : "", lang: h?.meta.language || "en" });
+  const listenMeta = () => ({ bookId: id, section: sec?.idx ?? 0, title: h?.meta.title || "", author: h?.meta.author || "", chapter: sec ? chapterOf(sec.idx) : "", lang: h?.meta.language || "en" });
   const listenEnd = () => { const nx = next; if (!nx) return null; return () => { listenNext.current = true; open({ section: nx.idx, block: 0 }, false); }; };
   const startListen = async () => {
     const m = Listen ?? await import("./listen"); setListen(() => m);
@@ -333,12 +333,12 @@ export function Reader({ id }: { id: string }) {
     <div class={`reader ${h?.meta.vertical ? "vertical" : ""}`} lang={h?.meta.language} dir={h?.meta.dir}>
       <BgLayer textShown={!!sec} />
       <header class="rbar" dir="ltr">
-        <a class="icon" href={BASE + "/"} aria-label={t("reader.library")} onClick={e => { e.preventDefault(); go("/"); }}>←</a>
+        <a class="icon" href={BASE + "/"} aria-label={t("reader.library")} onClick={e => { e.preventDefault(); go("/"); }}><svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M11 4L6 9l5 5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" /></svg></a>
         <div class="rtitle"><b>{h?.meta.title || ""}</b>{sec && <span>{chapterOf(sec.idx)}</span>}</div>
-        <button class="icon" aria-label={t("reader.contents")} onClick={() => setPanel(panel === "contents" ? null : "contents")}>☰</button>
-        <button class="icon" aria-label={t("reader.searchInBook")} onClick={() => setPanel(panel === "search" ? null : "search")}>⌕</button>
+        <button class="icon" aria-label={t("reader.contents")} onClick={() => setPanel(panel === "contents" ? null : "contents")}><svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M3 5h12M3 9h12M3 13h8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" /></svg></button>
+        <button class="icon" aria-label={t("reader.searchInBook")} onClick={() => setPanel(panel === "search" ? null : "search")}><svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><circle cx="8" cy="8" r="4.8" fill="none" stroke="currentColor" stroke-width="1.6" /><path d="M11.6 11.6L15 15" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" /></svg></button>
         <button class="icon" aria-label={t("reader.bookmarkPage")} onClick={e => { const a = topAnchor(); const r = (e.currentTarget as HTMLElement).getBoundingClientRect(); if (a) bookmark(a, r.left, r.bottom + 8); }}><svg width="16" height="18" viewBox="0 0 16 18" aria-hidden="true"><path d="M3 1.5h10v15l-5-3.6-5 3.6z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" /></svg></button>
-        <button class="icon" aria-label={t("reader.marks")} onClick={() => setPanel(panel === "marks" ? null : "marks")}>✎</button>
+        <button class="icon" aria-label={t("reader.marks")} onClick={() => setPanel(panel === "marks" ? null : "marks")}><svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M12.5 3.2l2.3 2.3-8.3 8.3-3 .7.7-3z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" /></svg></button>
         <button class="icon" aria-label={t("reader.listen")} onClick={startListen}><svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M3 7h3l4-3.5v11L6 11H3z" fill="currentColor" /><path d="M12.5 6.2a4 4 0 0 1 0 5.6M14.6 4.1a7 7 0 0 1 0 9.8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" /></svg></button>
         <button class="icon ask" aria-label={t("reader.askAbout")} onClick={() => { setAskSel(null); setAskPic(null); setPanel(panel === "ask" ? null : "ask"); }}>{t("reader.ask")}</button>
         <button class="icon" aria-label={t("reader.textSettings")} onClick={() => setPanel(panel === "type" ? null : "type")}>Aa</button>
@@ -377,7 +377,14 @@ export function Reader({ id }: { id: string }) {
       </div>}
       {draft && <NoteDraft x={draft.x} y={draft.y} sticky={draft.sticky} onClose={() => setDraft(null)}
         onSave={text => createMark(id, draft.sticky ? { at: draft.a, sticky: { side: "r", tint: "yellow" } } : { at: draft.a }, { note: text })} />}
-      {edit && editing && <MarkSheet m={editing} x={edit.x} y={edit.y} focusNote={edit.focusNote} onClose={() => setEdit(null)} />}
+      {edit && editing && <MarkSheet m={editing} x={edit.x} y={edit.y} focusNote={edit.focusNote} bookTitle={h?.meta.title} bookAuthor={h?.meta.author}
+        onAsk={editing.at?.exact ? () => {
+          setAskSel({ section: editing.at!.section, block: editing.at!.block, text: editing.at!.exact, markId: editing.id });
+          setAskPic(null);
+          setEdit(null);
+          setPanel("ask");
+        } : undefined}
+        onClose={() => setEdit(null)} />}
       {panel && h && sec && (
         <div class="panel" dir="ltr" role="dialog" aria-label={panel}>
           <div class="ptop"><b>{{ contents: t("reader.contents"), search: t("reader.search"), type: t("reader.text"), marks: t("reader.marks"), ask: t("reader.ask") }[panel]}</b><button class="icon" aria-label={t("reader.close")} onClick={() => setPanel(null)}>×</button></div>
@@ -385,6 +392,41 @@ export function Reader({ id }: { id: string }) {
           {panel === "search" && <Search id={id} onPick={x => open({ section: x.section, block: x.block, flash: true })} />}
           {panel === "type" && <TypePanel pdf={h.meta.format === "pdf"} />}
           {panel === "ask" && (Ask ? <Ask book={{ id, title: h.meta.title, author: h.meta.author }} selection={askSel} picture={askPic} chapterOf={chapterOf} place={placeShown}
+            onMarkRemoved={mid => { const m = marks.find(x => x.id === mid); if (m) void removeMark(m); }}
+            onSaveMarkNote={(mid, note) => { const m = marks.find(x => x.id === mid); if (m) void saveMarkNote(m, m.note ? `${m.note}\n\n${note}` : note); }}
+            onHighlightQuote={async (quote, note) => {
+              if (!sec) return false;
+              const needle = quote.replace(/\s+/g, " ").trim().toLowerCase();
+              for (let b = 0; b < sec.blocks.length; b++) {
+                const raw = sec.blocks[b] || "";
+                const low = raw.toLowerCase();
+                let off = low.indexOf(needle);
+                let len = needle.length;
+                if (off < 0) {
+                  // Handle whitespace differences between chapter text and block text
+                  const norm = raw.replace(/\s+/g, " ").toLowerCase();
+                  const ni = norm.indexOf(needle);
+                  if (ni >= 0) { off = Math.min(ni, Math.max(0, raw.length - 1)); len = Math.min(needle.length, raw.length - off); }
+                }
+                if (off >= 0) {
+                  const exact = raw.slice(off, off + len);
+                  const anchor = {
+                    section: sec.idx,
+                    block: b,
+                    offset: off,
+                    endBlock: b,
+                    endOffset: off + exact.length,
+                    exact,
+                    prefix: raw.slice(Math.max(0, off - 40), off),
+                    suffix: raw.slice(off + exact.length, off + exact.length + 40),
+                  };
+                  await createMark(id, { at: anchor, color: "yellow" }, note ? { note } : undefined);
+                  open({ section: sec.idx, block: b, flash: true });
+                  return true;
+                }
+              }
+              return false;
+            }}
             onCite={(s, b) => { open({ section: s, block: b, flash: true }); if (innerWidth < 700) setPanel(null); }} /> : <p class="muted">{t("reader.loading")}</p>)}
           {panel === "marks" && <MarksPanel book={id} marks={marks} chapterOf={chapterOf} onPick={m => open({ section: m.at!.section, block: m.at!.block, flash: true })} onEdit={m => setEdit({ id: m.id, x: innerWidth / 2, y: 80 })} />}
         </div>

@@ -3,6 +3,7 @@
 // by page and quote like any other, and search, listening, sync and questions work on PDFs unchanged.
 import type { BookDoc, Section, TocEntry } from "./types";
 import { buildPassages } from "./epub";
+import { MAX_BOOK_BYTES } from "./book-safety";
 
 export const isPdf = (b: Uint8Array) => b[0] === 0x25 && b[1] === 0x50 && b[2] === 0x44 && b[3] === 0x46; // %PDF
 export const PAGES_PER_PART = 20; // a PDF with no outline is read in parts of this many pages
@@ -63,7 +64,18 @@ export async function loadPdfjs(): Promise<Pdfjs> {
 }
 
 export async function readPages(pdfjs: Pdfjs, bytes: Uint8Array) {
-  const task = pdfjs.getDocument({ data: bytes.slice(), disableFontFace: true, verbosity: 0 });
+  if (bytes.byteLength > MAX_BOOK_BYTES) throw new Error("this PDF is too large to open safely");
+  if (!isPdf(bytes)) throw new Error("this file is not a valid PDF");
+  // Disable XFA forms and remote range fetching for untrusted PDFs (PDF.js v5 never uses eval,
+  // and Vicaria never mounts PDF.js annotation/JS scripting layers).
+  const task = pdfjs.getDocument({
+    data: bytes.slice(),
+    disableFontFace: true,
+    enableXfa: false,
+    disableAutoFetch: true,
+    disableStream: true,
+    verbosity: 0,
+  });
   const doc = await task.promise;
   const pages: PdfPage[] = [];
   for (let i = 1; i <= doc.numPages; i++) {

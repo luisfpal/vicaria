@@ -40,9 +40,14 @@ jobs:
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: >
-          npx tauri build --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}
-          --config "{\"plugins\":{\"updater\":{\"pubkey\":\"${{ vars.UPDATER_PUBKEY }}\"}}}"
+        run: |
+          # Retry once on transient macOS bundle_dmg.sh hdiutil races
+          for attempt in 1 2; do
+            npx tauri build --target ${{ matrix.target }} --bundles ${{ matrix.bundles }} \
+              --config "{\"plugins\":{\"updater\":{\"pubkey\":\"${{ vars.UPDATER_PUBKEY }}\"}}}" && break
+            [ "$attempt" -eq 2 ] && exit 1
+            sleep 5
+          done
       - name: Collect
         shell: bash
         run: |
@@ -89,6 +94,9 @@ jobs:
         run: |
           export NDK_HOME="$ANDROID_HOME/ndk/27.0.12077973"
           ls "$NDK_HOME" >/dev/null
+          NDK_BIN="$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          export CC_aarch64_linux_android="$NDK_BIN/aarch64-linux-android24-clang"
+          export AR_aarch64_linux_android="$NDK_BIN/llvm-ar"
           npx tauri android build --apk --target aarch64
       - name: Collect
         run: |
@@ -98,6 +106,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: { name: android, path: out/* }
   publish:
+    if: startsWith(github.ref, 'refs/tags/v')
     needs: [desktop, android]
     runs-on: ubuntu-latest
     steps:

@@ -1,8 +1,9 @@
 // EPUB to BookDoc: one intact semantic copy per book. Runs in a worker (no DOM needed) and in Node tests.
-import { unzipSync, strFromU8 } from "fflate";
+import { strFromU8 } from "fflate";
 import { parseDocument, DomUtils } from "htmlparser2";
 import type { Element, AnyNode, Document } from "domhandler";
 import { PARSER_VERSION, type BookDoc, type BookMeta, type Note, type Passage, type Section, type SectionKind, type TocEntry } from "./types";
+import { safeUnzip, sanitizeSvgBytes } from "./book-safety";
 
 export class EpubError extends Error {}
 
@@ -17,10 +18,14 @@ const attr = (e: Element, name: string): string | undefined => {
 const epubType = (e: Element) => (e.attribs["epub:type"] || e.attribs["role"] || "").toLowerCase();
 const kids = (e: Element | Document) => e.children;
 
+function safeDecode(s: string): string {
+  try { return decodeURIComponent(s); } catch { return s; }
+}
+
 function resolvePath(base: string, rel: string): string {
   const [path] = rel.split("#");
   if (/^[a-z]+:/i.test(path)) return path;
-  const parts = (base.includes("/") ? base.slice(0, base.lastIndexOf("/") + 1) : "").concat(decodeURIComponent(path)).split("/");
+  const parts = (base.includes("/") ? base.slice(0, base.lastIndexOf("/") + 1) : "").concat(safeDecode(path)).split("/");
   const out: string[] = [];
   for (const p of parts) { if (p === "..") out.pop(); else if (p !== "." && p !== "") out.push(p); }
   return out.join("/");
@@ -42,7 +47,7 @@ const text = (n: AnyNode | AnyNode[]) => DomUtils.textContent(n).replace(/\s+/g,
 const BLOCK = new Set(["p", "h1", "h2", "h3", "h4", "h5", "h6", "li", "pre", "dt", "dd", "figcaption", "blockquote", "td", "th", "caption", "hr", "figure", "table", "div", "section", "aside", "header", "footer", "article", "ul", "ol", "dl", "tr", "tbody", "thead", "tfoot", "nav", "body", "hgroup", "math"]);
 const LEAF_BLOCK = new Set(["p", "h1", "h2", "h3", "h4", "h5", "h6", "li", "pre", "dt", "dd", "figcaption", "caption", "td", "th"]);
 const KEEP = new Set(["p", "div", "section", "article", "aside", "header", "footer", "hgroup", "nav", "h1", "h2", "h3", "h4", "h5", "h6", "blockquote", "ul", "ol", "li", "dl", "dt", "dd", "pre", "code", "em", "i", "strong", "b", "u", "s", "sub", "sup", "small", "span", "a", "img", "figure", "figcaption", "table", "thead", "tbody", "tfoot", "tr", "th", "td", "caption", "colgroup", "col", "br", "hr", "abbr", "cite", "q", "ruby", "rt", "rp", "rb", "bdi", "bdo", "var", "kbd", "samp", "mark", "del", "ins", "wbr", "dfn", "time", "address"]);
-const DROP = new Set(["script", "style", "link", "meta", "title", "head", "iframe", "object", "embed", "form", "input", "button", "select", "textarea", "audio", "video", "source", "canvas", "noscript", "template"]);
+const DROP = new Set(["script", "style", "link", "meta", "title", "head", "iframe", "object", "embed", "applet", "base", "frame", "frameset", "marquee", "form", "input", "button", "select", "textarea", "audio", "video", "source", "canvas", "noscript", "template"]);
 const MATH_TAGS = new Set(["math", "mi", "mn", "mo", "ms", "mtext", "mspace", "mrow", "mfrac", "msqrt", "mroot", "mstyle", "merror", "mpadded", "mphantom", "menclose", "msub", "msup", "msubsup", "munder", "mover", "munderover", "mmultiscripts", "mprescripts", "none", "mtable", "mtr", "mtd", "mlabeledtr", "semantics", "annotation", "annotation-xml", "maction", "mfenced", "mglyph", "malignmark", "maligngroup", "mlongdiv", "mstack", "msgroup", "msrow", "mscarries", "mscarry", "msline"]);
 const KEEP_ATTR = new Set(["lang", "dir", "colspan", "rowspan", "alt", "title", "start", "reversed", "value", "datetime", "abbr", "scope", "span"]);
 const PG_START = /\*\*\*\s*START OF (THE|THIS) PROJECT GUTENBERG/i;
@@ -179,7 +184,7 @@ class SectionWriter {
     if (href && !/^[a-z]+:/i.test(href)) {
       const path = href.startsWith("#") ? this.path : resolvePath(this.path, href);
       const frag = href.includes("#") ? href.slice(href.indexOf("#") + 1) : "";
-      const target = frag ? this.ctx.ids.get(`${path}#${decodeURIComponent(frag)}`) : undefined;
+      const target = frag ? this.ctx.ids.get(`${path}#${safeDecode(frag)}`) : undefined;
       const sec = this.ctx.sectionOf.get(path);
       const noteId = target ? this.ctx.noteTargets.get(target.el) || this.ctx.noteTargets.get(closestBlock(target.el)) : undefined;
       const et = epubType(n);
@@ -248,7 +253,11 @@ export async function parseEpub(bytes: Uint8Array, addedAt = Date.now()): Promis
 
 export function parseEpubSync(bytes: Uint8Array, hash: string, addedAt: number): ParsedEpub {
   let files: Files;
-  try { files = unzipSync(bytes); } catch (e) { throw new EpubError("This file is not a readable EPUB (the zip archive is damaged)."); }
+  try { files = safeUnzip(bytes); } catch (e) {
+    const msg = (e as Error)?.message || "";
+    if (/too large|too many files|zip bomb|unsafe compression/i.test(msg)) throw new EpubError(msg);
+    throw new EpubError("This file is not a readable EPUB (the zip archive is damaged).");
+  }
   for (const k of Object.keys(files)) if (k.startsWith("/")) { files[k.slice(1)] = files[k]; delete files[k]; }
   if (Object.keys(files).some(k => /^META-INF\/(encryption|rights)\.xml$/.test(k)) && isDrm(files)) throw new EpubError("This book is locked with DRM, so it cannot be opened here.");
   const container = files["META-INF/container.xml"] ? xml(files, "META-INF/container.xml") : null;
@@ -336,7 +345,7 @@ export function parseEpubSync(bytes: Uint8Array, hash: string, addedAt: number):
       const cls = (a.attribs.class || "") + " " + (a.attribs.id || "");
       if (!/noteref/.test(et) && !(NOTEREF_TEXT.test(lbl) && (inSup || /^\[.*\]$/.test(lbl) || /note|fn|ftn/i.test(cls)))) continue;
       const path = href.startsWith("#") ? spine[i].item!.href : resolvePath(spine[i].item!.href, href);
-      const t = ctx.ids.get(`${path}#${decodeURIComponent(href.slice(href.indexOf("#") + 1))}`);
+      const t = ctx.ids.get(`${path}#${safeDecode(href.slice(href.indexOf("#") + 1))}`);
       if (t) cands.push({ a, t });
     }
   });
@@ -412,7 +421,7 @@ export function parseEpubSync(bytes: Uint8Array, hash: string, addedAt: number):
   let toc: TocEntry[] = [];
   const blockFor = (path: string, frag: string) => {
     const s = sectionOf.get(path); if (s == null) return null;
-    return { section: s, block: frag ? (writers[s].blockOfId.get(decodeURIComponent(frag)) ?? 0) : 0 };
+    return { section: s, block: frag ? (writers[s].blockOfId.get(safeDecode(frag)) ?? 0) : 0 };
   };
   if (navDom && navItem) {
     const nav = findOne(navDom.children, e => local(e.name) === "nav" && /\btoc\b/.test(epubType(e))) || findOne(navDom.children, e => local(e.name) === "nav");
@@ -491,27 +500,56 @@ export function parseEpubSync(bytes: Uint8Array, hash: string, addedAt: number):
     language, dir: rtl ? "rtl" : "ltr", vertical, cover, size: bytes.length, addedAt, start, ...(startBlock ? { startBlock } : {}),
   };
   const images: Record<string, Uint8Array> = {};
-  for (const p of Object.keys(ctx.images)) images[p] = files[p];
-  if (cover && !images[cover]) { images[cover] = files[cover]; ctx.images[cover] = mediaTypes.get(cover) || "image/jpeg"; }
+  const maybeCleanImg = (p: string, raw: Uint8Array) => (/svg/i.test(ctx.images[p] || "") || /\.svg$/i.test(p)) ? sanitizeSvgBytes(raw) : raw;
+  for (const p of Object.keys(ctx.images)) images[p] = maybeCleanImg(p, files[p]);
+  if (cover && !images[cover]) { ctx.images[cover] = mediaTypes.get(cover) || "image/jpeg"; images[cover] = maybeCleanImg(cover, files[cover]); }
   void pkg;
   return { doc: { v: PARSER_VERSION, meta, sections, toc, notes, passages, images: ctx.images, stats }, images };
 }
 
-// Fixed-layout page: the page's own markup, scripts and handlers removed, CSS inlined, resources listed so the
-// reader can swap in local URLs. It is shown in a sandboxed frame with scripts disabled.
+const FIXED_CSP = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src blob: data:; style-src 'unsafe-inline'; font-src blob: data:;">`;
+
+// Fixed-layout page: the page's own markup, active tags/scripts/handlers and external trackers removed,
+// CSS inlined, strict CSP injected, resources listed so the reader can swap in local URLs.
+// It is shown in a sandboxed frame with scripts disabled.
 function fixedPage(files: Files, path: string, mediaTypes: Map<string, string>, images: Record<string, string>) {
   let src = strFromU8(files[path]).replace(/^\uFEFF/, "");
   const vp = src.match(/<meta[^>]+name="viewport"[^>]+content="([^"]+)"/i)?.[1] || "";
   const w = +(vp.match(/width\s*=\s*(\d+)/)?.[1] || 0) || 1000, h = +(vp.match(/height\s*=\s*(\d+)/)?.[1] || 0) || 1400;
-  src = src.replace(/<script[\s\S]*?<\/script>/gi, "").replace(/\son\w+\s*=\s*("[^"]*"|'[^']*')/gi, "").replace(/javascript:/gi, "");
+  // Strip dangerous elements, http-equiv refreshes, inline handlers, and javascript:/vbscript: URIs
+  src = src
+    .replace(/<(script|iframe|object|embed|applet|foreignObject|form)\b[\s\S]*?<\/\1\s*>/gi, "")
+    .replace(/<(script|iframe|object|embed|applet|foreignObject|form|base)\b[^>]*\/?>/gi, "")
+    .replace(/<meta\b[^>]*http-equiv\s*=[^>]*>/gi, "")
+    .replace(/\s+on[a-z0-9_-]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "")
+    .replace(/(?:javascript|vbscript)\s*:/gi, "blocked:");
   let imgs = 0;
-  const res = (rel: string, base = path) => { const p = resolvePath(base, rel); if (files[p]) { images[p] = mediaTypes.get(p) || "application/octet-stream"; imgs++; return `vic-res:${p}`; } return rel; };
+  const res = (rel: string, base = path) => { const p = resolvePath(base, rel); if (files[p]) { images[p] = mediaTypes.get(p) || "application/octet-stream"; imgs++; return `vic-res:${p}`; } return ""; };
+  const cleanCss = (css: string, base: string) => css
+    .replace(/@import\b[^;]+;?/gi, "")
+    .replace(/url\(\s*['"]?([^'")]+)['"]?\s*\)/gi, (_u, u: string) => {
+      const t = u.trim();
+      if (/^data:(?:image|font)\//i.test(t)) return `url("${t}")`;
+      if (/^(?:https?:|\/\/|javascript:|vbscript:|data:)/i.test(t)) return "none";
+      const local = res(t, base);
+      return local ? `url("${local}")` : "none";
+    });
   src = src.replace(/<link[^>]+href="([^"]+\.css)"[^>]*>/gi, (_m, href) => {
     const p = resolvePath(path, href); if (!files[p]) return "";
-    const css = strFromU8(files[p]).replace(/url\(\s*['"]?([^'")]+)['"]?\s*\)/g, (_u, u) => /^data:/.test(u) ? `url(${u})` : `url("${res(u, p)}")`);
-    return `<style>${css.replace(/<\/style/gi, "")}</style>`;
+    return `<style>${cleanCss(strFromU8(files[p]), p).replace(/<\/style/gi, "")}</style>`;
   });
-  src = src.replace(/\b(src|xlink:href)\s*=\s*"([^"#][^"]*)"/gi, (_m, a, u) => /^(data:|https?:)/.test(u) ? `${a}="${u}"` : `${a}="${res(u)}"`);
+  src = src.replace(/<link\b[^>]*>/gi, "");
+  src = src.replace(/<style\b([^>]*)>([\s\S]*?)<\/style\s*>/gi, (_m, attrs, css) => `<style${attrs}>${cleanCss(css, path)}</style>`);
+  // Block external tracking pixels & non-image data URIs; only allow local book resources or safe data:image/
+  src = src.replace(/\b(src|xlink:href)\s*=\s*"([^"#][^"]*)"/gi, (_m, a, u: string) => {
+    const t = u.trim();
+    if (/^data:image\/(?:png|jpeg|jpg|gif|webp);base64,/i.test(t)) return `${a}="${t}"`;
+    if (/^(?:https?:|\/\/|data:|javascript:|vbscript:)/i.test(t)) return `${a}=""`;
+    const local = res(t);
+    return local ? `${a}="${local}"` : `${a}=""`;
+  });
+  // Inject strict CSP so even inside sandboxed srcdoc iframe no network or script execution is possible
+  src = /<head\b[^>]*>/i.test(src) ? src.replace(/<head\b[^>]*>/i, m => `${m}${FIXED_CSP}`) : `${FIXED_CSP}${src}`;
   const textOnly = DomUtils.textContent(parseXml(src.replace(/<style[\s\S]*?<\/style>/gi, ""))).replace(/\s+/g, " ").trim();
   return { html: src.replace(/^<\?xml[^>]*>\s*/, ""), w, h, text: textOnly, imgs };
 }

@@ -186,7 +186,7 @@ async function replay(page, byslug) {
   if (existsSync(join(STATE, "wiser.json"))) {
     const w = read("wiser.json"), at = d => t0 - d * 86400e3, dayOf = ms => { const d = new Date(ms); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
     await writeOps(page, [
-      ...w.thoughts.map((x, i) => ({ id: `demo.w${i}`, dev: "demo", t: at(x.daysAgo), c: 0, k: "thought", v: { id: `th-demo${i}`, text: x.text, act: x.act, by: x.by, from: x.from, src: x.src, day: dayOf(at(x.daysAgo)), made: at(x.daysAgo) } })),
+      ...w.thoughts.map((x, i) => ({ id: `demo.w${i}`, dev: "demo", t: at(x.daysAgo), c: 0, k: "thought", v: { id: `th-demo${i}`, text: x.text, act: x.act, by: x.by, from: x.from, ...(x.domain ? { domain: x.domain } : {}), src: x.src, day: dayOf(at(x.daysAgo)), made: at(x.daysAgo) } })),
       ...w.lessons.map((x, i) => ({ id: `demo.l${i}`, dev: "demo", t: at(x.daysAgo), c: 0, k: "lesson", v: { id: `les-demo${i}`, title: x.title, body: x.body, people: x.people, models: x.models, summary: x.summary, topics: x.topics, lang: "en", src: "ai", made: at(x.daysAgo), ...(x.fav ? { fav: true } : {}) } })),
     ]);
     console.log(`replayed ${w.thoughts.length} thoughts and ${w.lessons.length} lessons`);

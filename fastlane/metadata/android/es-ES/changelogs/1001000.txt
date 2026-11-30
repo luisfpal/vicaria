@@ -1,0 +1,7 @@
+- Voces de estudio en el dispositivo con controles en pantalla bloqueada
+- Chat de voz manos libres con dictado Whisper sin conexión
+- Repaso diario con repetición espaciada y áreas de vida editables en Más sabio
+- Guarda artículos públicos de Substack y ensayos web como EPUB sin conexión
+- Tarjetas PNG para compartir citas, subrayados y lecciones a un toque
+- Habilidades de IA editables, citas verificadas en fichas de capítulo y diagramas SVG
+- Protección contra scripts y bombas zip en libros, y aviso de actualizaciones en Android

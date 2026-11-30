@@ -1,0 +1,18 @@
+Categories:
+  - Reading
+License: AGPL-3.0-or-later
+AuthorName: Luis Palacios
+WebSite: https://luisfpal.github.io/vicaria/
+SourceCode: https://github.com/luisfpal/vicaria
+IssueTracker: https://github.com/luisfpal/vicaria/issues
+Changelog: https://github.com/luisfpal/vicaria/releases
+
+AutoName: Vicaria
+
+RepoType: git
+Repo: https://github.com/luisfpal/vicaria.git
+
+AutoUpdateMode: Version
+UpdateCheckMode: Tags
+CurrentVersion: 1.0.1
+CurrentVersionCode: 10001

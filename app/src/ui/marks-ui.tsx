@@ -56,7 +56,7 @@ export function SelectionBar(p: { x: number; y: number; onColor: (c: Color) => v
 }
 
 // Edit one mark. Every control writes at once (no Save for colors and toggles); the note saves on blur and Done.
-export function MarkSheet(p: { m: Mark; x: number; y: number; focusNote?: boolean; onClose: () => void }) {
+export function MarkSheet(p: { m: Mark; x: number; y: number; focusNote?: boolean; bookTitle?: string; bookAuthor?: string; onAsk?: () => void; onClose: () => void }) {
   const { m } = p;
   const [text, setText] = useState(m.note || "");
   const [tag, setTag] = useState("");
@@ -104,6 +104,8 @@ export function MarkSheet(p: { m: Mark; x: number; y: number; focusNote?: boolea
         <button class={`chip ${m.loved ? "on" : ""}`} aria-pressed={!!m.loved} onClick={() => up({ loved: !m.loved })}>{t("marks.loved")}</button>
         {!m.bookmark && <button class={`chip ${m.sticky ? "on" : ""}`} aria-pressed={!!m.sticky} disabled={!m.sticky && !text.trim()} title={!text.trim() ? t("marks.writeNoteFirst") : ""}
           onClick={async () => { if (!m.sticky) await saveNote(); up({ sticky: m.sticky ? null : { side: "r", tint: m.color || "yellow" } }); }}>{t("marks.sticky")}</button>}
+        {p.onAsk && !m.bookmark && <button class="chip" onClick={() => { void saveNote(); p.onAsk!(); }}>{t("marks.ask")}</button>}
+        {!m.bookmark && m.at?.exact && <button type="button" class="chip" onClick={() => { void saveNote(); p.onClose(); void import("./share").then(s => s.openShare({ text: m.at!.exact, note: text.trim() || undefined, author: p.bookAuthor, source: p.bookTitle, domain: m.tags[0] })); }}>{t("share.button")}</button>}
       </div>
       <div class="row tags">
         {m.tags.map(tg => <button key={tg} class="chip tag" aria-label={t("marks.removeTag", { tag: tg })} onClick={() => removeTag(m, tg).catch(fail)}>#{tg} ×</button>)}

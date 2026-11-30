@@ -25,9 +25,11 @@ let asr: Promise<AutomaticSpeechRecognitionPipeline> | null = null;
 const model = () => asr ??= (pipeline("automatic-speech-recognition", MODEL, { dtype: "q8", device: "wasm", revision: REV }) as Promise<AutomaticSpeechRecognitionPipeline>).catch(e => { asr = null; throw e; });
 
 serve({
-  // mono 16 kHz samples in, text out; `lang` is a language code such as "en" or "es"
+  // mono 16 kHz samples in, text out; `lang` is "auto" (detect language per utterance) or a code like "en"/"es"
   async transcribe(samples: Float32Array, lang: string) {
-    const out = await (await model())(samples, { language: lang, task: "transcribe", chunk_length_s: 30 });
+    const opts: Record<string, unknown> = { task: "transcribe", chunk_length_s: 30 };
+    if (lang && lang !== "auto") opts.language = lang;
+    const out = await (await model())(samples, opts);
     return ((Array.isArray(out) ? out[0] : out).text ?? "").trim();
   },
 });

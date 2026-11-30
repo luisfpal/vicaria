@@ -1,0 +1,7 @@
+- On-device studio audiobook voices with lock-screen playback controls
+- Hands-free voice chat with on-device Whisper dictation
+- Spaced-repetition Daily Review and editable life-domain archive in Wiser
+- Save public Substack posts and web articles as offline EPUBs
+- 1-tap PNG quote share cards for highlights, thoughts, and lessons
+- Editable AI skills, verified quotes on Chapter Cards, and semantic SVG diagrams
+- Untrusted EPUB/PDF sanitization, zip-bomb defense, and in-app Android update check

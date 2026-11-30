@@ -1,6 +1,8 @@
-// The page's side of dictation by Whisper: record from the microphone, turn the recording into 16 kHz mono samples,
-// and hand them to the worker. Used only where the browser has no recognizer of its own (see voiceSupport).
+// Dictation by Whisper: record from the microphone, turn the recording into 16 kHz mono samples, trim
+// leading/trailing silence, and transcribe on-device with automatic language detection (English, Spanish, etc.).
+// On native Tauri builds, runs via Rust ONNX Runtime (~200 ms); elsewhere runs in a Web Worker.
 import { client } from "../workers/rpc";
+import { isNativeStt, transcribeNativeStt, warmNativeStt } from "../models/native-stt";
 
 const w = client(() => new Worker(new URL("../workers/whisper.worker.ts", import.meta.url), { type: "module" }));
 export const canRecord = () => typeof MediaRecorder !== "undefined" && !!navigator.mediaDevices?.getUserMedia;
@@ -37,4 +39,28 @@ export function silent(samples: Float32Array): boolean {
   let sum = 0; for (let i = 0; i < samples.length; i++) sum += samples[i] * samples[i];
   return !samples.length || Math.sqrt(sum / samples.length) < 0.002;
 }
-export const transcribe = async (samples: Float32Array, lang: string) => silent(samples) ? "" : w.call<string>("transcribe", [samples, lang.split("-")[0].toLowerCase()], [samples.buffer]);
+// Trim leading/trailing silence (20 ms windows, 200 ms padding) to keep speech crisp and avoid padding hallucinations
+export function trimSilence(samples: Float32Array, sr = 16000): Float32Array {
+  const win = Math.floor(sr * 0.02), pad = Math.floor(sr * 0.2), thresh = 0.004;
+  let first = -1, last = -1;
+  for (let i = 0; i + win <= samples.length; i += win) {
+    let s = 0; for (let j = i; j < i + win; j++) s += samples[j] * samples[j];
+    if (Math.sqrt(s / win) >= thresh) {
+      if (first < 0) first = i;
+      last = i + win;
+    }
+  }
+  if (first < 0) return samples;
+  const a = Math.max(0, first - pad), z = Math.min(samples.length, last + pad);
+  return samples.slice(a, z);
+}
+export function warmDictation() {
+  if (isNativeStt()) void warmNativeStt();
+}
+export const transcribe = async (samples: Float32Array, lang = "auto") => {
+  if (silent(samples)) return "";
+  const trimmed = trimSilence(samples);
+  if (isNativeStt()) return transcribeNativeStt(trimmed);
+  const code = lang && lang !== "auto" ? lang.split("-")[0].toLowerCase() : "auto";
+  return w.call<string>("transcribe", [trimmed, code], [trimmed.buffer]);
+};

@@ -9,8 +9,8 @@ desktop and Android apps wrap unchanged. There is no server of ours that holds u
 | --- | --- |
 | `app/` | The app: TypeScript, Preact, Vite, Vitest, Playwright. Everything below is about this. |
 | `app/src-tauri/` | Tauri 2 shell for Mac, Linux and Android. It adds the native updater and nothing else. |
-| `book_reader/`, `standalone/` | The previous (0.x) version, Python running in the browser. Still deployed at the site root so existing users keep working; the new app is served under `/next/`. |
-| `get/` | The download page and the one-line installer (`install.sh`). |
+| `book_reader/`, `standalone/` | The previous (0.x) Python version kept in the repository for reference and upgrade fixtures; the site root now serves only the download page. |
+| `get/` | The download site (served at the site root and `/get/`) and the one-line installer (`install.sh`). |
 | `fastlane/` | Store text and screenshots for F-Droid style listings. |
 | `docs/` | This documentation, performance decisions, screenshots. |
 | `tests/` | Real books (`corpus/`) and fixtures shared by the unit and end-to-end tests. |

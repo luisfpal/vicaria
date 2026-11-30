@@ -5,10 +5,11 @@
 import { chromium } from "playwright";
 import { mkdirSync, readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
-import { seedDemo, STATE } from "./demo-seed.mjs";
+import { seedDemo, fetchBooks, STATE } from "./demo-seed.mjs";
 
 const [EPUBS, OUT, BASE = "http://127.0.0.1:47812/vicaria/next"] = process.argv.slice(2);
 mkdirSync(OUT, { recursive: true });
+await fetchBooks(EPUBS);
 const chats = JSON.parse(readFileSync(join(STATE, "chats.json"), "utf8")), cards = JSON.parse(readFileSync(join(STATE, "cards.json"), "utf8"));
 const MED = "marcus-aurelius_meditations_george-long";
 
@@ -102,7 +103,19 @@ for (const scheme of ["light", "dark"]) for (const [form, viewport, dsf] of [["d
   }
   if (want("wiser")) {
     await p.goto(BASE + "/wiser"); await p.getByRole("heading", { name: "Your lessons" }).waitFor({ timeout: 15000 }); await p.waitForTimeout(800); await shot("wiser");
+    if (want("share")) {
+      const shareBtn = p.locator(".revcard").getByRole("button", { name: "Share" }).first();
+      if (await shareBtn.count()) {
+        await shareBtn.click();
+        await p.locator(".share-modal").waitFor({ timeout: 5000 });
+        await shot("share");
+        await p.locator(".share-modal").getByRole("button", { name: "Close" }).click();
+      }
+    }
     await p.locator(".lessons a").first().click(); await p.locator(".lessonbody").waitFor(); await shot("lesson");
+  }
+  if (want("discover")) {
+    await p.goto(BASE + "/discover"); await p.locator(".artcard").waitFor({ timeout: 10000 }); await p.waitForTimeout(800); await shot("discover");
   }
   if (want("places")) {
     await p.goto(BASE + "/places"); await p.waitForTimeout(1000); await settle();

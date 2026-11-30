@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 // @ts-expect-error plain module shared with the static page
-import { detect, assetFor, TEXT } from "../../get/pick.mjs";
+import { detect, assetFor, PLATFORMS, TEXT } from "../../get/pick.mjs";
 
 const UA = {
   iphone: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Version/18.0 Mobile/15E148 Safari/604.1",
@@ -27,8 +27,12 @@ describe("Get Vicaria", () => {
     expect(assetFor("linux", assets).appimage).toBe("https://x/Vicaria_1.0.0_amd64.AppImage");
     expect(assetFor("mac", []).arm).toBeNull();
   });
-  it("English and Spanish have the same texts and no em dashes", () => {
+  it("English and Spanish have the same texts, no em dashes, and no browser-app button", () => {
+    expect(PLATFORMS).toEqual(["mac", "android", "linux", "ios"]);
     expect(Object.keys(TEXT.es).sort()).toEqual(Object.keys(TEXT.en).sort());
-    for (const l of ["en", "es"]) expect(JSON.stringify(TEXT[l])).not.toContain("\u2014");
+    for (const l of ["en", "es"]) {
+      expect(JSON.stringify(TEXT[l])).not.toContain("\u2014");
+      expect(TEXT[l]).not.toHaveProperty("web");
+    }
   });
 });

@@ -51,6 +51,10 @@
     },
     "category": "Education",
     "shortDescription": "Read a book, ask it anything, keep what it taught you.",
+    "fileAssociations": [
+      { "ext": ["epub"], "name": "EPUB Book", "mimeType": "application/epub+zip" },
+      { "ext": ["pdf"], "name": "PDF Document", "mimeType": "application/pdf" }
+    ],
     "createUpdaterArtifacts": true,
     "macOS": {
       "signingIdentity": "-",

@@ -6,7 +6,8 @@ import type { Op } from "../core/types";
 import { newer } from "../core/ops";
 
 export type ThoughtSrc = "ai" | "mine" | "ideas" | "bundled";
-export interface Thought { id: string; text: string; act?: string; by?: string; from?: string; src: ThoughtSrc; day: string; made: number; gone?: boolean }
+export type NuggetKind = "book" | "article" | "note" | "video";
+export interface Thought { id: string; text: string; act?: string; by?: string; from?: string; domain?: string; kind?: NuggetKind; src: ThoughtSrc; day: string; made: number; gone?: boolean }
 export interface Lesson { id: string; title: string; body: string; people: string[]; models: string[]; summary: string; topics: string[]; lang: string; src: "ai" | "bundled"; made: number; fav?: boolean; gone?: boolean }
 export const TONES = ["plain", "warm", "blunt"] as const;
 export const LENGTHS = ["short", "medium", "long"] as const;
@@ -21,11 +22,14 @@ const str = (x: unknown, max: number) => typeof x === "string" ? x.slice(0, max)
 const strs = (x: unknown, n: number, max: number) => Array.isArray(x) ? x.filter((s): s is string => typeof s === "string" && !!s.trim()).map(s => s.trim().slice(0, max)).slice(0, n) : [];
 const num = (x: unknown, d: number) => typeof x === "number" && Number.isFinite(x) ? x : d;
 const SRC_T = ["ai", "mine", "ideas", "bundled"];
+const KIND_T = ["book", "article", "note", "video"];
 
 export function cleanThought(v: Record<string, unknown>, t = 0): Thought | null {
   const id = str(v.id, 80), text = str(v.text, 1200);
   if (!id || !text) return null;
+  const domain = str(v.domain, 40).trim();
   return { id, text, ...(v.act ? { act: str(v.act, 400) } : {}), ...(v.by ? { by: str(v.by, 120) } : {}), ...(v.from ? { from: str(v.from, 300) } : {}),
+    ...(domain ? { domain } : {}), ...(KIND_T.includes(v.kind as string) ? { kind: v.kind as NuggetKind } : {}),
     src: SRC_T.includes(v.src as string) ? v.src as ThoughtSrc : "mine", day: str(v.day, 10), made: num(v.made, t), ...(v.gone === true ? { gone: true } : {}) };
 }
 export function cleanLesson(v: Record<string, unknown>, t = 0): Lesson | null {

@@ -1,0 +1,7 @@
+{
+  "id": "io.github.luisfpal.vicaria",
+  "url": "https://github.com/luisfpal/vicaria",
+  "author": "luisfpal",
+  "name": "Vicaria",
+  "additionalSettings": "{\"includePrereleases\":false,\"fallbackToOlderReleases\":true,\"filterReleaseTitlesByRegEx\":\"\",\"filterReleaseNotesByRegEx\":\"\",\"verifyLatestTag\":false,\"dontSortReleasesList\":false,\"useLatestAssetDateAsReleaseDate\":false,\"trackOnly\":false,\"versionExtractionRegEx\":\"\",\"matchGroupToUse\":\"\",\"versionDetection\":true,\"releaseDateAsVersion\":false,\"useVersionCodeAsOSVersion\":false,\"apkFilterRegEx\":\"android\\\\.apk$\",\"invertAPKFilter\":false,\"autoApkFilterByArch\":true}"
+}

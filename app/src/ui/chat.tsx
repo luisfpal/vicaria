@@ -3,13 +3,16 @@
 // Loaded only when the reader opens it.
 import { useEffect, useRef, useState } from "preact/hooks";
 import { activeRoute, AiError, type Part } from "../ai/providers";
-import { prepare, askBook, chatKey, loadChat, saveChat, clearChat, type Turn, type BookInfo } from "../ai/ask";
+import { prepare, askBook, distillLesson, chatKey, loadChat, saveChat, clearChat, type Turn, type BookInfo, type DistilledLesson } from "../ai/ask";
 import { renderAnswer, hasMath, hasMermaid, type KatexLike } from "../ai/render";
 import type { Scope } from "../ai/retrieve";
 import { busy } from "../core/busy";
-import { canRecord, record, transcribe, type Recording } from "../ai/whisper";
+import { canRecord, record, transcribe, warmDictation, type Recording } from "../ai/whisper";
 import { progressOf, startModel, checkModels } from "../models/client";
+import { isNativeStt, initNativeStt, nativeSttProgress, startNativeStt } from "../models/native-stt";
 import { voiceSupport, voiceMode, installVoice, listen, voiceError, type Rec } from "../ai/voice";
+import { speakMarkdown, createSpeechStream, stopSpeaking, isSpeaking, onSpeakChange, type SpeechQueue } from "../ai/speak";
+import { loadSkills, addSkill, extractInlineSkill, onSkills, type Skill } from "../ai/skills";
 import { toast } from "./state";
 import { go } from "./state";
 import { t } from "../core/i18n";
@@ -17,10 +20,13 @@ import { t } from "../core/i18n";
 export interface AskProps {
   book: BookInfo;
   place: () => { section: number; block: number };
-  selection?: { section: number; block: number; text: string } | null;
+  selection?: { section: number; block: number; text: string; markId?: string } | null;
   picture?: Blob | null; // a picture from the book to ask about
   chapterOf: (section: number) => string;
   onCite: (section: number, block: number) => void;
+  onMarkRemoved?: (markId: string) => void;
+  onSaveMarkNote?: (markId: string, note: string) => void;
+  onHighlightQuote?: (quote: string, note: string) => Promise<boolean>;
 }
 
 let katex: KatexLike | null = null;
@@ -32,7 +38,15 @@ async function drawMermaid(root: HTMLElement) {
   const blocks = [...root.querySelectorAll<HTMLElement>(".mermaid-src:not([data-done])")]; if (!blocks.length) return;
   const m = (await import("mermaid")).default;
   const dark = document.documentElement.dataset.theme === "dark";
-  m.initialize({ startOnLoad: false, securityLevel: "strict", theme: dark ? "dark" : "neutral", fontFamily: "inherit" });
+  m.initialize({
+    startOnLoad: false,
+    securityLevel: "strict",
+    theme: "base",
+    themeVariables: dark
+      ? { background: "transparent", primaryColor: "#24221f", primaryTextColor: "#ede8de", primaryBorderColor: "#524c44", lineColor: "#a39a8c", secondaryColor: "#1d1b18", tertiaryColor: "#2b2621", fontFamily: "inherit" }
+      : { background: "transparent", primaryColor: "#ffffff", primaryTextColor: "#1d1a16", primaryBorderColor: "#cfc6b8", lineColor: "#7a7266", secondaryColor: "#f3eee4", tertiaryColor: "#efe8dc", fontFamily: "inherit" },
+    fontFamily: "inherit",
+  });
   for (const b of blocks) {
     b.dataset.done = "1";
     try {
@@ -57,12 +71,29 @@ async function drawMermaid(root: HTMLElement) {
 function Answer(p: { text: string; sent: Set<string>; done: boolean; label: (id: string) => string; onCite: (id: string) => void }) {
   const ref = useRef<HTMLDivElement>(null);
   const [, setK] = useState(0);
+  const [zoom, setZoom] = useState<string | null>(null);
   useEffect(() => { if (!katex && hasMath(p.text)) loadKatex().then(() => setK(n => n + 1)).catch(() => {}); }, [p.text]);
   const html = renderAnswer(p.text, { sent: p.sent, katex, label: p.label });
-  // after every change of the HTML (math arriving replaces it), draw the diagrams again
+  // after every change of the HTML (math arriving replaces it), draw any legacy Mermaid diagrams again
   useEffect(() => { if (p.done && ref.current && hasMermaid(p.text)) drawMermaid(ref.current).catch(() => {}); }, [p.done, html]);
-  return <div ref={ref} class="answer" dangerouslySetInnerHTML={{ __html: html }}
-    onClick={e => { const b = (e.target as HTMLElement).closest<HTMLElement>("button.cite"); if (b?.dataset.cite) p.onCite(b.dataset.cite); }} />;
+  return (
+    <>
+      <div ref={ref} class="answer" dangerouslySetInnerHTML={{ __html: html }}
+        onClick={e => {
+          const el = e.target as HTMLElement;
+          const b = el.closest<HTMLElement>("button.cite");
+          if (b?.dataset.cite) { p.onCite(b.dataset.cite); return; }
+          const fig = el.closest<HTMLElement>(".vdiag");
+          if (fig && fig.querySelector("svg")) setZoom(fig.outerHTML);
+        }} />
+      {zoom && (
+        <div class="vd-lightbox" role="dialog" aria-label="Diagram" onClick={() => setZoom(null)}>
+          <div class="vd-lightbox-inner" onClick={e => e.stopPropagation()} dangerouslySetInnerHTML={{ __html: zoom }} />
+          <button type="button" class="icon vd-lightbox-close" aria-label={t("reader.close")} onClick={() => setZoom(null)}>×</button>
+        </div>
+      )}
+    </>
+  );
 }
 
 // a picture for the model: at most 1568 px on the long side, JPEG
@@ -77,9 +108,10 @@ async function picture(f: Blob): Promise<Part & { type: "image" }> {
 }
 
 // The card for the chapter on screen: made on request from the chapter's text, kept and synced as an op
-function ChapterCard(p: { book: BookInfo; section: number; chapter: string; label: (id: string) => string; onCite: (id: string) => void }) {
+function ChapterCard(p: { book: BookInfo; section: number; chapter: string; label: (id: string) => string; onCite: (id: string) => void; onHighlightQuote?: (quote: string, note: string) => Promise<boolean> }) {
   const [card, setCard] = useState<import("../ai/cards").Card | null | undefined>(undefined);
   const [state, setState] = useState<string>("");
+  const [doneQuotes, setDoneQuotes] = useState<Record<number, boolean>>({});
   const r = activeRoute();
   useEffect(() => { let on = true; setCard(undefined); import("../ai/cards").then(m => m.savedCard(p.book.id, p.section)).then(c => on && setCard(c)); return () => { on = false; }; }, [p.book.id, p.section]);
   const make = async () => {
@@ -97,7 +129,42 @@ function ChapterCard(p: { book: BookInfo; section: number; chapter: string; labe
   useEffect(() => { if (card) import("../ai/cards").then(m => setMd(m.cardMarkdown(card))); }, [card]);
   return (
     <div class="cardview">
-      {card === undefined ? <p class="muted">{t("chat.loading")}</p> : card ? <Answer text={md} sent={new Set()} done label={p.label} onCite={p.onCite} /> :
+      {card === undefined ? <p class="muted">{t("chat.loading")}</p> : card ? <>
+        <Answer text={md} sent={new Set()} done label={p.label} onCite={p.onCite} />
+        <div class="row ans-tools">
+          <button type="button" class="link small" onClick={() => void (isSpeaking() ? stopSpeaking() : speakMarkdown(md, navigator.language || "en"))}>{t("voice.listen")}</button>
+        </div>
+        {card.quotes && card.quotes.length > 0 && p.onHighlightQuote && (
+          <div class="card-quotes">
+            <div class="row">
+              <b class="small muted">{t("chat.keyQuotes")}</b>
+              <span class="grow" />
+              <button type="button" class="link small" onClick={async () => {
+                let n = 0;
+                for (let idx = 0; idx < card.quotes!.length; idx++) {
+                  if (doneQuotes[idx]) continue;
+                  if (await p.onHighlightQuote!(card.quotes![idx].quote, card.quotes![idx].why)) {
+                    setDoneQuotes(d => ({ ...d, [idx]: true }));
+                    n++;
+                  }
+                }
+                if (n > 0) toast(t("chat.highlightedCount", { n }));
+              }}>{t("chat.highlightAll")}</button>
+            </div>
+            {card.quotes.map((qp, idx) => (
+              <div key={idx} class="qpick">
+                <blockquote>“{qp.quote}”</blockquote>
+                {qp.why && <p class="muted small">{qp.why}</p>}
+                <button type="button" class={`chip small ${doneQuotes[idx] ? "on" : ""}`} disabled={!!doneQuotes[idx]} onClick={async () => {
+                  const ok = await p.onHighlightQuote!(qp.quote, qp.why);
+                  if (ok) { setDoneQuotes(d => ({ ...d, [idx]: true })); toast(t("chat.highlightedOne")); }
+                  else toast(t("chat.quoteNotFound"));
+                }}>{doneQuotes[idx] ? t("chat.highlightedBtn") : t("chat.highlightBtn")}</button>
+              </div>
+            ))}
+          </div>
+        )}
+      </> :
         <p class="muted">{t("chat.cardIntro")}</p>}
       {state && <p class={state.endsWith("…") ? "muted thinking" : "err"} role="status">{state}</p>}
       {r && !state.endsWith("…") && <button class={card ? "link" : "btn"} onClick={make}>{card ? t("chat.makeItAgain") : t("chat.makeTheCard")}</button>}
@@ -108,6 +175,7 @@ function ChapterCard(p: { book: BookInfo; section: number; chapter: string; labe
 export function AskPanel(p: AskProps) {
   const [mode, setMode] = useState<"chapter" | "book" | "card">("chapter");
   const [whole, setWhole] = useState(false);
+  const [useWeb, setUseWeb] = useState(() => { try { return localStorage.getItem("vic:ask:web") === "1"; } catch { return false; } });
   const [sel, setSel] = useState(p.selection ?? null);
   const scope = (): Scope => ({ mode: mode === "book" ? "book" : "chapter", whole, upTo: p.place(), ...(sel ? { selection: sel } : {}) });
   const key = chatKey(p.book.id, scope());
@@ -116,13 +184,30 @@ export function AskPanel(p: AskProps) {
   const [imgs, setImgs] = useState<(Part & { type: "image" })[]>([]);
   const [live, setLive] = useState<{ text: string; sent: string[] } | null>(null);
   const [listening, setListening] = useState(false);
+  const [autoSpeak, setAutoSpeak] = useState(() => { try { return localStorage.getItem("vic:ask:speak") === "1"; } catch { return false; } });
+  const [talking, setTalking] = useState(false);
+  const [VoiceModal, setVoiceModal] = useState<typeof import("./voice-chat").VoiceChat | null>(null);
+  const [speakingTurn, setSpeakingTurn] = useState<number | null>(null);
+  const [distilling, setDistilling] = useState(false);
+  const [distilled, setDistilled] = useState<(DistilledLesson & { markId?: string; dropMark?: boolean }) | null>(null);
+  const [skills, setSkills] = useState<Skill[]>(() => loadSkills(navigator.language || "en"));
+  const lastMarkId = useRef<string | undefined>(p.selection?.markId);
   const stop = useRef<AbortController | null>(null);
   const rec = useRef<Rec | null>(null);
+  const speechQ = useRef<SpeechQueue | null>(null);
+  useEffect(() => onSpeakChange(() => { if (!isSpeaking()) setSpeakingTurn(null); }), []);
+  useEffect(() => onSkills(() => setSkills(loadSkills(navigator.language || "en"))), []);
   const lang = navigator.language || "en-US";
-  // no recognizer in the browser: Whisper on this device, after a one time download, where the microphone can be used
-  const whisper = voiceSupport() === "none" && canRecord();
+  // On native builds, prefer fast Rust multilingual auto-detect Whisper (handles English, Spanish & switching seamlessly).
+  // Elsewhere, use Whisper when the browser has no recognizer of its own.
+  const nativeStt = isNativeStt() && canRecord();
+  const whisper = nativeStt || (voiceSupport() === "none" && canRecord());
   const voice = whisper ? "whisper" : voiceSupport();
   const taking = useRef<Recording | null>(null);
+  useEffect(() => {
+    if (!nativeStt) return;
+    void initNativeStt().then(() => { if (nativeSttProgress().status === "done") warmDictation(); });
+  }, [nativeStt]);
   // while search by meaning reads this book in the background: how far it is
   const [reading, setReading] = useState<{ done: number; total: number } | null>(null);
   useEffect(() => {
@@ -139,11 +224,11 @@ export function AskPanel(p: AskProps) {
   const input = useRef<HTMLTextAreaElement>(null);
   const r = activeRoute();
 
-  useEffect(() => { setSel(p.selection ?? null); if (p.selection) input.current?.focus(); }, [p.selection]);
+  useEffect(() => { setSel(p.selection ?? null); if (p.selection?.markId) lastMarkId.current = p.selection.markId; if (p.selection) input.current?.focus(); }, [p.selection]);
   useEffect(() => { if (p.picture && r?.route.vision) picture(p.picture).then(x => setImgs([x])).catch(() => {}); }, [p.picture]);
   useEffect(() => { let on = true; loadChat(key).then(t => on && setTurns(t)); return () => { on = false; }; }, [key]);
   useEffect(() => { const el = list.current; if (el) el.scrollTop = el.scrollHeight; }, [turns.length, live?.text]);
-  useEffect(() => () => { stop.current?.abort(); rec.current?.stop(); }, []);
+  useEffect(() => () => { stop.current?.abort(); rec.current?.stop(); speechQ.current?.cancel(); stopSpeaking(); }, []);
 
   const label = (id: string) => { const [s] = id.split("."); return p.chapterOf(+s) ? `${p.chapterOf(+s).slice(0, 18)} ¶${id.split(".")[1]}` : id; };
   const cite = (id: string) => { const [s, b] = id.split(".").map(Number); p.onCite(s, b); };
@@ -154,36 +239,56 @@ export function AskPanel(p: AskProps) {
     const s = scope(), history = turns;
     // passages by meaning, when search by meaning is on this device and the book has been read for it
     const meaning = localStorage.getItem("vicaria.models.wanted")?.includes('"search"') ? await import("../models/search").then(m => m.byMeaning(p.book.id, `${text} ${sel?.text ?? ""}`)).catch(() => []) : [];
-    const asked = await prepare(p.book, s, text, history, imgs, undefined, meaning);
+    let webContext = "";
+    if (useWeb) {
+      const wr = await import("../ai/web-rag");
+      const hits = await wr.searchWeb(`${text} ${p.book.title}`, lang, 3).catch(() => []);
+      webContext = wr.formatWebContext(hits);
+    }
+    const asked = await prepare(p.book, s, text, history, imgs, undefined, meaning, webContext);
     const ids = asked.sent.map(x => `${x.section}.${x.b0}`);
     const user: Turn = { role: "user", text, at: Date.now(), ...(sel ? { selection: sel.text } : {}), ...(imgs.length ? { images: imgs.length } : {}) };
     const now = [...history, user]; setTurns(now); setQ(""); setImgs([]); setSel(null);
     const ac = new AbortController(); stop.current = ac;
     setLive({ text: "", sent: ids });
     let frame = 0, latest = "";
+    const sq = autoSpeak ? createSpeechStream(lang) : null;
+    speechQ.current = sq;
     try {
-      const res = await askBook(r.route, r.key, asked, { signal: ac.signal, onText: (_d, all) => { latest = all; if (!frame) frame = requestAnimationFrame(() => { frame = 0; setLive({ text: latest, sent: ids }); }); } });
+      const res = await askBook(r.route, r.key, asked, { signal: ac.signal, onText: (d, all) => { latest = all; sq?.pushDelta(d); if (!frame) frame = requestAnimationFrame(() => { frame = 0; setLive({ text: latest, sent: ids }); }); } });
+      void sq?.finish();
       const next = [...now, { role: "assistant" as const, text: res.text, at: Date.now(), sent: ids }];
       setTurns(next); setLive(null); await saveChat(key, next); // the box takes a new question as soon as the answer shows, not after the save
     } catch (e) {
+      sq?.cancel();
       const msg = e instanceof AiError ? e.message : t("chat.somethingWrong");
       const next = [...now, { role: "assistant" as const, text: latest, at: Date.now(), sent: ids, error: msg, errorKind: e instanceof AiError ? e.kind : "provider" }];
       setTurns(next); setLive(null); await saveChat(key, next);
-    } finally { cancelAnimationFrame(frame); setLive(null); stop.current = null; done(); }
+    } finally { cancelAnimationFrame(frame); setLive(null); stop.current = null; speechQ.current = null; done(); }
   }
   async function dictateWhisper() {
     if (taking.current) {
       const rec = taking.current; taking.current = null; setListening(false); toast(t("chat.writingItDown"));
-      try { const text = await transcribe(await rec.stop(), lang); if (text) setQ(x => (x ? x.replace(/\s*$/, " ") : "") + text); else toast(t("chat.nothingHeard")); }
+      try { const text = await transcribe(await rec.stop(), "auto"); if (text) setQ(x => (x ? x.replace(/\s*$/, " ") : "") + text); else toast(t("chat.nothingHeard")); }
       catch { toast(t("chat.dictationFailed")); }
       input.current?.focus(); return;
     }
-    await checkModels();
-    const m = progressOf("speech");
-    if (m?.status !== "done") {
-      if (m?.status === "downloading" || m?.status === "queued") { toast(t("chat.dictationDownloading", { pct: Math.floor(100 * m.got / Math.max(1, m.total)) })); return; }
-      await startModel("speech", true);
-      toast(t("chat.dictationGetting")); return;
+    if (nativeStt) {
+      await initNativeStt();
+      const m = nativeSttProgress();
+      if (m.status !== "done") {
+        if (m.status === "downloading") { toast(t("chat.dictationDownloading", { pct: Math.floor(100 * m.got / Math.max(1, m.total)) })); return; }
+        void startNativeStt();
+        toast(t("chat.dictationGetting")); return;
+      }
+    } else {
+      await checkModels();
+      const m = progressOf("speech");
+      if (m?.status !== "done") {
+        if (m?.status === "downloading" || m?.status === "queued") { toast(t("chat.dictationDownloading", { pct: Math.floor(100 * m.got / Math.max(1, m.total)) })); return; }
+        await startModel("speech", true);
+        toast(t("chat.dictationGetting")); return;
+      }
     }
     try { taking.current = await record(); setListening(true); }
     catch { toast(t("chat.micDenied")); }
@@ -218,17 +323,53 @@ export function AskPanel(p: AskProps) {
         <button role="radio" aria-checked={mode === "chapter"} class={`chip ${mode === "chapter" ? "on" : ""}`} onClick={() => setMode("chapter")}>{t("chat.thisChapter")}</button>
         <button role="radio" aria-checked={mode === "book"} class={`chip ${mode === "book" ? "on" : ""}`} onClick={() => setMode("book")}>{t("chat.bookSoFar")}</button>
         <button role="radio" aria-checked={mode === "card"} class={`chip ${mode === "card" ? "on" : ""}`} onClick={() => setMode("card")}>{t("chat.chapterCard")}</button>
-        {mode !== "card" && <label class="whole"><input type="checkbox" checked={whole} onChange={e => setWhole((e.target as HTMLInputElement).checked)} /> {t("chat.includeUnread")}</label>}
+        {mode !== "card" && (
+          <div class="row whole">
+            <label><input type="checkbox" checked={whole} onChange={e => setWhole((e.target as HTMLInputElement).checked)} /> {t("chat.includeUnread")}</label>
+            <label><input type="checkbox" checked={useWeb} onChange={e => { const v = (e.target as HTMLInputElement).checked; setUseWeb(v); try { localStorage.setItem("vic:ask:web", v ? "1" : "0"); } catch { /* ignore */ } }} /> {t("chat.webContext")}</label>
+          </div>
+        )}
       </div>
       {reading && <p class="muted small" data-embed={reading.done >= reading.total ? "done" : `${reading.done}/${reading.total}`} role="status">{reading.done >= reading.total ? t("chat.readyForMeaning") : t("chat.readingForMeaning", { pct: Math.floor(100 * reading.done / reading.total) })}</p>}
-      {mode === "card" && <ChapterCard book={p.book} section={p.place().section} chapter={p.chapterOf(p.place().section)} label={label} onCite={cite} />}
+      {mode === "card" && <ChapterCard book={p.book} section={p.place().section} chapter={p.chapterOf(p.place().section)} label={label} onCite={cite} onHighlightQuote={p.onHighlightQuote} />}
       {mode !== "card" && <>
       <div class="turns" ref={list} aria-live="polite">
-        {!turns.length && !live && <p class="muted">{t("chat.emptyTurns", { whole: whole ? t("chat.emptyTurnsWhole") : "" })}</p>}
+        {!turns.length && !live && (
+          <div class="ask-empty">
+            <p class="muted">{t("chat.emptyTurns", { whole: whole ? t("chat.emptyTurnsWhole") : "" })}</p>
+            {skills.length > 0 && (
+              <div class="row quickprompts">
+                {skills.map(sk => (
+                  <button key={sk.id} type="button" class="chip small" onClick={() => void send(sk.prompt)}>{sk.name}</button>
+                ))}
+                <button type="button" class="link small" onClick={() => go("/settings#skills")}>{t("skills.editLink")}</button>
+              </div>
+            )}
+          </div>
+        )}
         {turns.map((turn, i) => turn.role === "user"
           ? <div key={i} class="turn me">{turn.selection && <blockquote>{turn.selection}</blockquote>}<p>{turn.text}</p>{turn.images ? <small class="muted">{t("chat.pictures", { n: turn.images })}</small> : null}</div>
           : <div key={i} class="turn ai">
               {turn.text && <Answer text={turn.text} sent={new Set(turn.sent)} done label={label} onCite={cite} />}
+              {turn.text && (
+                <div class="row ans-tools">
+                  <button type="button" class="link small" onClick={() => {
+                    if (speakingTurn === i && isSpeaking()) { stopSpeaking(); setSpeakingTurn(null); return; }
+                    setSpeakingTurn(i);
+                    void speakMarkdown(turn.text, lang);
+                  }}>{speakingTurn === i ? t("voice.stop") : t("voice.listen")}</button>
+                  {(() => {
+                    const sk = extractInlineSkill(turn.text);
+                    if (!sk) return null;
+                    return (
+                      <button type="button" class="chip small" onClick={() => {
+                        addSkill(sk.name, sk.prompt, lang);
+                        toast(t("skills.installed", { name: sk.name }));
+                      }}>{t("skills.installBtn", { name: sk.name })}</button>
+                    );
+                  })()}
+                </div>
+              )}
               {turn.error && <p class={turn.errorKind === "cancelled" ? "muted small" : "err"}>{turn.error}{" "}
                 {turn.errorKind === "key" ? <button class="link" onClick={() => go("/settings#ai")}>{t("chat.openSettings")}</button>
                   : i === turns.length - 1 && <button class="link" onClick={() => { const u = turns[i - 1]; setTurns(turns.slice(0, i - 1)); send(u.text); }}>{turn.errorKind === "cancelled" ? t("chat.askAgain") : t("chat.tryAgain")}</button>}</p>}
@@ -236,7 +377,65 @@ export function AskPanel(p: AskProps) {
             </div>)}
         {live && <div class="turn ai">{live.text ? <Answer text={live.text} sent={new Set(live.sent)} done={false} label={label} onCite={cite} /> : <p class="muted thinking">{t("chat.readingPassages", { n: live.sent.length })}</p>}</div>}
       </div>
-      {sel && <div class="asksel"><blockquote>{sel.text.length > 220 ? sel.text.slice(0, 220) + "…" : sel.text}</blockquote><button class="icon" aria-label={t("chat.dismissSelection")} onClick={() => setSel(null)}>×</button></div>}
+      {distilled && (
+        <div class="distill-card" role="region" aria-label={t("chat.keepLesson")}>
+          <div class="row">
+            <b>{t("chat.distilledTitle")}</b>
+            <span class="grow" />
+            <button type="button" class="icon" aria-label={t("reader.close")} onClick={() => setDistilled(null)}>×</button>
+          </div>
+          <input value={distilled.title} onInput={e => setDistilled({ ...distilled, title: (e.target as HTMLInputElement).value })} aria-label={t("chat.distilledHeading")} />
+          <textarea rows={3} value={distilled.lesson} onInput={e => setDistilled({ ...distilled, lesson: (e.target as HTMLTextAreaElement).value })} aria-label={t("chat.distilledBody")} />
+          {distilled.markId && (
+            <label class="small muted"><input type="checkbox" checked={!!distilled.dropMark} onChange={e => setDistilled({ ...distilled, dropMark: (e.target as HTMLInputElement).checked })} /> {t("chat.dropHighlightToo")}</label>
+          )}
+          <div class="row">
+            <button type="button" class="btn" onClick={async () => {
+              const { putLesson } = await import("../wiser/data");
+              const id = `d-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+              await putLesson({
+                id,
+                title: distilled.title.trim() || p.book.title,
+                body: distilled.lesson.trim(),
+                summary: distilled.summary.trim() || distilled.lesson.trim().slice(0, 140),
+                people: p.book.author ? [p.book.author] : [],
+                models: [],
+                topics: [p.book.title],
+                lang: (navigator.language || "en").slice(0, 2),
+                src: "ai",
+                made: Date.now(),
+              });
+              if (distilled.dropMark && distilled.markId) p.onMarkRemoved?.(distilled.markId);
+              await clearChat(key);
+              setTurns([]);
+              setDistilled(null);
+              toast(t("chat.lessonSaved"));
+            }}>{t("chat.saveLessonClear")}</button>
+            {distilled.markId && p.onSaveMarkNote && (
+              <button type="button" class="btn ghost" onClick={async () => {
+                p.onSaveMarkNote!(distilled.markId!, `${distilled.title}: ${distilled.lesson}`);
+                await clearChat(key);
+                setTurns([]);
+                setDistilled(null);
+                toast(t("chat.noteSaved"));
+              }}>{t("chat.saveToHighlight")}</button>
+            )}
+          </div>
+        </div>
+      )}
+      {sel && (
+        <div class="asksel">
+          <blockquote>{sel.text.length > 220 ? sel.text.slice(0, 220) + "…" : sel.text}</blockquote>
+          <button class="icon" aria-label={t("chat.dismissSelection")} onClick={() => setSel(null)}>×</button>
+        </div>
+      )}
+      {sel && skills.length > 0 && !live && (
+        <div class="row quickprompts sel-skills">
+          {skills.slice(0, 4).map(sk => (
+            <button key={sk.id} type="button" class="chip small" onClick={() => void send(sk.prompt)}>{sk.name}</button>
+          ))}
+        </div>
+      )}
       {imgs.length > 0 && <div class="askimgs">{imgs.map((im, i) => <span key={i} class="thumb"><img alt={t("chat.picture", { n: i + 1 })} src={`data:${im.mime};base64,${im.data}`} /><button class="icon" aria-label={t("chat.removePicture", { n: i + 1 })} onClick={() => setImgs(imgs.filter((_, j) => j !== i))}>×</button></span>)}</div>}
       <form class="askbox" onSubmit={e => { e.preventDefault(); send(); }}>
         <textarea ref={input} rows={2} value={q} placeholder={sel ? t("chat.askAboutSelection") : t("chat.askAboutBook")} aria-label={t("chat.question")}
@@ -250,11 +449,48 @@ export function AskPanel(p: AskProps) {
           {voice !== "none" && <button type="button" class={`icon ${listening ? "on" : ""}`} aria-label={listening ? t("chat.stopDictation") : t("chat.dictate")} aria-pressed={listening} onClick={dictate}>
             <svg width="16" height="18" viewBox="0 0 16 18" aria-hidden="true"><rect x="5" y="1.5" width="6" height="10" rx="3" fill="none" stroke="currentColor" stroke-width="1.5" /><path d="M2.5 8.5a5.5 5.5 0 0011 0M8 14v2.5" fill="none" stroke="currentColor" stroke-width="1.5" /></svg>
           </button>}
+          {canRecord() && (
+            <button type="button" class="chip small" title={t("voice.talkHint")} onClick={async () => {
+              if (!VoiceModal) { const m = await import("./voice-chat"); setVoiceModal(() => m.VoiceChat); }
+              setTalking(true);
+            }}>{t("voice.talk")}</button>
+          )}
+          <button type="button" class={`icon ${autoSpeak ? "on" : ""}`} aria-label={t("voice.autoSpeak")} aria-pressed={autoSpeak} title={t("voice.autoSpeak")} onClick={() => {
+            const next = !autoSpeak; setAutoSpeak(next);
+            try { localStorage.setItem("vic:ask:speak", next ? "1" : "0"); } catch { /* ignore */ }
+            if (!next) stopSpeaking();
+          }}>
+            <svg width="17" height="17" viewBox="0 0 18 18" aria-hidden="true"><path d="M3 7h3l4-3.5v11L6 11H3z" fill="currentColor" /><path d="M12.5 6.2a4 4 0 0 1 0 5.6M14.6 4.1a7 7 0 0 1 0 9.8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" /></svg>
+          </button>
           <span class="grow" />
-          {turns.length > 0 && !live && <button type="button" class="link" onClick={async () => { await clearChat(key); setTurns([]); }}>{t("chat.clear")}</button>}
+          {turns.length > 0 && !live && <button type="button" class="link" disabled={distilling} onClick={async () => {
+            if (!r) return;
+            setDistilling(true);
+            try {
+              const quote = sel?.text || turns.find(x => x.selection)?.selection;
+              const d = await distillLesson(r.route, r.key, p.book, turns, quote);
+              setDistilled({ ...d, markId: lastMarkId.current, dropMark: false });
+            } catch { toast(t("chat.somethingWrong")); }
+            finally { setDistilling(false); }
+          }}>{distilling ? t("chat.distilling") : t("chat.keepLesson")}</button>}
+          {turns.length > 0 && !live && <button type="button" class="link" onClick={async () => { await clearChat(key); setTurns([]); setDistilled(null); }}>{t("chat.clear")}</button>}
           {live ? <button type="button" class="btn ghost" onClick={() => stop.current?.abort()}>{t("chat.stop")}</button> : <button class="btn" disabled={!q.trim()}>{t("chat.ask")}</button>}
         </div>
       </form>
+      {talking && VoiceModal && (
+        <VoiceModal
+          book={p.book}
+          scope={scope()}
+          history={turns}
+          lang={lang}
+          onTurns={(u, a) => {
+            const next = [...turns, u, a];
+            setTurns(next);
+            void saveChat(key, next);
+          }}
+          onClose={() => setTalking(false)}
+        />
+      )}
       </>}
     </div>
   );

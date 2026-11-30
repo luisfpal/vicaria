@@ -7,11 +7,12 @@ import { stream, type Route } from "./providers";
 export const CARD_VERSION = "c3";
 export interface Lesson { lesson: string; why: string }
 export interface Term { term: string; meaning: string }
+export interface QuotePick { quote: string; why: string }
 export type Diagram =
   | { type: "cause" | "process" | "cycle" | "map"; title: string; nodes: { id: string; label: string }[]; edges: { from: string; to: string; label: string }[] }
   | { type: "compare"; title: string; sides: [string, string]; rows: { aspect: string; a: string; b: string }[] }
   | { type: "none"; why?: string };
-export interface Card { core: string; lessons: Lesson[]; remember?: string; terms?: Term[]; diagram?: Diagram; model?: string; v?: string }
+export interface Card { core: string; lessons: Lesson[]; remember?: string; terms?: Term[]; quotes?: QuotePick[]; diagram?: Diagram; model?: string; v?: string }
 
 const LIMITS = { core: 30, lesson: 14, why: 32, remember: 18 } as const;
 export const STYLE = `You hand on the lessons of a book the way the best book explainers do: one big idea, a few memorable lessons, timeless rather than topical. Plain words a smart 15-year-old understands. Every lesson must be something the reader can use or see the world through, grounded in the text. No filler, no praise, no em dashes, no "the author argues". Every field must add something no other field says: never restate a claim in new words. Define before you use: any word the book gives its own meaning (an everyday word it redefines, like "game", "stroke" or "script", or a technical term) goes in "terms" with the book's own definition, in plain words. Never pass off an outside definition as the book's; if the book only shows the meaning, say how the book uses it. Write in the language of the chapter. Reply with JSON only.`;
@@ -35,8 +36,9 @@ Write the card for this chapter as JSON:
  "lessons": [{"lesson": "a sub-claim that the core does not already state, at most 12 words", "why": "the evidence, mechanism or concrete example from the text behind that sub-claim, at most 30 words; do not repeat its words"}],
  "remember": "a memorable line ONLY if it adds something new (an image, a rule of thumb, a question) and reuses no example above; otherwise an empty string",
  "terms": [{"term": "a word or phrase used above in this book's own sense", "meaning": "the book's definition, plain words, at most 25 words"}],
+ "quotes": [{"quote": "exact verbatim phrase (6 to 22 words) copied straight from the chapter text worth highlighting", "why": "one short line why a busy reader should keep this phrase"}],
  ${DIAGRAM}}
-Exactly 3 lessons, each a different sub-claim. "terms": every word in the core and lessons that a reader new to this book would misread (0 to 5 of them; [] when there are none). The book's title words count when the book redefines them.
+Exactly 3 lessons, each a different sub-claim. "terms": every word in the core and lessons that a reader new to this book would misread (0 to 5 of them; [] when there are none). The book's title words count when the book redefines them. "quotes": 2 to 3 highest-signal verbatim phrases copied exactly from the chapter text (never paraphrase or invent).
 
 --- CHAPTER TEXT ---
 ${text}`;
@@ -144,6 +146,25 @@ export function settle(c: Card): Card {
 }
 const parse = (raw: string): Card => { const m = raw.match(/\{[\s\S]*\}/); try { return m ? JSON.parse(m[0]) : ({} as Card); } catch { return {} as Card; } };
 
+// Keep only quotes that appear verbatim in the chapter text (whitespace/case normalized), so AI never invents highlights.
+export function verifyQuotes(quotes: unknown, chapterText: string): QuotePick[] {
+  if (!Array.isArray(quotes)) return [];
+  const norm = (s: string) => s.replace(/\s+/g, " ").trim().toLowerCase();
+  const hay = norm(chapterText);
+  const out: QuotePick[] = [];
+  for (const q of quotes) {
+    if (!q || typeof q !== "object") continue;
+    const raw = typeof (q as QuotePick).quote === "string" ? (q as QuotePick).quote.trim() : "";
+    const why = typeof (q as QuotePick).why === "string" ? (q as QuotePick).why.trim() : "";
+    const nq = norm(raw);
+    if (nq.length >= 16 && hay.includes(nq) && !out.some(x => norm(x.quote) === nq)) {
+      out.push({ quote: raw, why: why.slice(0, 180) });
+    }
+    if (out.length >= 3) break;
+  }
+  return out;
+}
+
 export async function makeCard(route: Route, key: string, book: { title: string; author: string }, chapter: string, text: string, o: { signal?: AbortSignal; fetch?: typeof fetch } = {}): Promise<Card> {
   let prompt = chapterPrompt(book.title, book.author, chapter, text.slice(0, 60_000)), card = {} as Card;
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -154,20 +175,14 @@ export async function makeCard(route: Route, key: string, book: { title: string;
     if (attempt === 0) prompt += `\n\nYour last reply had these problems, fix every one: ${probs.join("; ")}`;
   }
   if (!card.lessons?.length || !card.core) throw new Error("The model did not return a usable card. Try again.");
-  return { ...settle(card), model: route.model, v: CARD_VERSION };
+  const verified = verifyQuotes(card.quotes, text);
+  return { ...settle(card), ...(verified.length ? { quotes: verified } : {}), model: route.model, v: CARD_VERSION };
 }
 
-// ---- showing a card: Markdown with a Mermaid diagram or a comparison table ----
-const q = (s: string) => `"${String(s).replace(/"/g, "'").replace(/[\[\]{}<>]/g, " ")}"`;
+// ---- showing a card: Markdown with a semantic diagram block ----
 export function diagramMarkdown(d?: Diagram): string {
   if (!d || d.type === "none" || diagramProblems(d).length) return "";
-  if (d.type === "compare") {
-    const cell = (s: string) => String(s).replace(/\|/g, "/");
-    return `#### ${d.title}\n\n| | ${cell(d.sides[0])} | ${cell(d.sides[1])} |\n|---|---|---|\n${d.rows.map(r => `| ${cell(r.aspect)} | ${cell(r.a)} | ${cell(r.b)} |`).join("\n")}`;
-  }
-  const id = (s: string) => "n" + String(s).replace(/[^A-Za-z0-9_]/g, "_");
-  const lines = ["flowchart LR", ...d.nodes.map(n => `  ${id(n.id)}[${q(n.label)}]`), ...d.edges.map(e => `  ${id(e.from)} -->|${q(e.label)}| ${id(e.to)}`)];
-  return `#### ${d.title}\n\n\`\`\`mermaid\n${lines.join("\n")}\n\`\`\``;
+  return `\`\`\`diagram\n${JSON.stringify(d)}\n\`\`\``;
 }
 export function cardMarkdown(c: Card): string {
   const parts = [`**${c.core}**`, c.lessons.map((l, i) => `${i + 1}. **${/[.!?:]$/.test(l.lesson.trim()) ? l.lesson.trim() : l.lesson.trim() + "."}**  \n   ${l.why}`).join("\n")];

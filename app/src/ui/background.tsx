@@ -17,9 +17,12 @@ export const PRESETS: Record<string, Preset> = {
   forest: { name: "Forest", angle: 170, stops: [[0, "#cfdcb6"], [0.5, "#7d9c6a"], [1, "#2f4a35"]] },
   dusk: { name: "Dusk", angle: 200, stops: [[0, "#3b3561"], [0.55, "#7b4d6e"], [1, "#d0866a"]] },
   stone: { name: "Stone", angle: 135, stops: [[0, "#e4e1dc"], [0.5, "#b9b4ab"], [1, "#8d877d"]] },
+  midnight: { name: "Midnight", angle: 145, stops: [[0, "#0b1020"], [0.55, "#192642"], [1, "#0d1b2a"]] },
+  ember: { name: "Ember", angle: 155, stops: [[0, "#1c1317"], [0.55, "#5c271c"], [1, "#b44b24"]] },
+  sage: { name: "Sage", angle: 165, stops: [[0, "#eef2ea"], [0.55, "#cfd9c8"], [1, "#9fb29a"]] },
 };
-export interface Bg { kind: "none" | "preset" | "photo"; preset: string; dim: number; blur: number; auto: boolean; sync: boolean; cells?: RGB[]; t?: number }
-const DEFAULT: Bg = { kind: "none", preset: "dawn", dim: 0.5, blur: 12, auto: true, sync: false };
+export interface Bg { kind: "none" | "preset" | "photo"; preset: string; dim: number; blur: number; auto: boolean; sync: boolean; appWide?: boolean; cells?: RGB[]; t?: number }
+const DEFAULT: Bg = { kind: "none", preset: "dawn", dim: 0.5, blur: 12, auto: true, sync: false, appWide: true };
 export const bg = store<Bg>({ ...DEFAULT, ...JSON.parse(localStorage.getItem("vic:bg") || "{}") });
 export function setBg(p: Partial<Bg>, fromSync = false) {
   const n = { ...bg.get(), ...p, ...(fromSync ? {} : { t: Date.now() }) }; bg.set(n); localStorage.setItem("vic:bg", JSON.stringify(n));
@@ -85,9 +88,10 @@ export function useBgLook() {
 }
 
 // The layer itself. Rendered by the reader; loads the photo only after the text is up.
-export function BgLayer(props: { textShown: boolean }) {
+export function BgLayer(props: { textShown: boolean; appWideOnly?: boolean }) {
   const b = use(bg), url = use(photoUrl), look = useBgLook();
   const [ready, setReady] = useState(false);
+  const allowed = !props.appWideOnly || b.appWide !== false;
   useEffect(() => {
     if (!props.textShown || ready) return;
     const go = () => requestAnimationFrame(() => setReady(true));
@@ -96,13 +100,13 @@ export function BgLayer(props: { textShown: boolean }) {
     return () => { if (!idle) clearTimeout(timer); };
   }, [props.textShown]);
   useEffect(() => {
-    if (!ready || b.kind !== "photo" || url) return;
+    if (!ready || !allowed || b.kind !== "photo" || url) return;
     get<Blob>("kv", "bg:photo").then(x => { if (x) photoUrl.set(URL.createObjectURL(x)); });
-  }, [ready, b.kind, url]);
-  const on = ready && !!look && (b.kind === "preset" || !!url);
+  }, [ready, allowed, b.kind, url]);
+  const on = ready && allowed && !!look && (b.kind === "preset" || !!url);
   // body paints its own page color above a layer behind it; let the layer show while it is up
   useEffect(() => { document.documentElement.classList.toggle("hasbg", on); return () => document.documentElement.classList.remove("hasbg"); }, [on]);
-  if (!ready || !look) return null;
+  if (!ready || !allowed || !look) return null;
   const image = b.kind === "preset" ? css(PRESETS[b.preset] ?? PRESETS.dawn) : url ? `url("${url}")` : "";
   if (!image) return null;
   const [r, g, bl] = look.paper;
@@ -129,6 +133,7 @@ export function BgPicker() {
         <label>{t("reader.blur")} <input type="range" min="0" max="40" step="2" value={b.blur} onInput={e => setBg({ blur: +(e.target as HTMLInputElement).value })} /></label>
         <label class="check"><input type="checkbox" checked={b.auto} onChange={e => setBg({ auto: (e.target as HTMLInputElement).checked })} /> {t("reader.keepReadable")}</label>
         <p class={`contrast ${look.contrast >= AA ? "ok" : "low"}`} role="status">{look.contrast >= AAA ? t("reader.contrastAAA", { ratio }) : look.contrast >= AA ? t("reader.contrastAA", { ratio }) : t("reader.contrastLow", { ratio })}</p>
+        <label class="check"><input type="checkbox" checked={b.appWide !== false} onChange={e => setBg({ appWide: (e.target as HTMLInputElement).checked })} /> {t("reader.bgAppWide")}</label>
         <label class="check"><input type="checkbox" checked={b.sync} onChange={e => setBg({ sync: (e.target as HTMLInputElement).checked })} /> {b.kind === "photo" ? t("reader.bgSyncPhoto") : t("reader.bgSync")}</label>
         {b.kind === "photo" && <button class="link danger" onClick={clearPhoto}>{t("reader.removePhoto")}</button>}
       </>}

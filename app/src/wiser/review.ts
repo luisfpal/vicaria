@@ -1,0 +1,174 @@
+// Spaced-repetition daily review (Readwise-style) and customizable life domains (Doer's Notebook style).
+// Everything is local-first in localStorage so it needs no database migration and costs zero bytes on first paint.
+import type { Source } from "./pick";
+import type { Thought } from "./data";
+
+export type ReviewGrade = "soon" | "keep" | "mastered";
+
+export interface ReviewEntry {
+  reps: number;
+  interval: number; // days until next review
+  ease: number;     // SM-2 ease factor (1.3 .. 2.8)
+  due: number;      // unix ms when card is next due
+  last: number;     // unix ms of last review
+  mastered?: boolean;
+}
+
+export type ReviewState = Record<string, ReviewEntry>;
+
+export interface ReviewItem {
+  id: string;
+  kind: "highlight" | "nugget";
+  text: string;
+  note?: string;
+  by?: string;
+  from?: string;
+  domain?: string;
+  book?: string;
+  made: number;
+}
+
+const DAY_MS = 86_400_000;
+const REVIEW_KEY = "vic:review:v1";
+const DOMAINS_KEY = "vic:domains:v1";
+
+export const DEFAULT_DOMAINS = [
+  "Wisdom",
+  "Psychology",
+  "Business",
+  "Investing",
+  "Health",
+  "Science",
+  "Character",
+  "Culture",
+];
+
+// SM-2 style spaced repetition: simple 3-button cadence (Soon = 1d, Keep = growing interval, Mastered = retired).
+export function scheduleReview(prev: ReviewEntry | undefined, grade: ReviewGrade, now = Date.now()): ReviewEntry {
+  const ease0 = prev?.ease ?? 2.3;
+  if (grade === "mastered") {
+    return { reps: (prev?.reps ?? 0) + 1, interval: 3650, ease: ease0, due: now + 3650 * DAY_MS, last: now, mastered: true };
+  }
+  if (grade === "soon") {
+    const ease = Math.max(1.3, +(ease0 - 0.15).toFixed(2));
+    return { reps: 1, interval: 1, ease, due: now + DAY_MS, last: now };
+  }
+  const reps = (prev?.reps ?? 0) + 1;
+  const interval = reps === 1 ? 1 : reps === 2 ? 3 : Math.min(180, Math.round((prev?.interval ?? 3) * ease0));
+  const ease = Math.min(2.8, +(ease0 + 0.1).toFixed(2));
+  return { reps, interval, ease, due: now + interval * DAY_MS, last: now };
+}
+
+export function nextIntervalDays(prev: ReviewEntry | undefined, grade: ReviewGrade): number {
+  return scheduleReview(prev, grade, 0).interval;
+}
+
+// Build today's due review deck from book highlights and saved thoughts/nuggets.
+// Overdue reviewed cards come first, then unreviewed highlights/nuggets spread across books & domains.
+export function buildReviewQueue(
+  source: Source | null,
+  thoughts: Thought[],
+  state: ReviewState,
+  now = Date.now(),
+  limit = 10,
+  domain?: string,
+): ReviewItem[] {
+  const pool: ReviewItem[] = [];
+  const seen = new Set<string>();
+
+  for (const c of source?.items ?? []) {
+    const id = `h:${c.id}`;
+    if (seen.has(id) || !c.text.trim()) continue;
+    seen.add(id);
+    pool.push({
+      id,
+      kind: "highlight",
+      text: c.text,
+      note: c.note || undefined,
+      by: c.author || undefined,
+      from: c.title || undefined,
+      domain: c.tags[0] || undefined,
+      book: c.book,
+      made: c.made,
+    });
+  }
+
+  for (const th of thoughts) {
+    const id = `t:${th.id}`;
+    if (seen.has(id) || !th.text.trim()) continue;
+    seen.add(id);
+    pool.push({
+      id,
+      kind: "nugget",
+      text: th.text,
+      note: th.act || undefined,
+      by: th.by || undefined,
+      from: th.from || undefined,
+      domain: th.domain || undefined,
+      made: th.made,
+    });
+  }
+
+  const domLow = domain?.trim().toLowerCase();
+  const due = pool.filter(item => {
+    if (domLow && (item.domain || "").toLowerCase() !== domLow) return false;
+    const e = state[item.id];
+    if (!e) return true;
+    if (e.mastered) return false;
+    return e.due <= now;
+  });
+
+  // Sort: overdue cards earliest due first; then unreviewed cards with personal notes boosted, older first.
+  due.sort((a, b) => {
+    const ea = state[a.id], eb = state[b.id];
+    if (ea && eb) return ea.due - eb.due;
+    if (ea) return -1;
+    if (eb) return 1;
+    const na = a.note ? 1 : 0, nb = b.note ? 1 : 0;
+    if (na !== nb) return nb - na;
+    return a.made - b.made;
+  });
+
+  // Spread across different books/sources so a review session feels varied like Readwise.
+  const out: ReviewItem[] = [];
+  const rest: ReviewItem[] = [];
+  const usedGroups = new Set<string>();
+  for (const item of due) {
+    const g = item.book || item.domain || item.by || item.id;
+    if (!usedGroups.has(g)) {
+      usedGroups.add(g);
+      out.push(item);
+    } else {
+      rest.push(item);
+    }
+  }
+  return [...out, ...rest].slice(0, limit);
+}
+
+export function loadReviewState(): ReviewState {
+  try {
+    const raw = JSON.parse(localStorage.getItem(REVIEW_KEY) || "{}");
+    return raw && typeof raw === "object" ? raw as ReviewState : {};
+  } catch { return {}; }
+}
+
+export function saveReviewState(state: ReviewState) {
+  try { localStorage.setItem(REVIEW_KEY, JSON.stringify(state)); } catch { /* ignore */ }
+}
+
+export function loadDomains(): string[] {
+  try {
+    const raw = localStorage.getItem(DOMAINS_KEY);
+    if (raw === null) return [...DEFAULT_DOMAINS];
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed)) return parsed.filter((x): x is string => typeof x === "string" && !!x.trim()).slice(0, 30);
+  } catch { /* ignore */ }
+  return [...DEFAULT_DOMAINS];
+}
+
+export function saveDomains(domains: string[]) {
+  try {
+    const clean = [...new Set(domains.map(d => d.trim().slice(0, 40)).filter(Boolean))].slice(0, 30);
+    localStorage.setItem(DOMAINS_KEY, JSON.stringify(clean));
+  } catch { /* ignore */ }
+}

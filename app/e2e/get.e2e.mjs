@@ -1,5 +1,5 @@
-// The Get Vicaria page: each device sees its own download first, in its own language; the install line and the
-// release links come from the page, the GitHub release list is stubbed. Also runs install.sh against a fake release.
+// The download site: each device sees its own native download first, in its own language, with no confusing
+// "Open in browser" version. Switching platform tabs works, and install.sh is checked against a fake release.
 import { chromium, devices } from "playwright";
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
@@ -17,11 +17,11 @@ const release = { assets: ["Vicaria_1.0.0_aarch64.dmg", "Vicaria_1.0.0_x64.dmg",
 
 const b = await chromium.launch();
 const cases = [
-  ["mac", { userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Version/18.0 Safari/605.1.15", locale: "en-US" }, "Get Vicaria for Mac", "install.sh | sh", "https://dl.test/Vicaria_1.0.0_aarch64.dmg"],
-  ["linux", { userAgent: "Mozilla/5.0 (X11; Ubuntu; Linux x86_64; rv:130.0) Gecko/20100101 Firefox/130.0", locale: "en-US" }, "Get Vicaria for Linux", "install.sh | sh", "https://dl.test/Vicaria_1.0.0_amd64.AppImage"],
-  ["android", { ...devices["Pixel 7"], locale: "en-US" }, "Get the Android app", null, "https://dl.test/Vicaria_1.0.0_android.apk"],
-  ["iphone", { ...devices["iPhone 14"], locale: "en-US" }, "On iPhone and iPad", null, null],
-  ["spanish mac", { userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Version/18.0 Safari/605.1.15", locale: "es-EC" }, "Descarga Vicaria para Mac", "install.sh | sh", "https://dl.test/Vicaria_1.0.0_aarch64.dmg"],
+  ["mac", { userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Version/18.0 Safari/605.1.15", locale: "en-US" }, "Download for Mac", "install.sh | sh", "https://dl.test/Vicaria_1.0.0_aarch64.dmg"],
+  ["linux", { userAgent: "Mozilla/5.0 (X11; Ubuntu; Linux x86_64; rv:130.0) Gecko/20100101 Firefox/130.0", locale: "en-US" }, "Download for Linux", "install.sh | sh", "https://dl.test/Vicaria_1.0.0_amd64.AppImage"],
+  ["android", { ...devices["Pixel 7"], locale: "en-US" }, "Download for Android", null, "https://dl.test/Vicaria_1.0.0_android.apk"],
+  ["iphone", { ...devices["iPhone 14"], locale: "en-US" }, "Install on iPad and iPhone", null, null],
+  ["spanish mac", { userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Version/18.0 Safari/605.1.15", locale: "es-EC" }, "Descarga para Mac", "install.sh | sh", "https://dl.test/Vicaria_1.0.0_aarch64.dmg"],
 ];
 for (const [label, ctxOpts, head, cmd, href] of cases) {
   const ctx = await b.newContext(ctxOpts); const p = await ctx.newPage();
@@ -30,14 +30,30 @@ for (const [label, ctxOpts, head, cmd, href] of cases) {
   if ((await p.locator("#primary h2").textContent()) !== head) fail(`${label}: heading was "${await p.locator("#primary h2").textContent()}"`);
   if (cmd && !(await p.locator("#primary pre").textContent()).includes(cmd)) fail(`${label}: no install line`);
   if (href && !(await p.locator(`#primary a[href="${href}"]`).count())) fail(`${label}: missing ${href}`);
+  // never offer a confusing browser-tab version
+  const body = await p.locator("body").textContent();
+  if (/open the web app|open in your browser|abrir la versión web/i.test(body || "")) fail(`${label}: still offers a web-app button`);
   if (await p.evaluate(() => document.documentElement.scrollWidth > innerWidth)) fail(`${label}: sideways scroll`);
   await ctx.close();
 }
+// switching tabs lets a desktop visitor grab the Android APK in one tap
+{
+  const ctx = await b.newContext({ userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Version/18.0 Safari/605.1.15", locale: "en-US" });
+  const p = await ctx.newPage();
+  await p.route("https://api.github.com/**", r => r.fulfill({ json: release }));
+  await p.goto(URL0);
+  await p.getByRole("tab", { name: "Android" }).click();
+  if (!(await p.locator('#primary a[href="https://dl.test/Vicaria_1.0.0_android.apk"]').count())) fail("tab switch to Android failed");
+  await ctx.close();
+}
 // no release yet: buttons fall back to the releases page and the page says so
-{ const ctx = await b.newContext({ locale: "en-US", ...devices["Pixel 7"] }); const p = await ctx.newPage();
+{
+  const ctx = await b.newContext({ locale: "en-US", ...devices["Pixel 7"] }); const p = await ctx.newPage();
   await p.route("https://api.github.com/**", r => r.fulfill({ status: 404, json: { message: "Not Found" } }));
   await p.goto(URL0); await p.locator("#pending:not([hidden])").waitFor({ timeout: 5000 }).catch(() => fail("no release: no note shown"));
-  if (!(await p.locator('#primary a[href$="/releases/latest"]').count())) fail("no release: no fallback link"); await ctx.close(); }
+  if (!(await p.locator('#primary a[href$="/releases/latest"]').count())) fail("no release: no fallback link");
+  await ctx.close();
+}
 await b.close(); srv.close();
 
 // install.sh on this machine against a fake release folder (Mac: the app unpacks, nothing is quarantined)
