@@ -2,7 +2,7 @@
 
 Notable changes for readers and contributors. Newest first. Versions follow `app/package.json`.
 
-## 1.1.0 (2026-11-30)
+## 1.1.1 (2026-11-30)
 
 - **Studio on-device voices and lock-screen playback.** Native 44.1 kHz neural TTS (Supertonic 3 ONNX) on Mac, Linux, and Android, paired with HTML audio WAV streaming, MediaSession lock-screen controls (-10s / +15s), Android foreground playback service, and saved listening positions with a 10-second rewind on resume.
 - **Hands-free voice chat and spoken replies.** On-device multilingual Whisper STT with automatic English/Spanish switching, 1-tap Listen on AI answers and Wiser lessons, and a live "Talk to the book" overlay with barge-in.
