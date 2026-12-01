@@ -16,16 +16,22 @@ const CLASSICS: Item[] = [
   { src: "se", key: "epictetus/discourses/george-long", title: "Discourses", author: "Epictetus", img: `${SE}/ebooks/epictetus/discourses/george-long/downloads/cover-thumbnail.jpg` },
   { src: "se", key: "niccolo-machiavelli/the-prince/w-k-marriott", title: "The Prince", author: "Niccolò Machiavelli", img: `${SE}/ebooks/niccolo-machiavelli/the-prince/w-k-marriott/downloads/cover-thumbnail.jpg` },
   { src: "se", key: "adam-smith/the-wealth-of-nations", title: "The Wealth of Nations", author: "Adam Smith", img: `${SE}/ebooks/adam-smith/the-wealth-of-nations/downloads/cover-thumbnail.jpg` },
-  { src: "pg", key: "67363", title: "The Theory of Moral Sentiments", author: "Adam Smith", img: null },
   { src: "se", key: "laozi/tao-te-ching/james-legge", title: "Tao Te Ching", author: "Laozi", img: `${SE}/ebooks/laozi/tao-te-ching/james-legge/downloads/cover-thumbnail.jpg` },
   { src: "se", key: "sun-tzu/the-art-of-war/lionel-giles", title: "The Art of War", author: "Sun Tzu", img: `${SE}/ebooks/sun-tzu/the-art-of-war/lionel-giles/downloads/cover-thumbnail.jpg` },
-  { src: "pg", key: "3330", title: "The Analects", author: "Confucius", img: null },
-  { src: "pg", key: "2017", title: "The Dhammapada", author: "Buddhist Canon", img: null },
-  { src: "pg", key: "10", title: "The King James Bible", author: "Various", img: null },
   { src: "se", key: "hermann-hesse/siddhartha/various-translators", title: "Siddhartha", author: "Hermann Hesse", img: `${SE}/ebooks/hermann-hesse/siddhartha/various-translators/downloads/cover-thumbnail.jpg` },
   { src: "se", key: "homer/the-odyssey/william-cullen-bryant", title: "The Odyssey", author: "Homer", img: `${SE}/ebooks/homer/the-odyssey/william-cullen-bryant/downloads/cover-thumbnail.jpg` },
   { src: "se", key: "jane-austen/pride-and-prejudice", title: "Pride and Prejudice", author: "Jane Austen", img: `${SE}/ebooks/jane-austen/pride-and-prejudice/downloads/cover-thumbnail.jpg` },
   { src: "se", key: "mary-shelley/frankenstein", title: "Frankenstein", author: "Mary Shelley", img: `${SE}/ebooks/mary-shelley/frankenstein/downloads/cover-thumbnail.jpg` },
+];
+
+// Officially free or author-published modern works: linked directly to their authorized publisher/author sites.
+interface ModernPick { title: string; author: string; url: string; license: "free" | "official"; note: string }
+const MODERN_PICKS: ModernPick[] = [
+  { title: "Make Something Wonderful", author: "Steve Jobs Archive", url: "https://book.stevejobsarchive.com/", license: "free", note: "Free official edition (EPUB & web)" },
+  { title: "The Almanack of Naval Ravikant", author: "Eric Jorgenson", url: "https://www.navalmanack.com/", license: "free", note: "Free official PDF & EPUB from author" },
+  { title: "The Anthology of Balaji", author: "Eric Jorgenson", url: "https://balajianthology.com/", license: "free", note: "Free official edition from author" },
+  { title: "The Book of Elon", author: "Eric Jorgenson", url: "https://www.ejorgenson.com/", license: "official", note: "Official author site" },
+  { title: "Crafting Interpreters", author: "Robert Nystrom", url: "https://craftinginterpreters.com/", license: "free", note: "Free official web edition" },
 ];
 type Item = { src: "se" | "pg" | "ol"; key: string; title: string; author: string; img: string | null };
 
@@ -160,9 +166,11 @@ function LocalBookCard() {
 
 const ESSAY_PICKS: [string, string, string][] = [
   ["https://paulgraham.com/greatwork.html", "How to Do Great Work", "Paul Graham"],
-  ["https://paulgraham.com/ds.html", "Do Things that Don't Scale", "Paul Graham"],
-  ["https://paulgraham.com/makersschedule.html", "Maker's Schedule, Manager's Schedule", "Paul Graham"],
-  ["https://paulgraham.com/read.html", "The Need to Read", "Paul Graham"],
+  ["https://blog.samaltman.com/how-to-be-successful", "How To Be Successful", "Sam Altman"],
+  ["https://fs.blog/mental-models/", "Mental Models", "Shane Parrish"],
+  ["https://www.cs.virginia.edu/~robins/YouAndYourResearch.html", "You and Your Research", "Richard Hamming"],
+  ["https://nav.al/rich", "How to Get Rich", "Naval Ravikant"],
+  ["https://andymatuschak.org/books/", "Why Books Don't Work", "Andy Matuschak"],
 ];
 
 function ArticleCard() {
@@ -327,7 +335,21 @@ export function Discover() {
       <LocalBookCard />
       <ArticleCard />
       {se === null ? (
-        <><p class="muted">{t("discover.startWithClassic")}</p><div class="dgrid">{CLASSICS.map(item => <Card key={`${item.src}:${item.key}`} x={item} />)}</div></>
+        <>
+          <h3 class="src">{t("discover.modernHeading")}</h3>
+          <div class="dgrid">
+            {MODERN_PICKS.map(m => (
+              <div key={m.url} class="dcard">
+                <Cover id={m.title} title={m.title} author={m.author} cover={null} />
+                <b>{m.title}</b>
+                <small class="muted">{m.author} · {m.note}</small>
+                <a class="btn ghost small" href={m.url} target="_blank" rel="noopener">{m.license === "free" ? t("discover.getFreeOfficial") : t("discover.visitOfficial")}</a>
+              </div>
+            ))}
+          </div>
+          <h3 class="src">{t("discover.startWithClassic")}</h3>
+          <div class="dgrid">{CLASSICS.map(item => <Card key={`${item.src}:${item.key}`} x={item} />)}</div>
+        </>
       ) : (
         <>
           {se === "loading" ? <p class="muted">{t("discover.searchingSE")}</p> : se === "error" ? <p class="muted">{t("discover.seError")}</p> : se.length ? <><h3 class="src">{t("discover.sourceSE")}</h3><div class="dgrid">{se.map(x => <Card key={x.key} x={x} />)}</div></> : <p class="muted">{t("discover.noneSE")}</p>}

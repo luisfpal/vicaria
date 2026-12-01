@@ -211,7 +211,7 @@ pub async fn ask(
 
     let (bin_name, args): (&str, Vec<&str>) = match tool.as_str() {
         "local-claude" => ("claude", vec!["-p", "--output-format", "text"]),
-        "local-codex" => ("codex", vec!["exec", "-"]),
+        "local-codex" => ("codex", vec!["exec", "--skip-git-repo-check", "-"]),
         "local-gemini" => ("gemini", vec![]),
         _ => return Err(format!("Unknown local AI tool: {tool}")),
     };
@@ -238,6 +238,23 @@ pub async fn ask(
     }
 
     let stdout = child.stdout.take().ok_or_else(|| "No stdout from CLI".to_string())?;
+    let stderr = child.stderr.take();
+    let stderr_task = tokio::spawn(async move {
+        let mut s = String::new();
+        if let Some(err) = stderr {
+            let mut r = BufReader::new(err).lines();
+            while let Ok(Some(l)) = r.next_line().await {
+                if !s.is_empty() {
+                    s.push(' ');
+                }
+                s.push_str(l.trim());
+                if s.len() > 240 {
+                    break;
+                }
+            }
+        }
+        s
+    });
     let mut reader = BufReader::new(stdout).lines();
     let mut full = String::new();
     let read_fut = async {
@@ -257,7 +274,11 @@ pub async fn ask(
             );
         }
         let status = child.wait().await.map_err(|e| format!("wait: {e}"))?;
+        let err_msg = stderr_task.await.unwrap_or_default();
         if !status.success() && full.trim().is_empty() {
+            if !err_msg.is_empty() {
+                return Err(format!("{bin_name}: {err_msg}"));
+            }
             return Err(format!("{bin_name} exited with status {status}. Make sure you are signed in."));
         }
         Ok(full)

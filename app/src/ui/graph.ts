@@ -98,17 +98,18 @@ export async function drawLatticeGraph(parent: HTMLElement, data: LatticeData, o
   const t0 = performance.now();
   const el = document.createElement("div"); el.style.cssText = "position:absolute;inset:0"; parent.appendChild(el);
   const g = new Graph({ type: "undirected" });
-  const n = data.nodes.length, ring = Math.max(1.5, Math.sqrt(n)) * 2.6;
+  const n = data.nodes.length, ring = Math.max(4.5, Math.sqrt(n) * 3.4);
 
   data.nodes.forEach((node, i) => {
     const c = node.cluster, a = c * 2.399963, r = ring * Math.sqrt((c + 0.5) / Math.max(1, data.clusters.length + 1));
     const j = ((i * 2654435761) >>> 0) / 4294967296, k = ((i * 40503) % 65521) / 65521;
     const isModel = node.kind === "model";
-    const jitter = isModel ? 0.08 : 0.35;
+    const jitter = isModel ? 0.14 : 0.45;
+    const size = isModel ? Math.min(10, 4.5 + Math.sqrt((node.books || []).length) * 1.5) : Math.min(8, Math.max(3.5, node.weight * 0.85));
     g.addNode(node.id, {
       x: r * Math.cos(a) + (j - 0.5) * ring * jitter,
       y: r * Math.sin(a) + (k - 0.5) * ring * jitter,
-      size: node.weight,
+      size,
       color: isModel ? (dark ? "#e8c47a" : "#9c6b1c") : clusterColor(c, dark),
       label: node.label,
       cluster: c,
@@ -133,6 +134,9 @@ export async function drawLatticeGraph(parent: HTMLElement, data: LatticeData, o
     ...forceAtlas2.inferSettings(g),
     barnesHutOptimize: n > 120,
     barnesHutTheta: n > 300 ? 1.0 : 0.5,
+    adjustSizes: n < 80,
+    scalingRatio: n < 30 ? 9 : 2.5,
+    gravity: n < 30 ? 0.35 : 1,
     slowDown: 1.5 + Math.log(n + 1) * 0.6,
   };
   const total = n > 400 ? 64 : 160, slice = n > 400 ? 16 : 8;

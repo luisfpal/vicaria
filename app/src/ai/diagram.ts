@@ -302,7 +302,7 @@ function renderLayered(d: GraphDiagram): string {
   }
   const layers = [...layersMap.entries()].sort((a, b) => a[0] - b[0]).map(([, ns]) => ns);
   const maxCols = Math.max(1, ...layers.map(l => l.length));
-  const nw = maxCols >= 3 ? 156 : 186, gapX = 28, gapY = 58, padX = 24, padY = 22;
+  const nw = maxCols >= 3 ? 156 : 186, gapX = 28, gapY = 74, padX = 22, padY = 24;
   const W = Math.max(420, padX * 2 + maxCols * nw + (maxCols - 1) * gapX);
 
   const pos = new Map<string, { x: number; y: number; w: number; h: number }>();
@@ -312,7 +312,7 @@ function renderLayered(d: GraphDiagram): string {
     const hs = row.map(nd => {
       const l1 = wrap(nd.label, maxCols >= 3 ? 17 : 21, 3).length;
       const l2 = nd.note ? wrap(nd.note, 22, 2).length : 0;
-      return Math.max(52, 22 + l1 * 18 + (l2 ? l2 * 15 + 4 : 0));
+      return Math.max(54, 24 + l1 * 18 + (l2 ? l2 * 15 + 4 : 0));
     });
     const rh = Math.max(...hs);
     layerHeights.push(rh);
@@ -326,6 +326,28 @@ function renderLayered(d: GraphDiagram): string {
   const H = curY - gapY + padY;
 
   let body = "";
+  const placedPills: { x: number; y: number; w: number; h: number }[] = [];
+  const nodeBoxes = [...pos.values()].map(p => ({ x: p.x, y: p.y, w: p.w + 10, h: p.h + 10 }));
+  const overlaps = (ax: number, ay: number, aw: number, ah: number, bx: number, by: number, bw: number, bh: number) =>
+    Math.abs(ax - bx) < (aw + bw) / 2 + 6 && Math.abs(ay - by) < (ah + bh) / 2 + 4;
+  const placePill = (x: number, y: number, label: string): string => {
+    const txt = label.trim();
+    if (!txt) return "";
+    const pw = Math.max(42, txt.length * 7.2 + 16), ph = 22;
+    let cx = Math.max(pw / 2 + 8, Math.min(W - pw / 2 - 8, x));
+    let cy = y;
+    const offsets = [[0, 0], [0, -16], [0, 16], [-32, -12], [32, -12], [-32, 14], [32, 14], [0, -30], [0, 30]];
+    for (const [ox, oy] of offsets) {
+      const tx = Math.max(pw / 2 + 8, Math.min(W - pw / 2 - 8, x + ox));
+      const ty = Math.max(16, Math.min(H - 16, y + oy));
+      const hitNode = nodeBoxes.some(nb => overlaps(tx, ty, pw, ph, nb.x, nb.y, nb.w, nb.h));
+      const hitPill = placedPills.some(pp => overlaps(tx, ty, pw, ph, pp.x, pp.y, pp.w, pp.h));
+      if (!hitNode && !hitPill) { cx = tx; cy = ty; break; }
+    }
+    placedPills.push({ x: cx, y: cy, w: pw, h: ph });
+    return pill(cx, cy, txt);
+  };
+
   const pills: string[] = [];
   for (const e of edges) {
     const a = pos.get(e.from), b = pos.get(e.to);
@@ -335,22 +357,23 @@ function renderLayered(d: GraphDiagram): string {
     if (sameRow) {
       const dir = b.x > a.x ? 1 : -1;
       const x1 = a.x + dir * (a.w / 2), x2 = b.x - dir * (b.w / 2 + 2);
-      const y1 = a.y, cy = a.y - 24;
+      const y1 = a.y, cy = a.y - 26;
       dPath = `M${x1.toFixed(1)} ${y1.toFixed(1)} Q${((x1 + x2) / 2).toFixed(1)} ${cy.toFixed(1)} ${x2.toFixed(1)} ${y1.toFixed(1)}`;
       lx = (x1 + x2) / 2; ly = cy + 4;
     } else if (b.y > a.y) {
       const x1 = a.x, y1 = a.y + a.h / 2;
       const x2 = b.x, y2 = b.y - b.h / 2 - 2;
       const midY = (y1 + y2) / 2;
-      // If spanning multiple rows over a middle node, curve gently around the side
       const span = Math.abs((rank.get(e.to) || 0) - (rank.get(e.from) || 0));
-      if (span > 1 && Math.abs(x1 - x2) < 20) {
-        const side = x1 <= W / 2 ? -nw * 0.65 : nw * 0.65;
-        dPath = `M${x1.toFixed(1)} ${y1.toFixed(1)} C${(x1 + side).toFixed(1)} ${midY.toFixed(1)}, ${(x2 + side).toFixed(1)} ${midY.toFixed(1)}, ${x2.toFixed(1)} ${y2.toFixed(1)}`;
-        lx = x1 + side * 0.72; ly = midY;
+      // Multi-row spanning edges curve cleanly outside intermediate nodes so labels never collide with middle layers.
+      if (span > 1) {
+        const goRight = x1 >= W / 2;
+        const sideX = goRight ? Math.min(W - 18, Math.max(x1, x2) + nw * 0.48) : Math.max(18, Math.min(x1, x2) - nw * 0.48);
+        dPath = `M${x1.toFixed(1)} ${y1.toFixed(1)} C${sideX.toFixed(1)} ${(y1 + 36).toFixed(1)}, ${sideX.toFixed(1)} ${(y2 - 36).toFixed(1)}, ${x2.toFixed(1)} ${y2.toFixed(1)}`;
+        lx = sideX + (goRight ? -18 : 18); ly = midY;
       } else {
         dPath = `M${x1.toFixed(1)} ${y1.toFixed(1)} C${x1.toFixed(1)} ${midY.toFixed(1)}, ${x2.toFixed(1)} ${midY.toFixed(1)}, ${x2.toFixed(1)} ${y2.toFixed(1)}`;
-        lx = (x1 + x2) / 2; ly = midY;
+        lx = x1 * 0.58 + x2 * 0.42; ly = midY;
       }
     } else {
       // Back-edge (upward feedback): route cleanly around the right margin
@@ -361,9 +384,8 @@ function renderLayered(d: GraphDiagram): string {
       lx = bendX - 10; ly = (y1 + y2) / 2;
     }
     body += `<path d="${dPath}" class="vd-edge${e.dashed ? " dashed" : ""}" marker-end="url(#vd-arr)"/>`;
-    if (e.label) pills.push(pill(lx, ly, e.label));
+    if (e.label) pills.push(placePill(lx, ly, e.label));
   }
-  body += pills.join("");
 
   for (const nd of nodes) {
     const p = pos.get(nd.id)!;
@@ -378,6 +400,7 @@ function renderLayered(d: GraphDiagram): string {
     txt += l2.map((line, i) => `<text x="${p.x.toFixed(1)}" y="${(topY + l1.length * 18 + 4 + i * 15).toFixed(1)}" text-anchor="middle" dominant-baseline="central" class="vd-note">${esc(line)}</text>`).join("");
     body += `<g class="vd-node vd-role-${role}"><rect x="${(p.x - p.w / 2).toFixed(1)}" y="${(p.y - p.h / 2).toFixed(1)}" width="${p.w}" height="${p.h}" rx="12"/>${txt}</g>`;
   }
+  body += pills.join("");
   return wrapFigure(d.title, svgBox(W, H, body, d.title), d.type);
 }
 

@@ -78,6 +78,80 @@ async function drawMermaid(root: HTMLElement) {
   }
 }
 
+function DiagramLightbox({ html, onClose }: { html: string; onClose: () => void }) {
+  const [scale, setScale] = useState(1);
+  const [pan, setPan] = useState({ x: 0, y: 0 });
+  const drag = useRef<{ x: number; y: number; px: number; py: number } | null>(null);
+  const pinch = useRef<{ dist: number; scale: number } | null>(null);
+  const clamp = (s: number) => Math.max(0.5, Math.min(4, Math.round(s * 100) / 100));
+  const reset = () => { setScale(1); setPan({ x: 0, y: 0 }); };
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    addEventListener("keydown", onKey);
+    return () => removeEventListener("keydown", onKey);
+  }, [onClose]);
+
+  return (
+    <div class="vd-lightbox" role="dialog" aria-modal={true} aria-label="Diagram" onClick={onClose}>
+      <div class="vd-lightbox-bar" onClick={e => e.stopPropagation()}>
+        <button type="button" class="chip small" aria-label={t("ideas.zoomOut")} onClick={() => setScale(s => clamp(s - 0.25))}>−</button>
+        <span class="small muted" style="min-width:44px;text-align:center">{Math.round(scale * 100)}%</span>
+        <button type="button" class="chip small" aria-label={t("ideas.zoomIn")} onClick={() => setScale(s => clamp(s + 0.25))}>+</button>
+        <button type="button" class="chip small" onClick={reset}>{t("ideas.resetView")}</button>
+        <button type="button" class="icon" aria-label={t("reader.close")} onClick={onClose}>×</button>
+      </div>
+      <div
+        class="vd-lightbox-stage"
+        onClick={e => e.stopPropagation()}
+        onWheel={e => {
+          e.preventDefault();
+          setScale(s => clamp(s + (e.deltaY < 0 ? 0.18 : -0.18)));
+        }}
+        onPointerDown={e => {
+          if (e.pointerType === "touch") return;
+          (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+          drag.current = { x: e.clientX, y: e.clientY, px: pan.x, py: pan.y };
+        }}
+        onPointerMove={e => {
+          if (!drag.current) return;
+          setPan({ x: drag.current.px + (e.clientX - drag.current.x), y: drag.current.py + (e.clientY - drag.current.y) });
+        }}
+        onPointerUp={() => { drag.current = null; }}
+        onPointerCancel={() => { drag.current = null; }}
+        onTouchStart={e => {
+          if (e.touches.length === 2) {
+            const dx = e.touches[0].clientX - e.touches[1].clientX;
+            const dy = e.touches[0].clientY - e.touches[1].clientY;
+            pinch.current = { dist: Math.hypot(dx, dy) || 1, scale };
+            drag.current = null;
+          } else if (e.touches.length === 1) {
+            drag.current = { x: e.touches[0].clientX, y: e.touches[0].clientY, px: pan.x, py: pan.y };
+          }
+        }}
+        onTouchMove={e => {
+          if (e.touches.length === 2 && pinch.current) {
+            e.preventDefault();
+            const dx = e.touches[0].clientX - e.touches[1].clientX;
+            const dy = e.touches[0].clientY - e.touches[1].clientY;
+            const d = Math.hypot(dx, dy) || 1;
+            setScale(clamp(pinch.current.scale * (d / pinch.current.dist)));
+          } else if (e.touches.length === 1 && drag.current) {
+            setPan({ x: drag.current.px + (e.touches[0].clientX - drag.current.x), y: drag.current.py + (e.touches[0].clientY - drag.current.y) });
+          }
+        }}
+        onTouchEnd={() => { drag.current = null; pinch.current = null; }}
+      >
+        <div
+          class="vd-lightbox-inner"
+          style={{ transform: `translate(${pan.x}px, ${pan.y}px) scale(${scale})`, transformOrigin: "center center" }}
+          dangerouslySetInnerHTML={{ __html: html }}
+        />
+      </div>
+    </div>
+  );
+}
+
 function Answer(p: { text: string; sent: Set<string>; done: boolean; label: (id: string) => string; onCite: (id: string) => void }) {
   const ref = useRef<HTMLDivElement>(null);
   const [, setK] = useState(0);
@@ -96,12 +170,7 @@ function Answer(p: { text: string; sent: Set<string>; done: boolean; label: (id:
           const fig = el.closest<HTMLElement>(".vdiag");
           if (fig && fig.querySelector("svg")) setZoom(fig.outerHTML);
         }} />
-      {zoom && (
-        <div class="vd-lightbox" role="dialog" aria-label="Diagram" onClick={() => setZoom(null)}>
-          <div class="vd-lightbox-inner" onClick={e => e.stopPropagation()} dangerouslySetInnerHTML={{ __html: zoom }} />
-          <button type="button" class="icon vd-lightbox-close" aria-label={t("reader.close")} onClick={() => setZoom(null)}>×</button>
-        </div>
-      )}
+      {zoom && <DiagramLightbox html={zoom} onClose={() => setZoom(null)} />}
     </>
   );
 }
@@ -118,10 +187,9 @@ async function picture(f: Blob): Promise<Part & { type: "image" }> {
 }
 
 // The card for the chapter on screen: resolves the full enclosing parent chapter (including all its subchapters)
-// using exact (section, block) TOC hierarchy, with an optional toggle for just the current subchapter when nested.
+// always resolves and summarizes the full enclosing chapter (including all its subchapters) using exact TOC hierarchy.
 function ChapterCard(p: { book: BookInfo; toc?: TocItem[]; section: number; block: number; chapter: string; label: (id: string) => string; onCite: (id: string) => void; onHighlightQuote?: (quote: string, note: string) => Promise<boolean> }) {
   const [resolved, setResolved] = useState<ResolvedChapter | null>(null);
-  const [subOnly, setSubOnly] = useState(false);
   const [card, setCard] = useState<import("../ai/cards").Card | null | undefined>(undefined);
   const [state, setState] = useState<string>("");
   const [doneQuotes, setDoneQuotes] = useState<Record<number, boolean>>({});
@@ -132,7 +200,6 @@ function ChapterCard(p: { book: BookInfo; toc?: TocItem[]; section: number; bloc
 
   useEffect(() => {
     let alive = true;
-    setSubOnly(false);
     import("../core/read").then(m => m.passages(p.book.id)).then(all => {
       if (!alive) return;
       setResolved(resolveChapterScope(p.toc, all ?? [], p.section, p.block));
@@ -140,9 +207,8 @@ function ChapterCard(p: { book: BookInfo; toc?: TocItem[]; section: number; bloc
     return () => { alive = false; };
   }, [p.book.id, p.section, p.block, p.toc]);
 
-  const activeScope = subOnly && resolved?.subchapter ? resolved.subchapter : resolved?.chapter;
+  const activeScope = resolved?.chapter;
   const targetSection = activeScope ? activeScope.start.section : p.section;
-  const targetTitle = activeScope ? activeScope.title : p.chapter;
 
   useEffect(() => {
     let on = true;
@@ -157,7 +223,7 @@ function ChapterCard(p: { book: BookInfo; toc?: TocItem[]; section: number; bloc
       const [m, { passages }] = await Promise.all([import("../ai/cards"), import("../core/read")]);
       const all = (await passages(p.book.id)) ?? [];
       const fresh = resolveChapterScope(p.toc, all, p.section, p.block);
-      const chosen = subOnly && fresh.subchapter ? fresh.subchapter : fresh.chapter;
+      const chosen = fresh.chapter;
       const text = chosen?.text.trim()
         ? chosen.text
         : all.filter(x => x.section === p.section).map(x => x.text).join("\n\n");
@@ -172,12 +238,7 @@ function ChapterCard(p: { book: BookInfo; toc?: TocItem[]; section: number; bloc
   return (
     <div class="cardview">
       {resolved?.chapter && (
-        <div class="row" style="margin-bottom:10px">
-          <button type="button" class={`chip small ${!subOnly ? "on" : ""}`} onClick={() => setSubOnly(false)}>{t("chat.fullChapter")}: {resolved.chapter.title}</button>
-          {resolved.subchapter && (
-            <button type="button" class={`chip small ${subOnly ? "on" : ""}`} onClick={() => setSubOnly(true)}>{t("chat.thisSubchapter")}: {resolved.subchapter.title}</button>
-          )}
-        </div>
+        <p class="small muted" style="margin:0 0 10px">{t("chat.fullChapter")}: <b>{resolved.chapter.title}</b></p>
       )}
       {card === undefined ? <p class="muted">{t("chat.loading")}</p> : card ? <>
         <Answer text={md} sent={new Set()} done label={p.label} onCite={p.onCite} />
@@ -328,7 +389,7 @@ function BookPodcastView(p: { book: BookInfo }) {
 
 export function AskPanel(p: AskProps) {
   const [mode, setMode] = useState<"chapter" | "book" | "card" | "podcast">("chapter");
-  const [whole, setWhole] = useState(false);
+  const whole = mode === "book";
   const [useWeb, setUseWeb] = useState(() => { try { return localStorage.getItem("vic:ask:web") === "1"; } catch { return false; } });
   const [sel, setSel] = useState(p.selection ?? null);
   const scope = (): Scope => ({ mode: mode === "book" ? "book" : "chapter", whole, upTo: p.place(), ...(sel ? { selection: sel } : {}) });
@@ -476,13 +537,12 @@ export function AskPanel(p: AskProps) {
       <div class="askscope" role="radiogroup" aria-label={t("chat.askAbout")}>
         <div class="scope-chips">
           <button role="radio" aria-checked={mode === "chapter"} class={`chip ${mode === "chapter" ? "on" : ""}`} onClick={() => setMode("chapter")}>{t("chat.thisChapter")}</button>
-          <button role="radio" aria-checked={mode === "book"} class={`chip ${mode === "book" ? "on" : ""}`} onClick={() => setMode("book")}>{t("chat.bookSoFar")}</button>
+          <button role="radio" aria-checked={mode === "book"} class={`chip ${mode === "book" ? "on" : ""}`} onClick={() => setMode("book")}>{t("chat.entireBook")}</button>
           <button role="radio" aria-checked={mode === "card"} class={`chip ${mode === "card" ? "on" : ""}`} onClick={() => setMode("card")}>{t("chat.chapterCard")}</button>
           <button role="radio" aria-checked={mode === "podcast"} class={`chip ${mode === "podcast" ? "on" : ""}`} onClick={() => setMode("podcast")}>🎙️ {t("podcast.tab")}</button>
         </div>
         {mode !== "card" && mode !== "podcast" && (
           <div class="row whole">
-            <label><input type="checkbox" checked={whole} onChange={e => setWhole((e.target as HTMLInputElement).checked)} /> {t("chat.includeUnread")}</label>
             <label><input type="checkbox" checked={useWeb} onChange={e => { const v = (e.target as HTMLInputElement).checked; setUseWeb(v); try { localStorage.setItem("vic:ask:web", v ? "1" : "0"); } catch { /* ignore */ } }} /> {t("chat.webContext")}</label>
           </div>
         )}

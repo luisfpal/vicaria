@@ -372,11 +372,13 @@ html.hasbg body { background: transparent; }
 .vdiag .vd-legend { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 8px; font: 500 12px var(--sans); color: var(--muted); }
 .vdiag .vd-legend span { display: inline-flex; align-items: center; gap: 6px; }
 .vdiag .vd-swatch { display: inline-block; width: 12px; height: 3px; border-radius: 2px; }
-.vd-lightbox { position: fixed; inset: 0; z-index: 80; background: rgba(0,0,0,.72); display: grid; place-items: center; padding: 20px; }
-.vd-lightbox-inner { width: min(860px, 100%); max-height: 90vh; overflow: auto; background: var(--paper); border-radius: 16px; padding: 18px; }
+.vd-lightbox { position: fixed; inset: 0; z-index: 2000; background: rgba(0,0,0,.78); display: flex; flex-direction: column; align-items: center; justify-content: center; padding: calc(56px + var(--sat)) 14px calc(16px + var(--sab)); }
+.vd-lightbox-bar { position: fixed; top: calc(12px + var(--sat)); left: 50%; transform: translateX(-50%); z-index: 2010; display: flex; align-items: center; gap: 6px; padding: 6px 10px; border-radius: 999px; background: var(--paper); border: 1px solid var(--line); box-shadow: 0 6px 24px rgba(0,0,0,.35); }
+.vd-lightbox-stage { width: 100%; height: 100%; overflow: hidden; display: grid; place-items: center; touch-action: none; cursor: grab; }
+.vd-lightbox-stage:active { cursor: grabbing; }
+.vd-lightbox-inner { width: min(860px, 96vw); background: var(--paper); border-radius: 16px; padding: 18px; transition: transform 60ms linear; }
 .vd-lightbox-inner .vdiag { margin: 0; border: 0; background: transparent; padding: 0; }
-.vd-lightbox-inner svg { cursor: default; }
-.vd-lightbox-close { position: fixed; top: calc(14px + var(--sat)); right: 16px; background: var(--paper); color: var(--ink); border: 1px solid var(--line); border-radius: 50%; width: 38px; height: 38px; font-size: 22px; }
+.vd-lightbox-inner svg { cursor: inherit; width: 100%; height: auto; }
 .answer code.tex { font-size: .9em; }
 button.cite { font: 600 11px var(--sans); color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); border: 0; border-radius: 6px; padding: 1px 6px; margin: 0 2px; vertical-align: 1px; cursor: pointer; white-space: nowrap; }
 button.cite:hover, button.cite:focus-visible { background: color-mix(in srgb, var(--accent) 26%, transparent); }
@@ -524,3 +526,9 @@ button.cite:hover, button.cite:focus-visible { background: color-mix(in srgb, va
 .share-preview { width: 100%; aspect-ratio: 1 / 1; border-radius: 10px; border: 1px solid var(--line); display: block; }
 .share-themes, .share-actions, .share-social { justify-content: center; gap: 8px; flex-wrap: wrap; }
 .share-social a.chip { text-decoration: none; color: inherit; }
+.set-subhead { margin: 0 0 12px; }
+.setnav { padding: 4px 18px; }
+.setnav-row { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 13px 0; background: none; border: 0; border-bottom: 1px solid var(--line); text-align: left; }
+.setnav-row:last-child { border-bottom: 0; }
+.setnav-row .tx { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.setnav-row .chev { font-size: 20px; color: var(--muted); flex: none; }

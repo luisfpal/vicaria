@@ -40,11 +40,20 @@ jobs:
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
         run: |
+          # Use a stable Developer ID identity when provided so macOS Keychain preserves ACLs across updates;
+          # otherwise keep ad-hoc signing ("-") from tauri.conf.json.
+          SIGN_CFG=""
+          if [ -n "${APPLE_SIGNING_IDENTITY:-}" ]; then
+            SIGN_CFG=",\"bundle\":{\"macOS\":{\"signingIdentity\":\"${APPLE_SIGNING_IDENTITY}\"}}"
+          fi
           # Retry once on transient macOS bundle_dmg.sh hdiutil races
           for attempt in 1 2; do
             npx tauri build --target ${{ matrix.target }} --bundles ${{ matrix.bundles }} \
-              --config "{\"plugins\":{\"updater\":{\"pubkey\":\"${{ vars.UPDATER_PUBKEY }}\"}}}" && break
+              --config "{\"plugins\":{\"updater\":{\"pubkey\":\"${{ vars.UPDATER_PUBKEY }}\"}}${SIGN_CFG}}" && break
             [ "$attempt" -eq 2 ] && exit 1
             sleep 5
           done

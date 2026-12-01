@@ -48,26 +48,9 @@ export async function importNativeUrl(url: string, filename: string, title: stri
   } finally { const { dismiss } = await import("./state"); dismiss(id); }
 }
 
-// Pick up EPUB/PDF files handed to Vicaria via OS "Open with Vicaria" or Android Share.
-let checkingIncoming = false;
 export async function pickupNativeIncoming() {
-  if (checkingIncoming || typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) return;
-  checkingIncoming = true;
-  try {
-    const { invoke } = await import("@tauri-apps/api/core");
-    const names = await invoke<string[]>("native_list_incoming");
-    if (!names.length) return;
-    const files: File[] = [];
-    for (const name of names) {
-      try {
-        const buf = await invoke<ArrayBuffer>("native_read_incoming", { name });
-        const mime = /\.pdf$/i.test(name) ? "application/pdf" : "application/epub+zip";
-        files.push(new File([buf], name, { type: mime }));
-      } catch { /* skip unreadable */ }
-    }
-    if (files.length) await importFiles(files, true);
-  } catch { /* ignore */ }
-  finally { checkingIncoming = false; }
+  const m = await import("./native-incoming");
+  return m.pickupNativeIncoming();
 }
 
 // The 0.x app on this device: its books, highlights, positions and cards move over in the background the first

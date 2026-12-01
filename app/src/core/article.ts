@@ -359,3 +359,45 @@ export function youtubeXmlToArticle(xml: string, meta: { title: string; author: 
   const wordCount = paras.join(" ").split(/\s+/).filter(Boolean).length;
   return { title: meta.title, author: meta.author, lang: meta.lang, sourceUrl: meta.sourceUrl, bodyHtml, wordCount };
 }
+
+// Unified content ingestion pipeline: YouTube video, X post/thread, Substack, or web essay -> clean EPUB bytes.
+export async function fetchArticleEpub(
+  rawUrl: string,
+  fetchText: (u: string) => Promise<string>,
+): Promise<{ title: string; bytes: Uint8Array; filename: string; sourceKind: "youtube" | "x" | "essay" }> {
+  const clean = rawUrl.trim();
+  if (!/^https:\/\//i.test(clean)) throw new Error("Only HTTPS links are supported.");
+
+  const ytId = youtubeIdFromUrl(clean);
+  if (ytId) {
+    const html = await fetchText(`https://www.youtube.com/watch?v=${ytId}`);
+    const meta = parseYoutubeCaptionTrack(html);
+    if (!meta) throw new Error("No captions available for this YouTube video.");
+    const xml = await fetchText(meta.captionUrl);
+    const art = youtubeXmlToArticle(xml, { title: meta.title, author: meta.author, lang: meta.lang, sourceUrl: clean });
+    const bytes = buildArticleEpub(art);
+    const slug = art.title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 48) || "youtube-talk";
+    return { title: art.title, bytes, filename: `${slug}.epub`, sourceKind: "youtube" };
+  }
+
+  const xPost = xStatusFromUrl(clean);
+  if (xPost) {
+    const raw = await fetchText(`https://api.fxtwitter.com/${xPost.user}/status/${xPost.id}`);
+    const j = JSON.parse(raw) as { tweet?: { text?: string; article?: { title?: string; preview_text?: string }; author?: { name?: string } } };
+    const tw = j?.tweet;
+    const body = tw?.article?.preview_text || tw?.text || "";
+    if (!body.trim()) throw new Error("Could not read this X post.");
+    const title = tw?.article?.title || `Post by @${xPost.user}`;
+    const author = tw?.author?.name || `@${xPost.user}`;
+    const art = articleFromText(title, body, author, clean);
+    const bytes = buildArticleEpub(art);
+    const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 48) || "x-post";
+    return { title: art.title, bytes, filename: `${slug}.epub`, sourceKind: "x" };
+  }
+
+  const html = await fetchText(clean);
+  const art = extractArticle(html, clean);
+  const bytes = buildArticleEpub(art);
+  const slug = art.title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 48) || "essay";
+  return { title: art.title, bytes, filename: `${slug}.epub`, sourceKind: "essay" };
+}

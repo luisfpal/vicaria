@@ -6,15 +6,18 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.OpenableColumns
 import android.provider.Settings
+import android.util.Base64
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import androidx.activity.enableEdgeToEdge
 import androidx.core.content.FileProvider
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import org.json.JSONArray
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.Collections
 import kotlin.math.ceil
 
 class MainActivity : TauriActivity() {
@@ -25,6 +28,8 @@ class MainActivity : TauriActivity() {
   @Volatile private var insetBottomPx: Int = 0
   @Volatile private var insetLeftPx: Int = 0
   @Volatile private var insetRightPx: Int = 0
+  private val pendingUrls = Collections.synchronizedList(mutableListOf<String>())
+  private val pendingErrors = Collections.synchronizedList(mutableListOf<String>())
 
   override fun onCreate(savedInstanceState: Bundle?) {
     // Remote WebView debugging (chrome://inspect) only in debug builds; a release build never exposes the page.
@@ -62,9 +67,12 @@ class MainActivity : TauriActivity() {
     webView.addJavascriptInterface(MediaBridge(), "VicariaMedia")
     webView.addJavascriptInterface(UpdateBridge(), "VicariaUpdater")
     webView.addJavascriptInterface(InsetsBridge(), "VicariaInsets")
+    webView.addJavascriptInterface(IncomingBridge(), "VicariaIncoming")
     ViewCompat.requestApplyInsets(window.decorView)
     webView.postDelayed({ pushInsetsToWebView() }, 250)
     webView.postDelayed({ pushInsetsToWebView() }, 1000)
+    webView.postDelayed({ notifyIncomingReady() }, 450)
+    webView.postDelayed({ notifyIncomingReady() }, 1600)
     MediaPlaybackService.onCommand = { cmd ->
       // Strictly allowlist playback commands forwarded from the notification/lock-screen receiver.
       val allowed = setOf("play", "pause", "toggle", "next", "prev", "back", "forward")
@@ -81,9 +89,88 @@ class MainActivity : TauriActivity() {
     fun get(): String = "$insetTopPx,$insetBottomPx,$insetLeftPx,$insetRightPx"
   }
 
+  private fun notifyIncomingReady() {
+    runOnUiThread {
+      appWebView?.evaluateJavascript("window.__vicIncomingReady && window.__vicIncomingReady()", null)
+    }
+  }
+
+  inner class IncomingBridge {
+    @JavascriptInterface
+    fun listFiles(): String {
+      val dir = File(filesDir, "incoming")
+      val arr = JSONArray()
+      dir.listFiles()?.forEach { f ->
+        val n = f.name
+        if (f.isFile && !n.startsWith(".") && (n.endsWith(".epub", true) || n.endsWith(".pdf", true))) {
+          arr.put(n)
+        }
+      }
+      return arr.toString()
+    }
+
+    @JavascriptInterface
+    fun fileSize(name: String): Long {
+      if (name.contains('/') || name.contains('\\') || name.contains("..")) return -1L
+      val f = File(File(filesDir, "incoming"), name)
+      return if (f.isFile) f.length() else -1L
+    }
+
+    @JavascriptInterface
+    fun readChunkBase64(name: String, offset: Long, length: Int): String {
+      if (name.contains('/') || name.contains('\\') || name.contains("..")) return ""
+      val f = File(File(filesDir, "incoming"), name)
+      if (!f.isFile) return ""
+      return try {
+        java.io.RandomAccessFile(f, "r").use { raf ->
+          val len = minOf(length.toLong(), maxOf(0L, raf.length() - offset)).toInt()
+          if (len <= 0) return ""
+          raf.seek(offset)
+          val buf = ByteArray(len)
+          var read = 0
+          while (read < len) {
+            val n = raf.read(buf, read, len - read)
+            if (n <= 0) break
+            read += n
+          }
+          Base64.encodeToString(buf, 0, read, Base64.NO_WRAP)
+        }
+      } catch (_: Exception) {
+        ""
+      }
+    }
+
+    @JavascriptInterface
+    fun consumeFile(name: String) {
+      if (name.contains('/') || name.contains('\\') || name.contains("..")) return
+      File(File(filesDir, "incoming"), name).delete()
+    }
+
+    @JavascriptInterface
+    fun popUrls(): String {
+      val arr = JSONArray()
+      synchronized(pendingUrls) {
+        for (u in pendingUrls) arr.put(u)
+        pendingUrls.clear()
+      }
+      return arr.toString()
+    }
+
+    @JavascriptInterface
+    fun popErrors(): String {
+      val arr = JSONArray()
+      synchronized(pendingErrors) {
+        for (e in pendingErrors) arr.put(e)
+        pendingErrors.clear()
+      }
+      return arr.toString()
+    }
+  }
+
   override fun onResume() {
     super.onResume()
     pushInsetsToWebView()
+    notifyIncomingReady()
     val apk = pendingUpdateApk
     if (apk != null && apk.exists()) {
       if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || packageManager.canRequestPackageInstalls()) {
@@ -306,6 +393,18 @@ class MainActivity : TauriActivity() {
         else intent.clipData?.let { cd ->
           for (i in 0 until cd.itemCount) cd.getItemAt(i).uri?.let { uris.add(it) }
         }
+        // Also support shared URLs from YouTube, X, Substack, or any mobile browser
+        if (uris.isEmpty()) {
+          val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)
+            ?: intent.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString()
+          if (!sharedText.isNullOrBlank()) {
+            val urlMatch = Regex("https?://[^\\s<>\"']+").find(sharedText)
+            if (urlMatch != null) {
+              pendingUrls.add(urlMatch.value)
+              notifyIncomingReady()
+            }
+          }
+        }
       }
       Intent.ACTION_SEND_MULTIPLE -> {
         val list: ArrayList<Uri>? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -382,15 +481,15 @@ class MainActivity : TauriActivity() {
             stagedAny = true
           } else {
             tmp.delete()
+            pendingErrors.add("Unsupported file: $name (only EPUB and PDF are supported)")
           }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
           dst?.delete()
+          pendingErrors.add("Could not read shared file: ${e.message ?: "permission error"}")
         }
       }
-      if (stagedAny) {
-        runOnUiThread {
-          appWebView?.evaluateJavascript("window.__vicIncomingReady && window.__vicIncomingReady()", null)
-        }
+      if (stagedAny || pendingErrors.isNotEmpty()) {
+        notifyIncomingReady()
       }
     }.start()
   }

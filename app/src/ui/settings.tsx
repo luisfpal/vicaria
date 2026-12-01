@@ -19,18 +19,63 @@ import { t, tparts, lang, setLang, LANGS, type Lang } from "../core/i18n";
 const save = (blob: Blob, name: string) => { const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); };
 const mb = (n: number) => (n / 1e6).toFixed(n > 1e8 ? 0 : 1) + " MB";
 
+type SettingsSub = "skills" | "wiser" | "models" | "appearance" | null;
+const hashSub = (): SettingsSub => {
+  const h = location.hash.slice(1);
+  return h === "skills" || h === "wiser" || h === "models" || h === "appearance" ? h : null;
+};
+
 export function Settings() {
   const bs = use(library);
   const pr = use(prefs);
+  const [sub, setSub] = useState<SettingsSub>(() => hashSub());
   const [est, setEst] = useState<{ usage?: number; quota?: number } | null>(null);
   const [persisted, setPersisted] = useState<boolean | null>(null);
   useEffect(() => {
     navigator.storage?.estimate?.().then(setEst).catch(() => {});
     navigator.storage?.persisted?.().then(setPersisted).catch(() => {});
   }, [bs.length]);
-  // a link to a part of Settings (#device, #ai) scrolls to it once the page is drawn
-  useEffect(() => { const id = location.hash.slice(1); if (id) document.getElementById(id)?.scrollIntoView(); }, []);
+  useEffect(() => {
+    const onHash = () => setSub(hashSub());
+    addEventListener("hashchange", onHash);
+    const id = location.hash.slice(1);
+    if (id && !hashSub()) document.getElementById(id)?.scrollIntoView();
+    return () => removeEventListener("hashchange", onHash);
+  }, []);
+  const openSub = (next: SettingsSub) => {
+    setSub(next);
+    history.replaceState(history.state, "", `${BASE}/settings${next ? `#${next}` : ""}`);
+    scrollTo(0, 0);
+  };
   const day = new Date().toISOString().slice(0, 10);
+
+  if (sub) {
+    return (
+      <section class="page settings">
+        <div class="set-subhead">
+          <button type="button" class="link" onClick={() => openSub(null)}>← {t("settings.title")}</button>
+        </div>
+        {sub === "skills" && <div class="setcard"><SkillsSettings /></div>}
+        {sub === "wiser" && <div class="setcard"><WiserSettings /></div>}
+        {sub === "models" && <div class="setcard"><OnDevice /></div>}
+        {sub === "appearance" && (
+          <div class="setcard">
+            <h2>{t("settings.appearanceHeading")}</h2>
+            <p class="muted small">{t("settings.appearanceBody")}</p>
+            <div class="row" style="margin-bottom:12px">
+              {(["auto", "light", "sepia", "dark"] as const).map(th => (
+                <button key={th} type="button" class={`chip ${pr.theme === th ? "on" : ""}`} onClick={() => setPrefs({ theme: th })}>
+                  {{ auto: t("reader.auto"), light: t("reader.light"), sepia: t("reader.sepia"), dark: t("reader.dark") }[th]}
+                </button>
+              ))}
+            </div>
+            <BgPicker />
+          </div>
+        )}
+      </section>
+    );
+  }
+
   return (
     <section class="page settings">
       <h1>{t("settings.title")}</h1>
@@ -47,32 +92,26 @@ export function Settings() {
       </div>
       <div class="setcard"><Devices /></div>
       <div class="setcard"><AiKey /></div>
-      <details class="setcard fold" id="skills" open={location.hash === "#skills"}>
-        <summary><h2>{t("skills.heading")}</h2></summary>
-        <SkillsSettings />
-      </details>
-      <details class="setcard fold" open={location.hash === "#models"}>
-        <summary><h2>{t("settings.onDeviceHeading")}</h2></summary>
-        <OnDevice />
-      </details>
-      <details class="setcard fold" id="wiser" open={location.hash === "#wiser"}>
-        <summary><h2>{t("wiser.set.heading")}</h2></summary>
-        <WiserSettings />
-      </details>
-      <details class="setcard fold" id="appearance" open={location.hash === "#appearance"}>
-        <summary><h2>{t("settings.appearanceHeading")}</h2></summary>
-        <p class="muted small">{t("settings.appearanceBody")}</p>
-        <div class="row" style="margin-bottom:12px">
-          {(["auto", "light", "sepia", "dark"] as const).map(th => (
-            <button key={th} type="button" class={`chip ${pr.theme === th ? "on" : ""}`} onClick={() => setPrefs({ theme: th })}>
-              {{ auto: t("reader.auto"), light: t("reader.light"), sepia: t("reader.sepia"), dark: t("reader.dark") }[th]}
-            </button>
-          ))}
-        </div>
-        <BgPicker />
-      </details>
-      <details class="setcard fold" id="backup" open>
-        <summary><h2>{t("settings.backupHeading")}</h2></summary>
+      <div class="setcard setnav" role="navigation" aria-label={t("settings.title")}>
+        <button type="button" class="setnav-row" onClick={() => openSub("skills")}>
+          <span class="tx"><b>{t("skills.heading")}</b><small class="muted">{t("settings.navSkillsDesc")}</small></span>
+          <span class="chev" aria-hidden="true">›</span>
+        </button>
+        <button type="button" class="setnav-row" onClick={() => openSub("wiser")}>
+          <span class="tx"><b>{t("wiser.set.heading")}</b><small class="muted">{t("settings.navWiserDesc")}</small></span>
+          <span class="chev" aria-hidden="true">›</span>
+        </button>
+        <button type="button" class="setnav-row" onClick={() => openSub("models")}>
+          <span class="tx"><b>{t("settings.onDeviceHeading")}</b><small class="muted">{t("settings.navModelsDesc")}</small></span>
+          <span class="chev" aria-hidden="true">›</span>
+        </button>
+        <button type="button" class="setnav-row" onClick={() => openSub("appearance")}>
+          <span class="tx"><b>{t("settings.appearanceHeading")}</b><small class="muted">{t("settings.navAppearanceDesc")}</small></span>
+          <span class="chev" aria-hidden="true">›</span>
+        </button>
+      </div>
+      <div class="setcard" id="backup">
+        <h2>{t("settings.backupHeading")}</h2>
         <p class="muted">{t("settings.backupBody")}</p>
         <div class="row">
           <button class="btn" onClick={async () => { try { save(await books.call<Blob>("backup"), `vicaria-backup-${day}.zip`); } catch (e) { toast(t("settings.backupFailed", { error: (e as Error).message })); } finally { progressStore.set(null); } }}>{t("settings.saveBackup")}</button>
@@ -85,7 +124,7 @@ export function Settings() {
         </div>
         <Previous />
         <Removed />
-      </details>
+      </div>
       <div class="setcard">
         <h2>{t("settings.aboutHeading")}</h2>
         <p class="muted">{t("settings.about", { version: VERSION })}</p>
@@ -267,9 +306,73 @@ function SkillsSettings() {
   const [prompt, setPrompt] = useState("");
   const [idea, setIdea] = useState("");
   const [drafting, setDrafting] = useState(false);
+  const [listening, setListening] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
   const ai = activeRoute();
   useEffect(() => onSkills(() => setList(loadSkills(lang))), []);
+
+  const draftFrom = async (text: string) => {
+    if (!ai || !text.trim() || drafting) return;
+    setDrafting(true);
+    try {
+      const d = await draftSkillFromIdea(ai.route, ai.key, text, lang);
+      setName(d.name);
+      setPrompt(d.prompt);
+      setIdea("");
+      toast(t("skills.draftReady"));
+    } catch (err) {
+      toast((err as Error).message || t("chat.somethingWrong"));
+    } finally {
+      setDrafting(false);
+    }
+  };
+
+  const speakSkill = async () => {
+    const v = await import("../ai/voice");
+    if (listening) { setListening(false); return; }
+    const loc = navigator.language || "en-US";
+    const sup = v.voiceSupport();
+    if (sup !== "none") {
+      const mode = await v.voiceMode(loc);
+      if (mode.kind !== "none") {
+        let finalSpoken = "";
+        setListening(true);
+        const rec = v.listen(loc, mode, {
+          text: txt => { finalSpoken = txt; setIdea(txt); },
+          end: err => {
+            setListening(false);
+            if (err && err !== "aborted") toast(v.voiceError(err));
+            else if (finalSpoken.trim() && ai) void draftFrom(finalSpoken);
+          },
+        });
+        if (!rec) setListening(false);
+        return;
+      }
+    }
+    // Fallback to Whisper recording when browser speech recognition is absent
+    const wh = await import("../ai/whisper");
+    if (!wh.canRecord()) { toast(t("skills.voiceUnavailable")); return; }
+    setListening(true);
+    try {
+      const rec = await wh.record();
+      toast(t("skills.voiceListening"));
+      setTimeout(async () => {
+        try {
+          const text = await wh.transcribe(await rec.stop(), "auto");
+          setListening(false);
+          if (text.trim()) { setIdea(text); if (ai) void draftFrom(text); }
+          else toast(t("chat.nothingHeard"));
+        } catch {
+          setListening(false);
+          toast(t("chat.dictationFailed"));
+        }
+      }, 6500);
+    } catch {
+      setListening(false);
+      toast(t("skills.voiceUnavailable"));
+    }
+  };
+
   return (
     <div class="skills-set">
       <h2>{t("skills.heading")}</h2>
@@ -277,21 +380,12 @@ function SkillsSettings() {
       {ai && (
         <form class="row skill-creator" onSubmit={async e => {
           e.preventDefault();
-          if (!idea.trim() || drafting) return;
-          setDrafting(true);
-          try {
-            const d = await draftSkillFromIdea(ai.route, ai.key, idea, lang);
-            setName(d.name);
-            setPrompt(d.prompt);
-            setIdea("");
-            toast(t("skills.draftReady"));
-          } catch (err) {
-            toast((err as Error).message || t("chat.somethingWrong"));
-          } finally {
-            setDrafting(false);
-          }
+          await draftFrom(idea);
         }}>
           <input value={idea} maxLength={400} placeholder={t("skills.creatorPlaceholder")} aria-label={t("skills.creatorPlaceholder")} onInput={e => setIdea((e.target as HTMLInputElement).value)} />
+          <button type="button" class={`chip ${listening ? "on" : ""}`} aria-label={t("skills.voiceBtn")} title={t("skills.voiceBtn")} onClick={() => void speakSkill()}>
+            {listening ? `⏹ ${t("voice.stop")}` : `🎙️ ${t("skills.voiceBtn")}`}
+          </button>
           <button type="submit" class="btn ghost" disabled={!idea.trim() || drafting}>{drafting ? t("skills.drafting") : t("skills.draftBtn")}</button>
         </form>
       )}

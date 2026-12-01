@@ -181,8 +181,13 @@ fn queue_path(app: &AppHandle, path: PathBuf) {
     let _ = app.emit("native-incoming-file", name);
 }
 
-fn incoming_dir(app: &AppHandle) -> Option<PathBuf> {
-    app.path().app_data_dir().ok().map(|d| d.join("incoming"))
+fn incoming_dirs(app: &AppHandle) -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    if let Ok(d) = app.path().app_data_dir() {
+        dirs.push(d.join("incoming"));
+        dirs.push(d.join("files").join("incoming"));
+    }
+    dirs
 }
 
 #[tauri::command]
@@ -191,14 +196,15 @@ fn native_list_incoming(app: AppHandle) -> Vec<String> {
         .lock()
         .map(|g| g.keys().cloned().collect())
         .unwrap_or_default();
-    if let Some(dir) = incoming_dir(&app) {
+    for dir in incoming_dirs(&app) {
         if let Ok(rd) = std::fs::read_dir(&dir) {
             for entry in rd.flatten() {
                 let p = entry.path();
                 if p.is_file() {
                     if let Some(n) = p.file_name().and_then(|x| x.to_str()) {
                         let low = n.to_lowercase();
-                        if (low.ends_with(".epub") || low.ends_with(".pdf"))
+                        if !low.starts_with('.')
+                            && (low.ends_with(".epub") || low.ends_with(".pdf"))
                             && !names.iter().any(|x| x == n)
                         {
                             names.push(n.to_string());
@@ -223,7 +229,7 @@ fn native_read_incoming(app: AppHandle, name: String) -> Result<Response, String
             return Ok(Response::new(bytes));
         }
     }
-    if let Some(dir) = incoming_dir(&app) {
+    for dir in incoming_dirs(&app) {
         let p = dir.join(&name);
         if p.is_file() {
             let bytes = std::fs::read(&p).map_err(|e| format!("read incoming: {e}"))?;

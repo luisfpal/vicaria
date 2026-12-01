@@ -138,18 +138,19 @@ function GraphView({ all, found, q, onQuery }: { all: IdeaBook[]; found: IdeaBoo
 
   // Filter visible/bright nodes by search query and chosen cluster
   useEffect(() => {
-    if (state !== "ready") return;
+    const handle = h.current;
+    if (state !== "ready" || !handle) return;
     if (mode === "books") {
       const ids = new Set<string>();
       const inCl = cl === null ? null : new Set(bookData.ids.filter((_, i) => bookData.cluster[i] === cl));
-      if (!q.trim() && !inCl) { h.current!.show(null); return; }
+      if (!q.trim() && !inCl) { handle.show(null); return; }
       for (const b of found) if (!inCl || inCl.has(b.id)) ids.add(b.id);
-      h.current!.show(ids);
+      handle.show(ids);
       return;
     }
     const ids = new Set<string>();
     const hasFilter = !!q.trim() || cl !== null;
-    if (!hasFilter) { h.current!.show(null); return; }
+    if (!hasFilter) { handle.show(null); return; }
     const foundIds = new Set(found.map(b => b.id));
     for (const node of latticeData.nodes) {
       if (cl !== null && node.cluster !== cl) continue;
@@ -163,7 +164,7 @@ function GraphView({ all, found, q, onQuery }: { all: IdeaBook[]; found: IdeaBoo
         }
       }
     }
-    h.current!.show(ids);
+    handle.show(ids);
   }, [state, found, q, cl, mode, bookData, latticeData]);
 
   async function suggestLinksWithAI() {
@@ -189,14 +190,21 @@ function GraphView({ all, found, q, onQuery }: { all: IdeaBook[]; found: IdeaBoo
       if (!m) throw new Error("No JSON");
       const parsed = JSON.parse(m[0]) as { links?: { from?: string; to?: string; relation?: string; reason?: string }[] };
       const validIds = new Set(all.map(b => b.id));
+      const byTitle = new Map(all.map(b => [b.title.trim().toLowerCase(), b.id]));
+      const resolveId = (v?: string) => {
+        if (!v) return null;
+        if (validIds.has(v)) return v;
+        return byTitle.get(v.trim().toLowerCase()) ?? null;
+      };
       const validRels = new Set<SemanticRelation>(["supports", "contrasts", "applies", "analogous", "derived"]);
       const added: SemanticLink[] = [];
       for (const x of parsed.links || []) {
-        if (!x.from || !x.to || x.from === x.to || !validIds.has(x.from) || !validIds.has(x.to)) continue;
+        const fromId = resolveId(x.from), toId = resolveId(x.to);
+        if (!fromId || !toId || fromId === toId) continue;
         const rel = (validRels.has(x.relation as SemanticRelation) ? x.relation : "analogous") as SemanticRelation;
-        const id = `${x.from}:${x.to}:${rel}`;
+        const id = `${fromId}:${toId}:${rel}`;
         if (links.some(l => l.id === id) || added.some(l => l.id === id)) continue;
-        added.push({ id, from: x.from, to: x.to, relation: rel, reason: String(x.reason || "").trim(), source: "ai", status: "suggested" });
+        added.push({ id, from: fromId, to: toId, relation: rel, reason: String(x.reason || "").trim(), source: "ai", status: "suggested" });
       }
       if (added.length) {
         setLinks(prev => [...added, ...prev]);
@@ -205,8 +213,9 @@ function GraphView({ all, found, q, onQuery }: { all: IdeaBook[]; found: IdeaBoo
       } else {
         toast(t("ideas.aiNone"));
       }
-    } catch {
-      toast(t("ideas.aiFailed"));
+    } catch (e) {
+      const msg = e instanceof Error && e.message ? e.message : t("ideas.aiFailed");
+      toast(msg, { ms: 6000 });
     } finally {
       setAiBusy(false);
     }
