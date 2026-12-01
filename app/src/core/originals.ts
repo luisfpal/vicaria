@@ -7,7 +7,7 @@ const MAGIC = new Uint8Array([0x56, 0x47, 0x5a, 0x31]); // "VGZ1"
 const MAX_DECOMPRESSED = 200 * 1024 * 1024;
 
 function isVgz(b: Uint8Array): boolean {
-  return b.length > 4 && b[0] === MAGIC[0] && b[1] === MAGIC[1] && b[2] === MAGIC[2] && b[3] === MAGIC[3];
+  return b.length >= 4 && b[0] === MAGIC[0] && b[1] === MAGIC[1] && b[2] === MAGIC[2] && b[3] === MAGIC[3];
 }
 
 async function compressIfSmaller(bytes: Uint8Array): Promise<Uint8Array> {

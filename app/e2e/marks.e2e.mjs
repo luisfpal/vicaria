@@ -32,11 +32,9 @@ for (const [label, viewport] of [["desktop", { width: 1280, height: 860 }], ["ph
   const p = await ctx.newPage();
   const errors = []; p.on("pageerror", e => errors.push(String(e)));
   await p.goto(BASE + "/");
-  await p.locator("a.book-card").first().waitFor();
-  // wait for the starter classic to be imported, then open it
-  await p.waitForFunction(() => localStorage.getItem("vic:classic") === "done", null, { timeout: 30000 });
-  const id = await p.evaluate(() => localStorage.getItem("vic:classic-id"));
-  await p.goto(`${BASE}/book/${id}`);
+  await p.locator('.lib-tools input[type="file"]').setInputFiles("public/classics/meditations.epub");
+  await p.waitForURL(/\/book\/[0-9a-f]{16}/, { timeout: 30000 });
+  const id = p.url().match(/\/book\/([0-9a-f]{16})/)?.[1];
   await p.locator(".prose [data-b]").first().waitFor();
   const blocks = await p.evaluate(() => [...document.querySelectorAll(".prose [data-b]")].filter(e => (e.textContent || "").length > 120).slice(0, 8).map(e => +e.dataset.b));
   if (blocks.length < 6) { fail(`${label}: not enough long paragraphs`); continue; }

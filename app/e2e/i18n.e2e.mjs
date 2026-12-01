@@ -12,7 +12,7 @@ async function leaks(p, label) {
 { // Spanish browser
   const ctx = await b.newContext({ locale: "es-EC", viewport: { width: 1100, height: 800 } }); const p = await ctx.newPage();
   const errors = []; p.on("pageerror", e => errors.push(String(e)));
-  await p.goto(BASE + "/"); await p.getByRole("button", { name: "Añadir un libro" }).waitFor({ timeout: 15000 }).catch(() => fail("es: shelf not in Spanish"));
+  await p.goto(BASE + "/"); await p.getByRole("button", { name: "Añadir un libro" }).first().waitFor({ timeout: 15000 }).catch(() => fail("es: shelf not in Spanish"));
   if (await p.evaluate(() => document.documentElement.lang) !== "es") fail("es: html lang");
   for (const [path, word] of [["/", "Biblioteca"], ["/ideas", "Ideas"], ["/places", "Lugares"], ["/discover", "Descubrir"], ["/settings", "Ajustes"]]) {
     await p.goto(BASE + path); await p.waitForTimeout(500);
@@ -31,7 +31,10 @@ async function leaks(p, label) {
 }
 for (const loc of ["es-ES", "en-US"]) { // a small phone (360 px): the bars fit with every tab shown (no scrolling), the Ideas search keeps a usable width
   const ctx = await b.newContext({ locale: loc, viewport: { width: 360, height: 780 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true }); const p = await ctx.newPage();
-  await p.goto(BASE + "/"); await p.waitForFunction(() => localStorage.getItem("vic:classic") === "done", null, { timeout: 30000 });
+  await p.goto(BASE + "/");
+  await p.locator('.lib-tools input[type="file"]').setInputFiles("public/classics/meditations.epub");
+  await p.waitForURL(/\/book\/[0-9a-f]{16}/, { timeout: 30000 });
+  const id = p.url().match(/\/book\/([0-9a-f]{16})/)?.[1];
   const fits = sel => p.evaluate(s => { const n = document.querySelector(s); return !!n && n.scrollWidth <= n.clientWidth + 1; }, sel);
   for (const path of ["/", "/ideas", "/places", "/discover", "/settings"]) {
     await p.goto(BASE + path); await p.waitForTimeout(600);
@@ -42,7 +45,6 @@ for (const loc of ["es-ES", "en-US"]) { // a small phone (360 px): the bars fit 
   await p.goto(BASE + "/ideas"); await p.waitForTimeout(600);
   const w = await p.evaluate(() => document.querySelector(".ideas input[type=search]")?.getBoundingClientRect().width || 0);
   if (w < 200) fail(`${loc} 360: the Ideas search box is ${Math.round(w)} px wide`);
-  const id = await p.evaluate(() => localStorage.getItem("vic:classic-id"));
   await p.goto(`${BASE}/book/${id}?s=3&b=0`); await p.locator(".prose [data-b]").first().waitFor();
   if (!await fits(".rbar")) fail(`${loc} 360: the reader bar overflows`);
   const last = await p.evaluate(() => { const r = document.querySelector(".rbar").lastElementChild.getBoundingClientRect(); return r.right <= innerWidth + 1; });
@@ -51,7 +53,7 @@ for (const loc of ["es-ES", "en-US"]) { // a small phone (360 px): the bars fit 
 }
 { // another language falls back to English
   const ctx = await b.newContext({ locale: "fr-FR" }); const p = await ctx.newPage();
-  await p.goto(BASE + "/"); await p.getByRole("button", { name: "Add a book" }).waitFor({ timeout: 15000 }).catch(() => fail("fr: no English fallback"));
+  await p.goto(BASE + "/"); await p.getByRole("button", { name: "Add a book" }).first().waitFor({ timeout: 15000 }).catch(() => fail("fr: no English fallback"));
   await ctx.close();
 }
 await b.close();

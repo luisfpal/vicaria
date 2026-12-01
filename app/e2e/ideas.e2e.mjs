@@ -10,7 +10,7 @@ for (const [label, viewport] of [["desktop", { width: 1280, height: 860 }], ["ph
   for (const n of sizes) {
     const ctx = await b.newContext({ viewport }); const p = await ctx.newPage();
     const errors = []; p.on("pageerror", e => errors.push(String(e)));
-    await p.goto(BASE + "/"); await p.waitForFunction(() => localStorage.getItem("vic:classic") === "done", null, { timeout: 30000 }); // the database is ready
+    await p.goto(BASE + "/"); await p.waitForFunction(() => performance.getEntriesByName("vic:library").length > 0, null, { timeout: 30000 }); // the database is ready
     await seedLibrary(p, n);
     await p.evaluate(() => localStorage.removeItem("vic:lib1"));
     await p.goto(BASE + "/ideas");

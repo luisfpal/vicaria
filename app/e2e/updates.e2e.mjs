@@ -79,9 +79,9 @@ const keptAll = (before, after, label) => {
 // ---- 1. build A, with a library ----
 await p.goto(URL0 + "/");
 await p.waitForFunction(() => !!navigator.serviceWorker.controller || new Promise(ok => navigator.serviceWorker.addEventListener("controllerchange", () => ok(true))), null, { timeout: 30000 });
-await p.waitForFunction(() => localStorage.getItem("vic:classic") === "done", null, { timeout: 30000 });
-const id = await p.evaluate(() => localStorage.getItem("vic:classic-id"));
-await p.goto(`${URL0}/book/${id}`);
+await p.locator('.lib-tools input[type="file"]').setInputFiles("public/classics/meditations.epub");
+await p.waitForURL(/\/book\/[0-9a-f]{16}/, { timeout: 30000 });
+const id = p.url().match(/\/book\/([0-9a-f]{16})/)?.[1];
 await p.locator(".prose [data-b]").first().waitFor();
 const blk = await p.evaluate(() => +[...document.querySelectorAll(".prose [data-b]")].find(e => (e.textContent || "").length > 120).dataset.b);
 async function highlight(color, from) {

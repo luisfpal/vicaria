@@ -15,7 +15,7 @@ process.on("exit", () => { if (failures.length) console.error(`failures (${failu
 const b = await chromium.launch();
 
 async function add(p, file) {
-  await p.goto(BASE + "/"); await p.locator("a.book-card").first().waitFor();
+  await p.goto(BASE + "/"); await p.locator('input[type="file"][accept*="pdf"]').first().waitFor({ state: "attached" });
   await p.locator('input[type="file"][accept*="pdf"]').first().setInputFiles(FX + file);
   await p.waitForURL(/\/book\//, { timeout: 30000 });
   await p.locator(".pdfpage").first().waitFor({ timeout: 15000 });
@@ -37,7 +37,7 @@ for (const [label, viewport] of [["desktop", { width: 1280, height: 860 }], ["ph
   const p = await ctx.newPage();
   const errors = []; p.on("pageerror", e => errors.push(String(e)));
   const fetched = []; p.on("request", r => fetched.push(r.url()));
-  await p.goto(BASE + "/"); await p.locator("a.book-card").first().waitFor(); await p.waitForTimeout(1500);
+  await p.goto(BASE + "/"); await p.waitForFunction(() => performance.getEntriesByName("vic:library").length > 0, null, { timeout: 15000 }); await p.waitForTimeout(1500);
   if (fetched.some(u => /assets\/pdf/.test(u))) fail(`${label}: PDF code was downloaded before any PDF was added`);
 
   const t0 = Date.now();
