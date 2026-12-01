@@ -441,7 +441,7 @@ export function Reader({ id }: { id: string }) {
       {Listen && <Listen.ListenBar lang={h?.meta.language || "en"} />}
       {back.length > 0 && <button class="backchip" dir="ltr" onClick={goBack}>← {t("reader.back")}</button>}
       {note && <NotePopover {...note} book={id} onClose={() => setNote(null)} onGo={() => open({ section: note.n.section, block: note.n.block, frag: note.n.id.replace(/^s\d+-/, ""), flash: true })} />}
-      {sel && <SelectionBar x={sel.x} y={sel.y} onColor={highlight}
+      {sel && !panel && <SelectionBar x={sel.x} y={sel.y} onColor={highlight}
         onUnderline={async () => { if (!sel) return; const a = sel.a; clearSel(); await createMark(id, { at: a, color: "yellow", style: "underline" }).catch(failed); }}
         onDefine={() => { if (!sel) return; const a = sel.a; const ctx = sec?.blocks[a.block] || a.exact; clearSel(); setLookupReq({ mode: "define", text: a.exact, context: ctx, a }); }}
         onTranslate={() => { if (!sel) return; const a = sel.a; const ctx = sec?.blocks[a.block] || a.exact; clearSel(); setLookupReq({ mode: "translate", text: a.exact, context: ctx, a }); }}

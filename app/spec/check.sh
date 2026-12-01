@@ -7,7 +7,12 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 JAR=${TLA_JAR:-$HOME/.cache/tla2tools-1.8.0.jar}
-[ -f "$JAR" ] || { mkdir -p "$(dirname "$JAR")"; curl -sSLo "$JAR" https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar; }
+if [ ! -s "$JAR" ] || ! jar tf "$JAR" >/dev/null 2>&1; then
+  mkdir -p "$(dirname "$JAR")"
+  rm -f "$JAR" "$JAR.tmp"
+  curl -fsSL --retry 4 --retry-delay 3 -o "$JAR.tmp" https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar
+  mv "$JAR.tmp" "$JAR"
+fi
 run() { java -XX:+UseParallelGC -cp "$JAR" tlc2.TLC -workers auto -noGenerateSpecTE -config "$1" -metadir "$(mktemp -d)" SyncHello.tla 2>&1 || true; }
 expect() { local out; out=$(run "$1"); if grep -q "$2" <<<"$out"; then echo "ok   $1: $2"; else echo "FAIL $1: wanted '$2'"; echo "$out" | tail -30; exit 1; fi; }
 expect New.cfg "No error has been found"
