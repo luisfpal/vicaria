@@ -234,7 +234,7 @@ function ArticleCard() {
         if (!overrideUrl) setUrl("");
         return;
       }
-      // 3) Substack, Paul Graham, newsletters, or any public essay
+      // 3) Substack, newsletters, or any public essay
       const html = await fetchText(clean);
       const art = mod.extractArticle(html, clean);
       await importArticleBytes(art.title, mod.buildArticleEpub(art));

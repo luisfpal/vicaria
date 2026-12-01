@@ -2,6 +2,26 @@
 
 Notable changes for readers and contributors. Newest first. Versions follow `app/package.json`.
 
+## 1.2.8 (2026-12-01)
+
+- **Ideas crash fix & AI link suggestions.** Fixed the `null is not an object (evaluating 'h.current.show')` crash when switching between Mental models and Books in the Ideas graph, improved small-library node spacing, surfaced real AI errors, and fixed the desktop Codex CLI bridge (`--skip-git-repo-check` + stderr capture).
+- **Android native sharing for books and web links.** Added direct `VicariaIncoming` Android WebView bridge, broadened `ACTION_SEND` MIME types (`text/plain`, `*/*`), and unified URL ingestion so sharing EPUBs, PDFs, YouTube talks, X threads, or essays directly to Vicaria imports cleanly with clear error feedback.
+- **Interactive diagram zoom & cleaner layouts.** Added zoom in/out, pan, pinch-to-zoom, and reset controls to the diagram lightbox; fixed overlapping edge labels and node z-order in causal diagrams.
+- **Explicit book vs. chapter scope.** Removed the ambiguous "The book so far" tab and subchapter card toggle in favor of explicit **This chapter**, **Entire book**, **Chapter card** (full chapter), and **Book podcast**.
+- **Simplified Settings & voice AI skill creation.** Refactored Settings into an overview with dedicated views (`AI Skills`, `Thoughts and Lessons`, `On-Device Models`, `Appearance & Background`), eliminated duplicated headings, and added voice input (`Speak skill`) to AI skill creation.
+- **Curated Discover.** Removed author-centric framing, expanded influential essays across disciplines, added officially free modern book recommendations with verified links, and removed coverless placeholder classics.
+- **macOS signing workflow.** Added optional Apple Developer ID signing support (`APPLE_CERTIFICATE`, `APPLE_SIGNING_IDENTITY`) in GitHub Actions to preserve macOS Keychain ACLs across updates.
+
+## 1.2.7 (2026-12-01)
+
+- **Expanded Full-Screen Knowledge Graph & Mental Model Lattice.** Full-screen graph view with zoom/reset/search controls, Mental models vs. Books modes, cross-disciplinary concept hubs, and typed semantic links with AI suggestions.
+- **Customizable Book Podcasts.** Full-book audio podcasts with Solo deep dive or Two-host dialogue, selectable tone, depth, and optional natural-language customization.
+- **Multi-level chapter hierarchy, 10-language translation & reliability.** Fixed parent/subchapter scope resolution, added accessible SVG translate button, fixed VGZ1 lossless PDF decompression, and verified 3-device sync lifecycle and 5 to 100 book scalability.
+
+## 1.2.4 (2026-12-01)
+
+- **Android safe-area insets & selection dock.** Fixed status/navigation bar overlaps, added Android `selectionchange` bottom dock with lazy Dictionary/Translator, native `EXC1` QR pairing scanner, lossless `VGZ1` storage compression, annotated HTML export, Library shelves, zero-book fresh start, and YouTube/X/essay importing.
+
 ## 1.2.3 (2026-11-30)
 
 - **Native iPad & iPhone `.ipa` build.** GitHub Releases now builds a native unsigned iOS/iPadOS app (`Vicaria-iOS.ipa`) on every release, ready to install locally on iPad and iPhone via SideStore or AltStore with a free Apple ID (no browser needed).

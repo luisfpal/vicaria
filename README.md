@@ -44,12 +44,14 @@
 
 ## What it does
 
-- **Ask the book, with page citations.** Answers quote the passages they used, and a tap jumps to the page. By default only what you have already read is sent, so nothing is spoiled. Includes chapter cards with verified quotes, semantic SVG diagrams, math rendering, and editable AI skills.
-- **Keep and review what you learn.** Highlight in six named colours, add margin notes, or capture standalone nuggets by life domain. Daily Review brings highlights and nuggets back on a spaced-repetition schedule, and the Ideas graph shows how your books connect.
-- **Listen offline, even with the screen locked.** Any book or saved essay reads aloud with on-device studio voices (44.1 kHz neural TTS on desktop and Android) and lock-screen media controls, plus hands-free voice chat with on-device Whisper dictation.
-- **Books, PDFs, and web articles in one shelf.** Open any DRM-free EPUB or PDF, search Standard Ebooks, Open Library, or Project Gutenberg, or paste a Substack or web article link to strip ads and read it offline like a book.
-- **Share clean quote cards.** Export any highlight, daily thought, nugget, or lesson as a crisp PNG quote card (Obsidian, Paper, or Ink) or clean text.
-- **Yours alone, hardened for untrusted files.** Books, notes, and keys stay on your device. Sync directly between devices by scanning a code (end-to-end encrypted). Every imported EPUB and PDF is checked for zip bombs, active scripts, and remote tracking pixels before opening.
+- **Ask the book, with page citations.** Clear book-level (**Entire book**, **Book podcast**) and chapter-level (**This chapter**, **Chapter card**) tools. Answers quote the passages they used, and a tap jumps straight to the page. Full-chapter cards include verified quotes, interactive zoomable and pannable semantic SVG diagrams, math rendering, and custom AI skills you can create by text or voice.
+- **Customizable book podcasts.** Generate full-book audio podcasts in Solo deep dive or Two-host dialogue format, with selectable tone (Analytical, Conversational, Narrative), depth (Concise, In-depth), and optional natural-language direction.
+- **Mental Model Lattice & full-screen Knowledge Graph.** Explore your library in a distraction-free full-screen canvas on desktop and mobile. Connect books through cross-disciplinary mental models and typed semantic links (supports, contrasts with, applies, analogous to, derived from), with optional AI link suggestions you review before accepting.
+- **Keep and review what you learn.** Highlight in six named colours, add margin notes, export annotated HTML books with highlights, or capture standalone nuggets by life domain. Daily Review brings highlights and nuggets back on a spaced-repetition schedule.
+- **Read in 10 languages & listen offline.** One-tap chapter translation, context-aware word definitions, on-device studio voices (44.1 kHz neural TTS on desktop and Android) with lock-screen media controls, and hands-free voice chat with on-device Whisper dictation.
+- **Books, PDFs, YouTube talks, X threads, and essays in one shelf.** Open any DRM-free EPUB or PDF, share books or public links directly into Vicaria from Android, Mac, or Linux, or browse curated classics, officially free modern books, and influential essays in Discover.
+- **Clean Library & focused Settings.** Starts with a clean empty shelf, custom shelves, and dedicated Settings views (AI Skills, Thoughts and Lessons, On-Device Models, Appearance & Background).
+- **Yours alone, hardened for untrusted files.** Books, notes, and keys stay on your device. Sync directly between devices by scanning a QR code (end-to-end encrypted WebRTC with Nostr relay fallback). Every imported EPUB and PDF is checked for zip bombs, active scripts, and remote tracking pixels before opening.
 
 <p align="center">
   <picture>
@@ -98,22 +100,22 @@
 curl -fsSL https://raw.githubusercontent.com/luisfpal/vicaria/main/scripts/install.sh | sh
 ```
 
-The Mac app is ad-hoc signed, so Homebrew (`brew install --cask luisfpal/tap/vicaria`) or the Terminal command above opens it with zero Gatekeeper warning. With the `.dmg`, open **System Settings > Privacy & Security** and choose **Open Anyway** once. On Android, your browser asks once to allow installing the APK; after that, future updates download and open the installer directly inside Vicaria.
+The Mac app is ad-hoc signed, so Homebrew (`brew install --cask luisfpal/tap/vicaria`) or the Terminal command above opens it with zero Gatekeeper warning. With the `.dmg`, open **System Settings > Privacy & Security** and choose **Open Anyway** once. Note: because ad-hoc builds have a new binary signature on each update, macOS may ask for access to `"Vicaria WebCrypto Master Key"` (Apple WebKit's internal Keychain entry) after updating; Vicaria does not encrypt your books or notes with that entry, and configuring an Apple Developer ID certificate (`APPLE_CERTIFICATE`, `APPLE_SIGNING_IDENTITY`) in CI eliminates the prompt across updates. On Android, your browser asks once to allow installing the APK; after that, future updates download and open the installer directly inside Vicaria.
 
-## Books and articles
+## Books, essays, and talks
 
-A classic is ready on your shelf the first time you open Vicaria. **Discover** searches Standard Ebooks, Open Library, and Project Gutenberg, or add any DRM-free EPUB or PDF from your device ("Open with Vicaria" or Share works on Mac, Linux, and Android). Paste a public Substack, newsletter, or essay URL (or paste the text) in Discover to save it as a clean offline EPUB.
+Vicaria starts with a clean empty shelf. Add any DRM-free EPUB or PDF from your device, share a book or public link (YouTube, X, Substack, or web essay) directly into Vicaria on Android, Mac, or Linux, or browse **Discover** for curated classics, officially free modern books, and influential essays from thinkers, scientists, and builders.
 
 ## AI
 
 Reading, highlights, daily review, offline articles, listening, and sync work with no AI key.
 
-When you want to ask a book or write custom lessons, open **Settings**:
+When you want to ask a book, generate a book podcast, or write custom lessons, open **Settings**:
 
 - On desktop, Vicaria detects signed-in official CLIs (`claude`, `codex`, `gemini`) and local `ollama` automatically.
 - On any device, paste an API key from OpenRouter (or sign in with OpenRouter in one tap), DeepSeek, OpenAI, Anthropic, Google Gemini, or xAI.
 
-Keys stay on your device and requests go straight to the provider you chose. You can edit or delete any AI skill, or create new skills from plain language.
+Keys stay on your device and requests go straight to the provider you chose. Open **Settings > AI Skills** to edit, delete, or create new skills by typing or speaking naturally.
 
 ## Sync
 

@@ -1,4 +1,4 @@
-// Ask about the book: a conversation with this chapter or with the book so far, answers that cite the passages they
+// Ask about the book: a conversation with this chapter or the entire book, answers that cite the passages they
 // use (tap a citation to go there), math and diagrams, a question about a selection, pictures, and dictation.
 // Loaded only when the reader opens it.
 import { useEffect, useRef, useState } from "preact/hooks";
