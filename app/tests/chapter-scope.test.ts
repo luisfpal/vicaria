@@ -6,7 +6,7 @@ const p = (section: number, b0: number, b1: number, text: string, chapter = ""):
   id: `${section}:${b0}`, section, b0, b1, chapter, text, notes: [],
 });
 
-describe("resolveChapterScope — multi-level chapter & subchapter hierarchy", () => {
+describe("resolveChapterScope: multi-level chapter and subchapter hierarchy", () => {
   it("2-level separate sections (Book of Elon layout): parent chapter includes all subchapters whether on parent or last subchapter", () => {
     const toc: TocEntry[] = [
       { title: "Our Existential Risks", section: 5, block: 0, depth: 0 },

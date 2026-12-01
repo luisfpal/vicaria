@@ -157,3 +157,169 @@ export function communities(n: number, edges: [number, number, number][], rounds
   }
   return label;
 }
+
+// ---- Mental Model Lattice ----
+export type SemanticRelation = "supports" | "contrasts" | "applies" | "analogous" | "derived";
+
+export interface SemanticLink {
+  id: string;
+  from: string; // book id
+  to: string;   // book id
+  relation: SemanticRelation;
+  reason: string;
+  source: "ai" | "user";
+  status: "suggested" | "accepted";
+}
+
+export interface LatticeNode {
+  id: string;
+  kind: "book" | "model";
+  label: string;
+  subtitle: string;
+  cluster: number;
+  weight: number;
+  bookId?: string;
+  books?: string[];
+}
+
+export interface LatticeEdge {
+  from: string;
+  to: string;
+  weight: number;
+  relation?: SemanticRelation;
+  reason?: string;
+  source?: "ai" | "user" | "auto";
+  status?: "suggested" | "accepted";
+}
+
+export interface LatticeData {
+  nodes: LatticeNode[];
+  edges: LatticeEdge[];
+  clusters: { name: string; size: number }[];
+}
+
+const LINKS_KEY = "vic:lattice:links:v1";
+
+export function loadSemanticLinks(): SemanticLink[] {
+  try {
+    const raw = JSON.parse(localStorage.getItem(LINKS_KEY) || "[]");
+    if (!Array.isArray(raw)) return [];
+    return raw.filter((x: unknown): x is SemanticLink =>
+      !!x && typeof x === "object" &&
+      typeof (x as SemanticLink).id === "string" &&
+      typeof (x as SemanticLink).from === "string" &&
+      typeof (x as SemanticLink).to === "string" &&
+      typeof (x as SemanticLink).relation === "string"
+    );
+  } catch {
+    return [];
+  }
+}
+
+export function saveSemanticLinks(links: SemanticLink[]): void {
+  try { localStorage.setItem(LINKS_KEY, JSON.stringify(links.slice(0, 500))); } catch { /* ignore */ }
+}
+
+const MENTAL_MODELS: [string, string, RegExp][] = [
+  ["First Principles", "Science", /\b(first principles|physics|elon|musk|newton|einstein|fundamental|axiom|reasoning|engineering|starship)\b/],
+  ["Inversion", "Psychology", /\b(inversion|munger|buffett|stoic|seneca|epictetus|marcus|meditations|avoid|mistake|risk|failure)\b/],
+  ["Compounding", "Economics", /\b(compound|wealth|invest|habit|atomic|capital|interest|naval|long term|leverage)\b/],
+  ["Feedback Loops", "Science", /\b(system|feedback|cybernetic|ecology|evolution|complex|network|dynamics|delay|equilibrium)\b/],
+  ["Incentives", "Economics", /\b(incentive|market|economics|adam smith|wealth of nations|game theory|pricing|trade|monopoly|capitalism)\b/],
+  ["Leverage & Asymmetric Bets", "Business", /\b(leverage|startup|founder|scale|zero to one|venture|asymmetric|antifragile|taleb|optionality)\b/],
+  ["Power & Strategy", "Strategy", /\b(power|prince|machiavelli|art of war|sun tzu|strategy|negotiation|influence|war|geopolit|empire)\b/],
+  ["Cognitive Bias & Judgment", "Psychology", /\b(bias|thinking|kahneman|decision|judgment|rational|psychology|behavior|attention|memory)\b/],
+  ["Stoic Resilience", "Philosophy", /\b(stoic|meditations|marcus aurelius|seneca|epictetus|enchiridion|virtue|tranquility|character)\b/],
+  ["Moral & Civic Order", "Philosophy", /\b(republic|plato|aristotle|confucius|analects|ethics|justice|virtue|dhammapada|tao|bible|law)\b/],
+];
+
+export function extractBookModels(b: IdeaBook): string[] {
+  const hay = fold(`${b.title} ${b.author} ${b.tags.join(" ")}`);
+  const out: string[] = [];
+  for (const [name, , re] of MENTAL_MODELS) if (re.test(hay)) out.push(name);
+  for (const tag of b.tags.slice(0, 3)) {
+    if (!out.some(x => fold(x) === fold(tag))) out.push(tag);
+  }
+  return out.slice(0, 4);
+}
+
+// Build a hybrid Mental Model Lattice: book nodes + mental-model concept nodes + typed semantic links.
+export function latticeGraphOf(bs: IdeaBook[], links: SemanticLink[] = []): LatticeData {
+  const bookIds = new Set(bs.map(b => b.id));
+  const modelToBooks = new Map<string, string[]>();
+  const bookModels = new Map<string, string[]>();
+
+  for (const b of bs) {
+    const models = extractBookModels(b);
+    bookModels.set(b.id, models);
+    for (const m of models) {
+      const list = modelToBooks.get(m);
+      if (list) list.push(b.id); else modelToBooks.set(m, [b.id]);
+    }
+  }
+
+  // Keep mental models that connect 2+ books, or top models if the library is small (<= 10 books)
+  const minBooks = bs.length <= 10 ? 1 : 2;
+  const activeModels = [...modelToBooks.entries()]
+    .filter(([, ids]) => ids.length >= minBooks)
+    .sort((a, b) => b[1].length - a[1].length || cmp(a[0], b[0]))
+    .slice(0, 40);
+
+  const clusterNames = activeModels.map(([m]) => m);
+  const modelCluster = new Map(clusterNames.map((m, i) => [m, i]));
+  const fallbackCluster = clusterNames.length;
+
+  const nodes: LatticeNode[] = [];
+  const edges: LatticeEdge[] = [];
+
+  for (const [m, ids] of activeModels) {
+    const ci = modelCluster.get(m)!;
+    nodes.push({
+      id: `m:${m}`,
+      kind: "model",
+      label: m,
+      subtitle: `${ids.length} ${ids.length === 1 ? "book" : "books"}`,
+      cluster: ci,
+      weight: Math.min(14, 5 + Math.sqrt(ids.length) * 2.2),
+      books: ids,
+    });
+  }
+
+  for (const b of bs) {
+    const ms = (bookModels.get(b.id) ?? []).filter(m => modelCluster.has(m));
+    const ci = ms.length ? modelCluster.get(ms[0])! : fallbackCluster;
+    nodes.push({
+      id: b.id,
+      kind: "book",
+      label: b.title,
+      subtitle: b.author || b.topic,
+      cluster: ci,
+      weight: 3.5 + Math.min(6, Math.sqrt(b.marks) * 0.8),
+      bookId: b.id,
+    });
+    for (const m of ms) {
+      edges.push({ from: b.id, to: `m:${m}`, weight: 1, source: "auto" });
+    }
+  }
+
+  // Add user-verified and AI-suggested typed semantic links between books
+  const seen = new Set<string>();
+  for (const l of links) {
+    if (!bookIds.has(l.from) || !bookIds.has(l.to) || l.from === l.to) continue;
+    const key = `${l.from}:${l.to}:${l.relation}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    edges.push({
+      from: l.from,
+      to: l.to,
+      weight: l.status === "accepted" ? 2.4 : 1.5,
+      relation: l.relation,
+      reason: l.reason,
+      source: l.source,
+      status: l.status,
+    });
+  }
+
+  const clusters = activeModels.map(([name, ids]) => ({ name, size: ids.length }));
+  return { nodes, edges, clusters };
+}

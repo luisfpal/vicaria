@@ -233,6 +233,9 @@ function ChapterCard(p: { book: BookInfo; toc?: TocItem[]; section: number; bloc
 // Book-level podcast generator: strictly covers the entire book (never a single chapter or subchapter).
 function BookPodcastView(p: { book: BookInfo }) {
   const [style, setStyle] = useState<"solo" | "duo">("solo");
+  const [tone, setTone] = useState<"analytical" | "conversational" | "narrative">("analytical");
+  const [depth, setDepth] = useState<"concise" | "deep">("deep");
+  const [customPrompt, setCustomPrompt] = useState("");
   const [ep, setEp] = useState<import("../ai/podcast").PodcastEpisode | null>(null);
   const [busyState, setBusyState] = useState("");
   const [activeTurn, setActiveTurn] = useState<number | null>(null);
@@ -250,7 +253,11 @@ function BookPodcastView(p: { book: BookInfo }) {
       const all = (await passages(p.book.id)) ?? [];
       const text = pm.sampleBookText(all);
       if (!text.trim()) { setBusyState(t("chat.noChapterText")); return; }
-      const out = await pm.generateBookPodcast(r.route, r.key, p.book, text, style, navigator.language || "en");
+      const out = await pm.generateBookPodcast(
+        r.route, r.key, p.book, text,
+        { style, tone, depth, customPrompt },
+        navigator.language || "en",
+      );
       setEp(out);
       setBusyState("");
     } catch (e) {
@@ -270,9 +277,26 @@ function BookPodcastView(p: { book: BookInfo }) {
     <div class="cardview">
       <p class="small" style="margin:0 0 4px"><b>{p.book.title}</b> <span class="muted">· {t("podcast.wholeBook")}</span></p>
       <p class="muted small" style="margin:0 0 10px">{t("podcast.intro")}</p>
-      <div class="row" style="margin:0 0 12px">
+      <div class="row" style="margin:0 0 8px;flex-wrap:wrap">
         <button type="button" class={`chip small ${style === "solo" ? "on" : ""}`} onClick={() => setStyle("solo")}>{t("podcast.styleSolo")}</button>
         <button type="button" class={`chip small ${style === "duo" ? "on" : ""}`} onClick={() => setStyle("duo")}>{t("podcast.styleDuo")}</button>
+        <button type="button" class={`chip small ${depth === "concise" ? "on" : ""}`} onClick={() => setDepth("concise")}>{t("podcast.depthConcise")}</button>
+        <button type="button" class={`chip small ${depth === "deep" ? "on" : ""}`} onClick={() => setDepth("deep")}>{t("podcast.depthDeep")}</button>
+      </div>
+      <div class="row" style="margin:0 0 8px;flex-wrap:wrap">
+        <button type="button" class={`chip small ${tone === "analytical" ? "on" : ""}`} onClick={() => setTone("analytical")}>{t("podcast.toneAnalytical")}</button>
+        <button type="button" class={`chip small ${tone === "conversational" ? "on" : ""}`} onClick={() => setTone("conversational")}>{t("podcast.toneConversational")}</button>
+        <button type="button" class={`chip small ${tone === "narrative" ? "on" : ""}`} onClick={() => setTone("narrative")}>{t("podcast.toneNarrative")}</button>
+      </div>
+      <div class="row" style="margin:0 0 12px;gap:8px;flex-wrap:wrap">
+        <input
+          type="text"
+          style="flex:1 1 200px;min-width:0;padding:7px 10px;border:1px solid var(--line);border-radius:8px;background:var(--paper);color:var(--ink);font:inherit;font-size:13px"
+          placeholder={t("podcast.customPlaceholder")}
+          aria-label={t("podcast.customLabel")}
+          value={customPrompt}
+          onInput={e => setCustomPrompt((e.target as HTMLInputElement).value)}
+        />
         <button type="button" class="btn small" disabled={busyState.endsWith("…")} onClick={() => void make()}>{ep ? t("podcast.regenerate") : `🎙️ ${t("podcast.generate")}`}</button>
       </div>
       {busyState && <p class={busyState.endsWith("…") ? "muted thinking" : "err"} role="status">{busyState}</p>}

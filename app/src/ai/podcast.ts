@@ -1,12 +1,21 @@
 // Lazy-loaded book-level audio podcast generator & player.
 // Exclusively covers an entire book (never a single chapter or subchapter).
 // Uses a two-stage Plan -> Script pipeline grounded in full-book passages,
-// supporting both Solo Deep Dive (Senra-style operating principles) and Two-Host Dialectic.
+// supporting customizable tone, depth, format (solo or two-host), and natural-language direction.
 import { stream, type Route } from "./providers";
 import { rankVoices } from "../core/speech";
 import { getSpeakRate } from "./speak";
 
 export type PodcastStyle = "solo" | "duo";
+export type PodcastTone = "analytical" | "conversational" | "narrative";
+export type PodcastDepth = "concise" | "deep";
+
+export interface PodcastOptions {
+  style: PodcastStyle;
+  tone?: PodcastTone;
+  depth?: PodcastDepth;
+  customPrompt?: string;
+}
 
 export interface PodcastTurn {
   speaker: "Host" | "Alex" | "Maya";
@@ -85,18 +94,37 @@ export async function generateBookPodcast(
   key: string,
   book: { title: string; author: string },
   fullBookText: string,
-  style: PodcastStyle = "solo",
+  opts: PodcastStyle | PodcastOptions = "solo",
   lang = "en",
   o: { signal?: AbortSignal; fetch?: typeof fetch } = {},
 ): Promise<PodcastEpisode> {
+  const cfg: PodcastOptions = typeof opts === "string" ? { style: opts } : opts;
+  const style: PodcastStyle = cfg.style;
+  const tone: PodcastTone = cfg.tone ?? "analytical";
+  const depth: PodcastDepth = cfg.depth ?? "deep";
+  const custom = (cfg.customPrompt || "").trim().slice(0, 400);
+
   const isEs = lang.toLowerCase().startsWith("es");
   const langRule = isEs ? "Write strictly in natural, clear Spanish." : "Write strictly in natural, clear English.";
+  const toneGuide: Record<PodcastTone, string> = {
+    analytical: "Tone: analytical and first-principles. Focus on mechanisms, tradeoffs, and transferable mental models.",
+    conversational: "Tone: warm, curious, and conversational. Keep ideas accessible without losing intellectual rigor.",
+    narrative: "Tone: narrative and story-driven. Anchor every principle in vivid moments, decisions, and turning points from the book.",
+  };
+  const depthGuide: Record<PodcastDepth, string> = {
+    concise: "Length & depth: concise executive synthesis (6 to 8 tight turns).",
+    deep: "Length & depth: deep, thorough exploration (10 to 16 rich turns with concrete evidence).",
+  };
+  const customRule = custom ? `Listener custom direction (prioritize while staying faithful to the book): ${custom}` : "";
 
   // Stage 1: Compact structural outline grounded in the book.
   const planSys = [
     "You are a master book researcher preparing a full-book audio podcast outline.",
     "Follow a 5-beat narrative spine: hook, stakes, 3 to 4 core pillars (each tied to concrete evidence or stories from the book), genuine tension or tradeoff, and a durable mental-model takeaway.",
     "Distinguish what the author argues from commentary. No filler, no hype, no em dashes.",
+    toneGuide[tone],
+    depthGuide[depth],
+    ...(customRule ? [customRule] : []),
     langRule,
     'Return ONLY JSON: {"title":"...","hook":"...","stakes":"...","pillars":[{"idea":"...","evidence":"..."}],"tension":"...","takeaway":"..."}',
   ].join("\n");
@@ -109,14 +137,14 @@ export async function generateBookPodcast(
   // Stage 2: Spoken script crafted from the outline with anti-slop rules.
   const styleInstructions = style === "solo"
     ? [
-        "Format: Solo Deep Dive (inspired by David Senra's Founders style): one sharp narrator ('Host') extracting operating principles from the book's stakes, choices, and concrete stories.",
-        "Return 8 to 12 crisp spoken segments (each 2 to 4 natural spoken sentences). Use pauseMs: 550 when shifting to a new pillar, 260 otherwise.",
+        "Format: Solo deep dive. One sharp narrator ('Host') extracting durable operating principles from the book's stakes, choices, and concrete stories.",
+        `Return ${depth === "concise" ? "6 to 8" : "9 to 13"} crisp spoken segments (each 2 to 4 natural spoken sentences). Use pauseMs: 550 when shifting to a new pillar, 260 otherwise.`,
         'Return ONLY JSON: {"title":"short episode title","turns":[{"speaker":"Host","text":"...","pauseMs":300}]}',
       ]
     : [
-        "Format: Two-Host Dialectic (Alex and Maya): Alex frames stakes and connects mental models; Maya probes mechanisms, cites concrete examples, and tests tradeoffs.",
+        "Format: Two-host dialogue (Alex and Maya). Alex frames stakes and connects mental models; Maya probes mechanisms, cites concrete examples, and tests tradeoffs.",
         "Every turn MUST advance the argument or respond directly to the prior line. Ban empty agreement ('Totally!', 'Great point!'), fake surprise, generic intros ('Welcome back!'), and alternating monologues.",
-        "Return 10 to 16 crisp spoken turns (each 1 to 3 natural spoken sentences). Use pauseMs: 500 on topic transitions, 220 otherwise.",
+        `Return ${depth === "concise" ? "8 to 10" : "12 to 16"} crisp spoken turns (each 1 to 3 natural spoken sentences). Use pauseMs: 500 on topic transitions, 220 otherwise.`,
         'Return ONLY JSON: {"title":"short episode title","turns":[{"speaker":"Alex","text":"...","pauseMs":240},{"speaker":"Maya","text":"...","pauseMs":240}]}',
       ];
 
@@ -124,6 +152,8 @@ export async function generateBookPodcast(
     "You write genuinely engaging, intellectually rigorous spoken book podcasts.",
     "Write for the ear: short clear clauses, concrete nouns, plain first-principles language, zero corporate fluff, zero em dashes.",
     "Clearly attribute the author's claims vs host interpretation.",
+    toneGuide[tone],
+    ...(customRule ? [customRule] : []),
     ...styleInstructions,
     langRule,
   ].join("\n");

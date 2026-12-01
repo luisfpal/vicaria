@@ -1,15 +1,28 @@
-// Ideas: every book in one place, as a searchable list (only the rows on screen exist) or as a graph of how books
-// relate through the tags and authors you gave them. Search and grouping work the same in both.
+// Ideas: every book in one place, as a searchable list (only the rows on screen exist) or as an interactive
+// Knowledge Graph & Lattice of Mental Models (with full-screen canvas, typed semantic links, and AI suggestions).
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
-import { books, go, library, use, BASE, mark } from "./state";
-import { ideaBooks, search, rows, offsets, visibleRange, graphOf, NO_TOPIC, ROW_BOOK, ROW_HEAD, type BookStat, type GroupBy, type IdeaBook, type GraphData } from "../core/ideas";
+import { books, go, library, toast, use, BASE, mark } from "./state";
+import {
+  ideaBooks, search, rows, offsets, visibleRange, graphOf, latticeGraphOf,
+  loadSemanticLinks, saveSemanticLinks,
+  NO_TOPIC, ROW_BOOK, ROW_HEAD,
+  type BookStat, type GroupBy, type IdeaBook, type GraphData, type LatticeData, type SemanticLink, type SemanticRelation,
+} from "../core/ideas";
 import type { GraphHandle } from "./graph";
 import { t } from "../core/i18n";
 
 type View = "list" | "graph";
+type GraphMode = "lattice" | "books";
 const dark = () => document.documentElement.dataset.theme === "dark";
-// NO_TOPIC is the model's own name for a group; what the reader sees comes from the catalog
 const groupName = (h: string) => h === NO_TOPIC ? t("ideas.noTopic") : h;
+
+const REL_LABELS = {
+  supports: "ideas.relSupports",
+  contrasts: "ideas.relContrasts",
+  applies: "ideas.relApplies",
+  analogous: "ideas.relAnalogous",
+  derived: "ideas.relDerived",
+} as const satisfies Record<SemanticRelation, string>;
 
 export function Ideas() {
   const lib = use(library);
@@ -36,7 +49,7 @@ export function Ideas() {
         </div>
       </div>
       {!all.length && <p class="muted">{t("ideas.empty")}</p>}
-      {all.length > 0 && stats && (view === "list" ? <VList bs={found} by={by} /> : <GraphView all={all} found={found} q={q} />)}
+      {all.length > 0 && stats && (view === "list" ? <VList bs={found} by={by} /> : <GraphView all={all} found={found} q={q} onQuery={setQ} />)}
       {q && !found.length && <p class="muted">{t("ideas.noMatch", { q })}</p>}
     </section>
   );
@@ -76,48 +89,286 @@ function VList({ bs, by }: { bs: IdeaBook[]; by: GroupBy }) {
   );
 }
 
-function GraphView({ all, found, q }: { all: IdeaBook[]; found: IdeaBook[]; q: string }) {
+function GraphView({ all, found, q, onQuery }: { all: IdeaBook[]; found: IdeaBook[]; q: string; onQuery: (v: string) => void }) {
   const el = useRef<HTMLDivElement>(null);
   const h = useRef<GraphHandle | null>(null);
+  const [mode, setMode] = useState<GraphMode>(() => (sessionStorage.getItem("vic:graphmode") as GraphMode) || "lattice");
+  const [expanded, setExpanded] = useState(false);
   const [state, setState] = useState<"loading" | "ready" | "failed">("loading");
   const [pick, setPick] = useState<string | null>(null);
   const [cl, setCl] = useState<number | null>(null);
-  const data: GraphData = useMemo(() => graphOf(all), [all]);
+  const [links, setLinks] = useState<SemanticLink[]>(() => loadSemanticLinks());
+  const [aiBusy, setAiBusy] = useState(false);
+
+  useEffect(() => sessionStorage.setItem("vic:graphmode", mode), [mode]);
+  useEffect(() => saveSemanticLinks(links), [links]);
+
+  const bookData: GraphData = useMemo(() => graphOf(all), [all]);
+  const latticeData: LatticeData = useMemo(() => latticeGraphOf(all, links), [all, links]);
   const byId = useMemo(() => new Map(all.map(b => [b.id, b])), [all]);
-  // the graph is drawn again only when what it shows changes (a book, a mark count or a tag), not when the list is re-read
-  const sig = useMemo(() => all.map(b => `${b.id}:${b.marks}:${b.tags.join("|")}`).join(","), [all]);
-  const cur = useRef({ all, data }); cur.current = { all, data };
+  const latticeById = useMemo(() => new Map(latticeData.nodes.map(n => [n.id, n])), [latticeData]);
+
+  const sig = useMemo(
+    () => `${mode}:${all.map(b => `${b.id}:${b.marks}:${b.tags.join("|")}`).join(",")}:${links.map(l => `${l.id}:${l.status}`).join(",")}`,
+    [mode, all, links],
+  );
+  const cur = useRef({ all, bookData, latticeData, mode });
+  cur.current = { all, bookData, latticeData, mode };
+
   useEffect(() => {
-    let dead = false; setState("loading");
-    import("./graph").then(m => m.drawGraph(el.current!, cur.current.all, cur.current.data, { pick: setPick }, dark())).then(x => {
+    let dead = false; setState("loading"); setPick(null); setCl(null);
+    import("./graph").then(m =>
+      cur.current.mode === "lattice"
+        ? m.drawLatticeGraph(el.current!, cur.current.latticeData, { pick: setPick }, dark())
+        : m.drawGraph(el.current!, cur.current.all, cur.current.bookData, { pick: setPick }, dark()),
+    ).then(x => {
       if (dead) { x.destroy(); return; }
       h.current = x; el.current!.dataset.layoutMs = String(Math.round(x.ms.layout)); setState("ready"); mark("vic:graph");
     }).catch(e => { console.warn("graph", e); if (!dead) setState("failed"); });
     return () => { dead = true; h.current?.destroy(); h.current = null; };
   }, [sig]);
-  // what stays bright: the search result, narrowed to the chosen cluster
+
+  // Resize WebGL canvas cleanly when toggling expanded full-screen mode
+  useEffect(() => {
+    const id = requestAnimationFrame(() => h.current?.resize());
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape" && expanded) setExpanded(false); };
+    if (expanded) addEventListener("keydown", onKey);
+    return () => { cancelAnimationFrame(id); removeEventListener("keydown", onKey); };
+  }, [expanded]);
+
+  // Filter visible/bright nodes by search query and chosen cluster
   useEffect(() => {
     if (state !== "ready") return;
+    if (mode === "books") {
+      const ids = new Set<string>();
+      const inCl = cl === null ? null : new Set(bookData.ids.filter((_, i) => bookData.cluster[i] === cl));
+      if (!q.trim() && !inCl) { h.current!.show(null); return; }
+      for (const b of found) if (!inCl || inCl.has(b.id)) ids.add(b.id);
+      h.current!.show(ids);
+      return;
+    }
     const ids = new Set<string>();
-    const inCl = cl === null ? null : new Set(data.ids.filter((_, i) => data.cluster[i] === cl));
-    if (!q.trim() && !inCl) { h.current!.show(null); return; }
-    for (const b of found) if (!inCl || inCl.has(b.id)) ids.add(b.id);
+    const hasFilter = !!q.trim() || cl !== null;
+    if (!hasFilter) { h.current!.show(null); return; }
+    const foundIds = new Set(found.map(b => b.id));
+    for (const node of latticeData.nodes) {
+      if (cl !== null && node.cluster !== cl) continue;
+      if (node.kind === "book") {
+        if (foundIds.has(node.id)) ids.add(node.id);
+      } else {
+        const hit = !q.trim() || node.label.toLowerCase().includes(q.trim().toLowerCase()) || (node.books || []).some(id => foundIds.has(id));
+        if (hit) {
+          ids.add(node.id);
+          for (const bid of node.books || []) if (foundIds.has(bid)) ids.add(bid);
+        }
+      }
+    }
     h.current!.show(ids);
-  }, [state, found, q, cl, data]);
-  const sel = pick ? byId.get(pick) : null;
+  }, [state, found, q, cl, mode, bookData, latticeData]);
+
+  async function suggestLinksWithAI() {
+    if (aiBusy || all.length < 2) return;
+    setAiBusy(true);
+    try {
+      const { activeRoute, stream } = await import("../ai/providers");
+      const r = activeRoute();
+      if (!r) { toast(t("ideas.aiNeedKey")); return; }
+      const sample = all.slice(0, 24).map(b => ({ id: b.id, title: b.title, author: b.author, tags: b.tags.slice(0, 4) }));
+      const sys = [
+        "You build a cross-disciplinary Lattice of Mental Models from a reader's library.",
+        "Propose 3 to 6 high-signal conceptual links between DIFFERENT books in the provided list.",
+        'Each link must use one relation from: "supports", "contrasts", "applies", "analogous", "derived".',
+        "Give a concrete, plain 1-sentence reason naming the shared mental model. No em dashes.",
+        'Return ONLY JSON: {"links":[{"from":"bookId","to":"bookId","relation":"supports","reason":"..."}]}',
+      ].join("\n");
+      const res = await stream(r.route, r.key, [
+        { role: "system", content: sys },
+        { role: "user", content: JSON.stringify(sample) },
+      ], { maxTokens: 900, json: true });
+      const m = res.text.match(/\{[\s\S]*\}/);
+      if (!m) throw new Error("No JSON");
+      const parsed = JSON.parse(m[0]) as { links?: { from?: string; to?: string; relation?: string; reason?: string }[] };
+      const validIds = new Set(all.map(b => b.id));
+      const validRels = new Set<SemanticRelation>(["supports", "contrasts", "applies", "analogous", "derived"]);
+      const added: SemanticLink[] = [];
+      for (const x of parsed.links || []) {
+        if (!x.from || !x.to || x.from === x.to || !validIds.has(x.from) || !validIds.has(x.to)) continue;
+        const rel = (validRels.has(x.relation as SemanticRelation) ? x.relation : "analogous") as SemanticRelation;
+        const id = `${x.from}:${x.to}:${rel}`;
+        if (links.some(l => l.id === id) || added.some(l => l.id === id)) continue;
+        added.push({ id, from: x.from, to: x.to, relation: rel, reason: String(x.reason || "").trim(), source: "ai", status: "suggested" });
+      }
+      if (added.length) {
+        setLinks(prev => [...added, ...prev]);
+        setMode("lattice");
+        toast(t("ideas.aiAdded", { n: added.length }));
+      } else {
+        toast(t("ideas.aiNone"));
+      }
+    } catch {
+      toast(t("ideas.aiFailed"));
+    } finally {
+      setAiBusy(false);
+    }
+  }
+
+  const acceptLink = (id: string) => setLinks(prev => prev.map(l => l.id === id ? { ...l, status: "accepted" } : l));
+  const removeLink = (id: string) => setLinks(prev => prev.filter(l => l.id !== id));
+
+  const clusters = mode === "lattice" ? latticeData.clusters : bookData.clusters;
+  const selBook = pick ? byId.get(pick) ?? null : null;
+  const selNode = pick && mode === "lattice" ? latticeById.get(pick) ?? null : null;
+  const selLinks = selBook ? links.filter(l => l.from === selBook.id || l.to === selBook.id) : [];
+  const pendingSuggestions = links.filter(l => l.status === "suggested");
+
   return (
     <>
-      <div class="legend" aria-label={t("ideas.groupsLabel")}>
-        {data.clusters.slice(0, 8).map((c, i) => <button key={i} class={`chip ${cl === i ? "on" : ""}`} onClick={() => setCl(cl === i ? null : i)}><i style={{ background: legendColor(i) }} />{groupName(c.name)} <small>{c.size}</small></button>)}
+      <div class="graph-toolbar">
+        <div class="seg" role="group" aria-label={t("ideas.graphMode")}>
+          <button type="button" class={`chip small ${mode === "lattice" ? "on" : ""}`} onClick={() => setMode("lattice")}>{t("ideas.modeLattice")}</button>
+          <button type="button" class={`chip small ${mode === "books" ? "on" : ""}`} onClick={() => setMode("books")}>{t("ideas.modeBooks")}</button>
+        </div>
+        <div class="row" style="gap:6px">
+          {all.length >= 2 && (
+            <button type="button" class="chip small" disabled={aiBusy} onClick={() => void suggestLinksWithAI()}>
+              {aiBusy ? t("ideas.aiWorking") : t("ideas.aiSuggest")}
+            </button>
+          )}
+          <button type="button" class="btn small" onClick={() => setExpanded(true)}>{t("ideas.expandGraph")}</button>
+        </div>
       </div>
-      <div class="graphbox">
+
+      <div class="legend" aria-label={t("ideas.groupsLabel")}>
+        {clusters.slice(0, 10).map((c, i) => (
+          <button key={i} class={`chip ${cl === i ? "on" : ""}`} onClick={() => setCl(cl === i ? null : i)}>
+            <i style={{ background: legendColor(i) }} />{groupName(c.name)} <small>{c.size}</small>
+          </button>
+        ))}
+      </div>
+
+      <div class={`graphbox ${expanded ? "expanded" : ""}`} role={expanded ? "dialog" : undefined} aria-modal={expanded ? true : undefined} aria-label={expanded ? t("ideas.graph") : undefined}>
         <div class="sg" ref={el} role="img" aria-label={t("ideas.graphLabel", { n: all.length })} />
         {state !== "ready" && <div class="wait">{state === "failed" ? t("ideas.graphFailed") : t("ideas.graphLaying")}</div>}
+
+        {expanded && (
+          <div class="graph-fs-bar">
+            <input type="search" placeholder={t("ideas.search", { n: all.length })} aria-label={t("ideas.searchLabel")} value={q} onInput={e => onQuery((e.target as HTMLInputElement).value)} />
+            <div class="seg">
+              <button type="button" class={`chip small ${mode === "lattice" ? "on" : ""}`} onClick={() => setMode("lattice")}>{t("ideas.modeLattice")}</button>
+              <button type="button" class={`chip small ${mode === "books" ? "on" : ""}`} onClick={() => setMode("books")}>{t("ideas.modeBooks")}</button>
+            </div>
+            <button type="button" class="iconbtn" aria-label={t("ideas.closeGraph")} onClick={() => setExpanded(false)}>✕</button>
+          </div>
+        )}
+
+        <div class="graph-controls" aria-label={t("ideas.graphControls")}>
+          <button type="button" class="gctl" title={t("ideas.zoomIn")} aria-label={t("ideas.zoomIn")} onClick={() => h.current?.zoomIn()}>+</button>
+          <button type="button" class="gctl" title={t("ideas.zoomOut")} aria-label={t("ideas.zoomOut")} onClick={() => h.current?.zoomOut()}>−</button>
+          <button type="button" class="gctl" title={t("ideas.resetView")} aria-label={t("ideas.resetView")} onClick={() => h.current?.resetView()}>⌖</button>
+          {!expanded && <button type="button" class="gctl" title={t("ideas.expandGraph")} aria-label={t("ideas.expandGraph")} onClick={() => setExpanded(true)}>⤢</button>}
+        </div>
+
+        {expanded && (selBook || selNode) && (
+          <div class="graph-fs-inspector">
+            <NodeInspector selBook={selBook} selNode={selNode} selLinks={selLinks} byId={byId} onAccept={acceptLink} onRemove={removeLink} onClose={() => { setPick(null); h.current?.select(null); }} />
+          </div>
+        )}
       </div>
-      {sel && <div class="pick"><b>{sel.title}</b><span class="muted">{sel.author}</span>
-        <a class="btn" href={`${BASE}/book/${sel.id}`} onClick={e => { e.preventDefault(); go(`/book/${sel.id}`); }}>{t("ideas.open")}</a></div>}
-      <p class="muted hint">{t("ideas.graphHint")}</p>
+
+      {!expanded && (selBook || selNode) && (
+        <NodeInspector selBook={selBook} selNode={selNode} selLinks={selLinks} byId={byId} onAccept={acceptLink} onRemove={removeLink} />
+      )}
+
+      {!expanded && pendingSuggestions.length > 0 && (
+        <div class="lattice-pending">
+          <p class="small"><b>{t("ideas.pendingTitle", { n: pendingSuggestions.length })}</b></p>
+          {pendingSuggestions.slice(0, 6).map(l => {
+            const a = byId.get(l.from), b = byId.get(l.to);
+            if (!a || !b) return null;
+            return (
+              <div key={l.id} class="lattice-link-row">
+                <div class="tx">
+                  <span class="badge-ai">{t("ideas.aiSuggested")}</span>{" "}
+                  <b>{a.title}</b> <span class="rel-pill">{t(REL_LABELS[l.relation])}</span> <b>{b.title}</b>
+                  {l.reason && <p class="muted small" style="margin:2px 0 0">{l.reason}</p>}
+                </div>
+                <div class="row" style="gap:6px">
+                  <button type="button" class="btn small" onClick={() => acceptLink(l.id)}>{t("ideas.accept")}</button>
+                  <button type="button" class="chip small" onClick={() => removeLink(l.id)}>{t("ideas.dismiss")}</button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      <p class="muted hint">{mode === "lattice" ? t("ideas.latticeHint") : t("ideas.graphHint")}</p>
     </>
   );
 }
-const legendColor = (i: number) => { return `hsl(${(i * 137.508) % 360} 62% ${dark() ? 62 : 45}%)`; };
+
+function NodeInspector({
+  selBook, selNode, selLinks, byId, onAccept, onRemove, onClose,
+}: {
+  selBook: IdeaBook | null;
+  selNode: LatticeData["nodes"][number] | null;
+  selLinks: SemanticLink[];
+  byId: Map<string, IdeaBook>;
+  onAccept: (id: string) => void;
+  onRemove: (id: string) => void;
+  onClose?: () => void;
+}) {
+  if (selBook) {
+    return (
+      <div class="pick">
+        <div class="pick-body">
+          <b>{selBook.title}</b>
+          <span class="muted">{selBook.author}{selBook.tags.length ? ` · ${selBook.tags.slice(0, 4).join(", ")}` : ""}</span>
+          {selLinks.length > 0 && (
+            <div class="pick-links">
+              {selLinks.slice(0, 4).map(l => {
+                const other = byId.get(l.from === selBook.id ? l.to : l.from);
+                if (!other) return null;
+                return (
+                  <div key={l.id} class="small">
+                    <span class={l.status === "accepted" ? "badge-ok" : "badge-ai"}>
+                      {l.status === "accepted" ? t("ideas.verified") : t("ideas.aiSuggested")}
+                    </span>{" "}
+                    <span class="rel-pill">{t(REL_LABELS[l.relation])}</span> <b>{other.title}</b>
+                    {l.reason ? ` - ${l.reason}` : ""}
+                    {l.status === "suggested" && (
+                      <>{" "}<button type="button" class="link small" onClick={() => onAccept(l.id)}>{t("ideas.accept")}</button>{" · "}<button type="button" class="link small" onClick={() => onRemove(l.id)}>{t("ideas.dismiss")}</button></>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+        <div class="row" style="gap:6px">
+          <a class="btn small" href={`${BASE}/book/${selBook.id}`} onClick={e => { e.preventDefault(); go(`/book/${selBook.id}`); }}>{t("ideas.open")}</a>
+          {onClose && <button type="button" class="chip small" onClick={onClose}>✕</button>}
+        </div>
+      </div>
+    );
+  }
+  if (selNode && selNode.kind === "model") {
+    const linked = (selNode.books || []).map(id => byId.get(id)).filter((x): x is IdeaBook => !!x);
+    return (
+      <div class="pick">
+        <div class="pick-body">
+          <b>{selNode.label}</b> <span class="muted">· {t("ideas.mentalModel")} ({linked.length})</span>
+          <div class="pick-chips">
+            {linked.slice(0, 6).map(b => (
+              <a key={b.id} class="chip small" href={`${BASE}/book/${b.id}`} onClick={e => { e.preventDefault(); go(`/book/${b.id}`); }}>{b.title}</a>
+            ))}
+          </div>
+        </div>
+        {onClose && <button type="button" class="chip small" onClick={onClose}>✕</button>}
+      </div>
+    );
+  }
+  return null;
+}
+
+const legendColor = (i: number) => `hsl(${(i * 137.508) % 360} 62% ${dark() ? 62 : 45}%)`;

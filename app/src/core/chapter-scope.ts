@@ -87,8 +87,8 @@ export function resolveChapterScope(
   const curPos: Pos = { section: currentSection, block: currentBlock };
 
   // Find the active TOC entry: last entry with pos <= curPos.
-  // If multiple entries share the exact same (section, block) — e.g. a Part/Chapter heading
-  // and its first subchapter both anchored at (section, 0) — prefer the parent (lowest depth)
+  // If multiple entries share the exact same (section, block), such as a Part/Chapter heading
+  // and its first subchapter both anchored at (section, 0), prefer the parent (lowest depth)
   // when at the start, unless the reader has moved into a later subchapter.
   let activeIdx = -1;
   for (let i = 0; i < sorted.length; i++) {

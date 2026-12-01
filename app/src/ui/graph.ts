@@ -4,14 +4,18 @@
 import Graph from "graphology";
 import forceAtlas2 from "graphology-layout-forceatlas2";
 import Sigma from "sigma";
-import type { GraphData, IdeaBook } from "../core/ideas";
+import type { GraphData, IdeaBook, LatticeData, SemanticRelation } from "../core/ideas";
 
 export interface GraphHandle {
   destroy(): void;
-  /** books to keep bright (null: all); everything else fades */
+  /** books/nodes to keep bright (null: all); everything else fades */
   show(ids: Set<string> | null): void;
   select(id: string | null): void;
   zoomTo(id: string): void;
+  zoomIn(): void;
+  zoomOut(): void;
+  resetView(): void;
+  resize(): void;
   ms: { layout: number };
 }
 const hex = (h: number, s: number, l: number) => {
@@ -53,7 +57,7 @@ export async function drawGraph(parent: HTMLElement, books: IdeaBook[], data: Gr
     };
     step();
   });
-  if (!el.isConnected) return { ms: { layout: performance.now() - t0 }, destroy() { el.remove(); }, show() {}, select() {}, zoomTo() {} };
+  if (!el.isConnected) return { ms: { layout: performance.now() - t0 }, destroy() { el.remove(); }, show() {}, select() {}, zoomTo() {}, zoomIn() {}, zoomOut() {}, resetView() {}, resize() {} };
   const sigma = new Sigma(g, el, { styles: { nodes: { color: { attribute: "color" }, size: { attribute: "size" }, label: { attribute: "label" }, labelColor: dark ? "#e8e2d6" : "#1d1a16", labelVisibility: { attribute: "forceLabel", then: "visible", else: "auto" } } }, settings: { labelDensity: 0.7, labelGridCellSize: 90, labelRenderedSizeThreshold: 6, hideEdgesOnMove: true, minCameraRatio: 0.03, maxCameraRatio: 8, enableEdgeEvents: false } });
   const layout = performance.now() - t0;
 
@@ -75,5 +79,113 @@ export async function drawGraph(parent: HTMLElement, books: IdeaBook[], data: Gr
     show(ids) { shown = ids; paint(); },
     select(id) { sel = id; paint(); },
     zoomTo(id) { const p = sigma.getNodeDisplayData(id); if (p) sigma.getCamera().animate({ x: p.x, y: p.y, ratio: 0.25 }, { duration: 300 }); },
+    zoomIn() { const cam = sigma.getCamera(); cam.animate({ ratio: Math.max(0.05, cam.ratio * 0.65) }, { duration: 200 }); },
+    zoomOut() { const cam = sigma.getCamera(); cam.animate({ ratio: Math.min(8, cam.ratio * 1.45) }, { duration: 200 }); },
+    resetView() { sigma.getCamera().animate({ x: 0.5, y: 0.5, ratio: 1 }, { duration: 250 }); },
+    resize() { sigma.resize(); sigma.refresh(); },
+  };
+}
+
+const REL_COLOR: Record<SemanticRelation, [string, string]> = {
+  supports: ["#52b788", "#2d6a4f"],
+  contrasts: ["#e07a5f", "#b5402b"],
+  applies: ["#64a6bd", "#256d85"],
+  analogous: ["#e9c46a", "#a67c00"],
+  derived: ["#b388eb", "#6a3fb5"],
+};
+
+export async function drawLatticeGraph(parent: HTMLElement, data: LatticeData, on: { pick(id: string | null): void }, dark: boolean): Promise<GraphHandle> {
+  const t0 = performance.now();
+  const el = document.createElement("div"); el.style.cssText = "position:absolute;inset:0"; parent.appendChild(el);
+  const g = new Graph({ type: "undirected" });
+  const n = data.nodes.length, ring = Math.max(1.5, Math.sqrt(n)) * 2.6;
+
+  data.nodes.forEach((node, i) => {
+    const c = node.cluster, a = c * 2.399963, r = ring * Math.sqrt((c + 0.5) / Math.max(1, data.clusters.length + 1));
+    const j = ((i * 2654435761) >>> 0) / 4294967296, k = ((i * 40503) % 65521) / 65521;
+    const isModel = node.kind === "model";
+    const jitter = isModel ? 0.08 : 0.35;
+    g.addNode(node.id, {
+      x: r * Math.cos(a) + (j - 0.5) * ring * jitter,
+      y: r * Math.sin(a) + (k - 0.5) * ring * jitter,
+      size: node.weight,
+      color: isModel ? (dark ? "#e8c47a" : "#9c6b1c") : clusterColor(c, dark),
+      label: node.label,
+      cluster: c,
+      kind: node.kind,
+      forceLabel: isModel,
+    });
+  });
+
+  const baseEdge = dark ? "rgba(200,200,215,0.16)" : "rgba(60,60,80,0.16)";
+  for (const e of data.edges) {
+    if (!g.hasNode(e.from) || !g.hasNode(e.to) || e.from === e.to) continue;
+    const color = e.relation ? REL_COLOR[e.relation][dark ? 0 : 1] : baseEdge;
+    const size = e.relation ? (e.status === "accepted" ? 2.4 : 1.6) : 0.8;
+    if (g.hasEdge(e.from, e.to)) {
+      if (e.relation) { g.setEdgeAttribute(e.from, e.to, "color", color); g.setEdgeAttribute(e.from, e.to, "size", size); }
+    } else {
+      g.addEdge(e.from, e.to, { size, color });
+    }
+  }
+
+  const settings = {
+    ...forceAtlas2.inferSettings(g),
+    barnesHutOptimize: n > 120,
+    barnesHutTheta: n > 300 ? 1.0 : 0.5,
+    slowDown: 1.5 + Math.log(n + 1) * 0.6,
+  };
+  const total = n > 400 ? 64 : 160, slice = n > 400 ? 16 : 8;
+  await new Promise<void>(done => {
+    let it = 0;
+    const step = () => {
+      if (!el.isConnected) return done();
+      forceAtlas2.assign(g, { iterations: slice, settings });
+      it += slice;
+      if (it >= total) done(); else setTimeout(step, 0);
+    };
+    step();
+  });
+
+  if (!el.isConnected) return { ms: { layout: performance.now() - t0 }, destroy() { el.remove(); }, show() {}, select() {}, zoomTo() {}, zoomIn() {}, zoomOut() {}, resetView() {}, resize() {} };
+  const sigma = new Sigma(g, el, {
+    styles: {
+      nodes: {
+        color: { attribute: "color" },
+        size: { attribute: "size" },
+        label: { attribute: "label" },
+        labelColor: dark ? "#e8e2d6" : "#1d1a16",
+        labelVisibility: { attribute: "forceLabel", then: "visible", else: "auto" },
+      },
+    },
+    settings: { labelDensity: 0.85, labelGridCellSize: 80, labelRenderedSizeThreshold: 5, hideEdgesOnMove: true, minCameraRatio: 0.03, maxCameraRatio: 8, enableEdgeEvents: false },
+  });
+  const layout = performance.now() - t0;
+
+  let sel: string | null = null, shown: Set<string> | null = null;
+  const paint = () => {
+    const neigh = sel && g.hasNode(sel) ? new Set([sel, ...g.neighbors(sel)]) : null;
+    g.forEachNode((id, a) => {
+      const isModel = a.kind === "model";
+      const dim = (shown && !shown.has(id)) || (neigh && !neigh.has(id)) || false;
+      g.setNodeAttribute(id, "color", dim ? (dark ? "#2e2e36" : "#dcdce2") : isModel ? (dark ? "#e8c47a" : "#9c6b1c") : clusterColor(a.cluster as number, dark));
+      g.setNodeAttribute(id, "zIndex", id === sel ? 4 : isModel ? 2 : dim ? 0 : 1);
+      g.setNodeAttribute(id, "forceLabel", id === sel || (isModel && !dim) || (!!neigh && neigh.has(id)));
+    });
+    sigma.refresh();
+  };
+  sigma.on("clickNode", ({ node }) => { sel = node; paint(); on.pick(node); });
+  sigma.on("clickStage", () => { if (sel) { sel = null; paint(); on.pick(null); } });
+
+  return {
+    ms: { layout },
+    destroy() { sigma.kill(); el.remove(); },
+    show(ids) { shown = ids; paint(); },
+    select(id) { sel = id; paint(); },
+    zoomTo(id) { const p = sigma.getNodeDisplayData(id); if (p) sigma.getCamera().animate({ x: p.x, y: p.y, ratio: 0.3 }, { duration: 300 }); },
+    zoomIn() { const cam = sigma.getCamera(); cam.animate({ ratio: Math.max(0.05, cam.ratio * 0.65) }, { duration: 200 }); },
+    zoomOut() { const cam = sigma.getCamera(); cam.animate({ ratio: Math.min(8, cam.ratio * 1.45) }, { duration: 200 }); },
+    resetView() { sigma.getCamera().animate({ x: 0.5, y: 0.5, ratio: 1 }, { duration: 250 }); },
+    resize() { sigma.resize(); sigma.refresh(); },
   };
 }

@@ -1,6 +1,6 @@
 import { TIME_SCALE } from "./time-scale";
 import { describe, it, expect } from "vitest";
-import { bookStats, ideaBooks, search, rows, offsets, visibleRange, graphOf, communities, NO_TOPIC, ROW_BOOK, ROW_HEAD, type IdeaBook } from "../src/core/ideas";
+import { bookStats, ideaBooks, search, rows, offsets, visibleRange, graphOf, latticeGraphOf, communities, NO_TOPIC, ROW_BOOK, ROW_HEAD, type IdeaBook, type SemanticLink } from "../src/core/ideas";
 import type { Mark } from "../src/core/marks";
 import type { LibraryBook } from "../src/core/read";
 
@@ -91,5 +91,22 @@ describe("graph", () => {
   it("a library with no tags and no authors is nodes with no edges", () => {
     const g = graphOf(ideaBooks([lb("a", "A", ""), lb("b", "B", "")], {}));
     expect(g.edges).toEqual([]); expect(g.cluster).toHaveLength(2);
+  });
+});
+
+describe("mental model lattice", () => {
+  it("connects books through shared mental model concept nodes and typed semantic links", () => {
+    const bs = ideaBooks([
+      lb("b1", "Meditations", "Marcus Aurelius"),
+      lb("b2", "Letters from a Stoic", "Seneca"),
+      lb("b3", "The Book of Elon", "First Principles"),
+    ], {});
+    const links: SemanticLink[] = [
+      { id: "b1:b3:applies", from: "b1", to: "b3", relation: "applies", reason: "Stoic calm under extreme engineering risk.", source: "ai", status: "accepted" },
+    ];
+    const lat = latticeGraphOf(bs, links);
+    expect(lat.nodes.some(n => n.kind === "model" && n.label === "Stoic Resilience")).toBe(true);
+    expect(lat.nodes.some(n => n.kind === "book" && n.id === "b1")).toBe(true);
+    expect(lat.edges.some(e => e.from === "b1" && e.to === "b3" && e.relation === "applies" && e.status === "accepted")).toBe(true);
   });
 });
