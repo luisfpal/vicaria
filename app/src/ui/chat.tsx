@@ -292,23 +292,37 @@ function ChapterCard(p: { book: BookInfo; toc?: TocItem[]; section: number; bloc
 }
 
 // Book-level podcast generator: strictly covers the entire book (never a single chapter or subchapter).
+// Audio-first NotebookLM-style player with Play/Pause/Resume, segment skip, speed, duration presets,
+// voice dictation for custom direction, and collapsible transcript.
 function BookPodcastView(p: { book: BookInfo }) {
-  const [style, setStyle] = useState<"solo" | "duo">("solo");
-  const [tone, setTone] = useState<"analytical" | "conversational" | "narrative">("analytical");
-  const [depth, setDepth] = useState<"concise" | "deep">("deep");
+  const [style, setStyle] = useState<"solo" | "duo">(() => {
+    try { return JSON.parse(localStorage.getItem("vic:pod:prefs") || "{}").style === "duo" ? "duo" : "solo"; } catch { return "solo"; }
+  });
+  const [tone, setTone] = useState<"analytical" | "conversational" | "narrative">(() => {
+    try { const v = JSON.parse(localStorage.getItem("vic:pod:prefs") || "{}").tone; return v === "conversational" || v === "narrative" ? v : "analytical"; } catch { return "analytical"; }
+  });
+  const [duration, setDuration] = useState<"short" | "medium" | "long">(() => {
+    try { const v = JSON.parse(localStorage.getItem("vic:pod:prefs") || "{}").duration; return v === "short" || v === "long" ? v : "medium"; } catch { return "medium"; }
+  });
   const [customPrompt, setCustomPrompt] = useState("");
   const [ep, setEp] = useState<import("../ai/podcast").PodcastEpisode | null>(null);
   const [busyState, setBusyState] = useState("");
   const [activeTurn, setActiveTurn] = useState<number | null>(null);
+  const [pausedAtTurn, setPausedAtTurn] = useState<number | null>(null);
+  const [showTranscript, setShowTranscript] = useState(false);
+  const [playErr, setPlayErr] = useState("");
+  const [mic, setMic] = useState(false);
   const [rate, setRate] = useState(() => getSpeakRate());
+  const recRef = useRef<Rec | null>(null);
   const r = activeRoute();
 
-  useEffect(() => () => { void import("../ai/podcast").then(m => m.stopPodcast()); }, []);
+  useEffect(() => () => { recRef.current?.stop(); void import("../ai/podcast").then(m => m.stopPodcast()); }, []);
 
   const make = async () => {
     if (!r) return;
     const done = busy("podcast");
     setBusyState(t("podcast.generating"));
+    setPlayErr("");
     try {
       const [pm, { passages }] = await Promise.all([import("../ai/podcast"), import("../core/read")]);
       const all = (await passages(p.book.id)) ?? [];
@@ -316,23 +330,61 @@ function BookPodcastView(p: { book: BookInfo }) {
       if (!text.trim()) { setBusyState(t("chat.noChapterText")); return; }
       const out = await pm.generateBookPodcast(
         r.route, r.key, p.book, text,
-        { style, tone, depth, customPrompt },
+        { style, tone, duration, customPrompt },
         navigator.language || "en",
       );
       setEp(out);
+      setActiveTurn(null);
+      setPausedAtTurn(null);
+      setShowTranscript(false);
       setBusyState("");
     } catch (e) {
       setBusyState(e instanceof AiError ? e.message : (e as Error).message || t("podcast.failed"));
     } finally { done(); }
   };
 
-  const togglePlay = async (from = 0) => {
-    const pm = await import("../ai/podcast");
-    if (activeTurn !== null) { pm.stopPodcast(); setActiveTurn(null); return; }
+  const startFrom = async (from: number) => {
     if (!ep) return;
+    const pm = await import("../ai/podcast");
+    setPlayErr("");
+    setPausedAtTurn(null);
     setActiveTurn(from);
-    void pm.playPodcast(ep, from, idx => setActiveTurn(idx), () => setActiveTurn(null));
+    void pm.playPodcast(
+      ep,
+      from,
+      idx => setActiveTurn(idx),
+      () => { setActiveTurn(null); setPausedAtTurn(null); },
+      msg => setPlayErr(msg),
+    );
   };
+
+  const togglePlayPause = async () => {
+    const pm = await import("../ai/podcast");
+    if (activeTurn !== null) {
+      pm.pausePodcast();
+      setPausedAtTurn(activeTurn);
+      setActiveTurn(null);
+      return;
+    }
+    await startFrom(pausedAtTurn ?? 0);
+  };
+
+  const toggleCustomMic = async () => {
+    if (mic) { recRef.current?.stop(); recRef.current = null; setMic(false); return; }
+    const voice = await import("../ai/voice");
+    const mode = await voice.voiceMode(navigator.language || "en");
+    if (mode.kind === "none") { toast(voice.voiceError("service-not-allowed")); return; }
+    if (mode.kind === "local" && mode.install) await voice.installVoice(navigator.language || "en");
+    const base = customPrompt.trim();
+    setMic(true);
+    recRef.current = voice.listen(navigator.language || "en", mode, {
+      text: txt => setCustomPrompt(base ? `${base} ${txt}` : txt),
+      end: () => { recRef.current = null; setMic(false); },
+    });
+  };
+
+  const curIdx = activeTurn ?? pausedAtTurn ?? 0;
+  const estMin = ep ? Math.max(1, Math.round(ep.turns.reduce((n, tr) => n + tr.text.trim().split(/\s+/).length, 0) / 145)) : 0;
 
   return (
     <div class="cardview">
@@ -341,47 +393,71 @@ function BookPodcastView(p: { book: BookInfo }) {
       <div class="row" style="margin:0 0 8px;flex-wrap:wrap">
         <button type="button" class={`chip small ${style === "solo" ? "on" : ""}`} onClick={() => setStyle("solo")}>{t("podcast.styleSolo")}</button>
         <button type="button" class={`chip small ${style === "duo" ? "on" : ""}`} onClick={() => setStyle("duo")}>{t("podcast.styleDuo")}</button>
-        <button type="button" class={`chip small ${depth === "concise" ? "on" : ""}`} onClick={() => setDepth("concise")}>{t("podcast.depthConcise")}</button>
-        <button type="button" class={`chip small ${depth === "deep" ? "on" : ""}`} onClick={() => setDepth("deep")}>{t("podcast.depthDeep")}</button>
+      </div>
+      <div class="row" style="margin:0 0 8px;flex-wrap:wrap">
+        <button type="button" class={`chip small ${duration === "short" ? "on" : ""}`} onClick={() => setDuration("short")}>~3 min</button>
+        <button type="button" class={`chip small ${duration === "medium" ? "on" : ""}`} onClick={() => setDuration("medium")}>~6 min</button>
+        <button type="button" class={`chip small ${duration === "long" ? "on" : ""}`} onClick={() => setDuration("long")}>~12 min</button>
       </div>
       <div class="row" style="margin:0 0 8px;flex-wrap:wrap">
         <button type="button" class={`chip small ${tone === "analytical" ? "on" : ""}`} onClick={() => setTone("analytical")}>{t("podcast.toneAnalytical")}</button>
         <button type="button" class={`chip small ${tone === "conversational" ? "on" : ""}`} onClick={() => setTone("conversational")}>{t("podcast.toneConversational")}</button>
         <button type="button" class={`chip small ${tone === "narrative" ? "on" : ""}`} onClick={() => setTone("narrative")}>{t("podcast.toneNarrative")}</button>
       </div>
-      <div class="row" style="margin:0 0 12px;gap:8px;flex-wrap:wrap">
+      <div class="row" style="margin:0 0 12px;gap:6px;flex-wrap:wrap">
         <input
           type="text"
-          style="flex:1 1 200px;min-width:0;padding:7px 10px;border:1px solid var(--line);border-radius:8px;background:var(--paper);color:var(--ink);font:inherit;font-size:13px"
+          style="flex:1 1 180px;min-width:0;padding:7px 10px;border:1px solid var(--line);border-radius:8px;background:var(--paper);color:var(--ink);font:inherit;font-size:13px"
           placeholder={t("podcast.customPlaceholder")}
           aria-label={t("podcast.customLabel")}
           value={customPrompt}
           onInput={e => setCustomPrompt((e.target as HTMLInputElement).value)}
         />
+        <button type="button" class={`chip small ${mic ? "on" : ""}`} aria-label={t("chat.dictate")} onClick={() => void toggleCustomMic()}>{mic ? "⏹" : "🎙"}</button>
         <button type="button" class="btn small" disabled={busyState.endsWith("…")} onClick={() => void make()}>{ep ? t("podcast.regenerate") : `🎙️ ${t("podcast.generate")}`}</button>
       </div>
       {busyState && <p class={busyState.endsWith("…") ? "muted thinking" : "err"} role="status">{busyState}</p>}
       {ep && (
-        <>
-          <h3>{ep.title}</h3>
-          <div class="row ans-tools" style="margin-bottom:10px">
-            <button type="button" class="btn small" onClick={() => void togglePlay(0)}>{activeTurn !== null ? `⏹ ${t("voice.stop")}` : `▶ ${t("podcast.play")}`}</button>
+        <div class="pod-player" style="border:1px solid var(--line);border-radius:14px;padding:14px;margin-top:8px;background:color-mix(in srgb, var(--ink) 3%, var(--paper))">
+          <div style="margin-bottom:10px">
+            <b style="display:block;font-size:15px">{ep.title}</b>
+            <span class="muted small">~{estMin} min · {ep.turns.length} segments · {ep.style === "duo" ? "Alex & Maya" : "Solo"}</span>
+          </div>
+          <div style="height:4px;background:var(--line);border-radius:99px;overflow:hidden;margin-bottom:10px">
+            <div style={`height:100%;background:var(--accent);width:${Math.round(((curIdx + (activeTurn !== null ? 1 : 0)) / Math.max(1, ep.turns.length)) * 100)}%;transition:width .2s`} />
+          </div>
+          <div class="row" style="gap:6px;flex-wrap:wrap;align-items:center">
+            <button type="button" class="btn small" onClick={() => void togglePlayPause()}>
+              {activeTurn !== null ? `⏸ ${t("listen.pause")}` : pausedAtTurn !== null ? `▶ ${t("listen.play")}` : `▶ ${t("podcast.play")}`}
+            </button>
+            <button type="button" class="chip small" disabled={curIdx <= 0} onClick={() => void startFrom(Math.max(0, curIdx - 1))}>⏮</button>
+            <button type="button" class="chip small" disabled={curIdx >= ep.turns.length - 1} onClick={() => void startFrom(Math.min(ep.turns.length - 1, curIdx + 1))}>⏭</button>
             <button type="button" class="chip small" onClick={() => setRate(setSpeakRate(nextRate(rate)))}>{rate}×</button>
+            <span class="grow" />
+            <span class="muted small">{curIdx + 1} / {ep.turns.length}</span>
+          </div>
+          {playErr && <p class="err small" style="margin:8px 0 0">{playErr}</p>}
+          <div class="row" style="margin-top:10px;gap:10px">
+            <button type="button" class="link small" onClick={() => setShowTranscript(s => !s)}>
+              {showTranscript ? "Hide transcript" : "Show transcript"}
+            </button>
             <button type="button" class="link small" onClick={async () => {
               const pm = await import("../ai/podcast");
               await navigator.clipboard?.writeText(pm.podcastTranscript(ep));
               toast(t("reader.copied"));
             }}>{t("podcast.copyScript")}</button>
           </div>
-          <div class="pod-turns">
-            {ep.turns.map((tr, i) => (
-              <div key={i} class={`pod-turn ${activeTurn === i ? "on" : ""}`} onClick={() => void togglePlay(i)}>
-                {ep.style === "duo" && <><b class={tr.speaker === "Alex" ? "spk-a" : "spk-b"}>{tr.speaker}:</b> </>}
-                <span>{tr.text}</span>
-              </div>
-            ))}
-          </div>
-        </>
+          {showTranscript && (
+            <div class="pod-turns" style="margin-top:10px">
+              {ep.turns.map((tr, i) => (
+                <div key={i} class={`pod-turn ${activeTurn === i ? "on" : ""}`} onClick={() => void startFrom(i)}>
+                  {ep.style === "duo" && <><b class={tr.speaker === "Alex" ? "spk-a" : "spk-b"}>{tr.speaker}:</b> </>}
+                  <span>{tr.text}</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
       )}
     </div>
   );

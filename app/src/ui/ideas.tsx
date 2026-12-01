@@ -24,17 +24,29 @@ const REL_LABELS = {
   derived: "ideas.relDerived",
 } as const satisfies Record<SemanticRelation, string>;
 
+const KIND_BADGE: Record<string, string> = {
+  book: "Book",
+  pdf: "PDF",
+  article: "Article",
+  video: "Video",
+  podcast: "Podcast",
+  post: "Post",
+};
+
 export function Ideas() {
   const lib = use(library);
   const [stats, setStats] = useState<Record<string, BookStat> | null>(null);
   const [view, setView] = useState<View>((sessionStorage.getItem("vic:ideas") as View) || "list");
   const [by, setBy] = useState<GroupBy>((localStorage.getItem("vic:ideasby") as GroupBy) || "topic");
+  const [kindFilter, setKindFilter] = useState<string>("all");
   const [q, setQ] = useState("");
   useEffect(() => { books.call<Record<string, BookStat>>("ideas").then(s => { setStats(s); mark("vic:ideas"); }).catch(() => setStats({})); }, [lib.length]);
   useEffect(() => sessionStorage.setItem("vic:ideas", view), [view]);
   useEffect(() => localStorage.setItem("vic:ideasby", by), [by]);
   const all = useMemo(() => ideaBooks(lib, stats ?? {}), [lib, stats]);
-  const found = useMemo(() => search(all, q), [all, q]);
+  const kindsPresent = useMemo(() => [...new Set(all.map(b => b.kind))], [all]);
+  const filteredByKind = useMemo(() => kindFilter === "all" ? all : all.filter(b => b.kind === kindFilter), [all, kindFilter]);
+  const found = useMemo(() => search(filteredByKind, q), [filteredByKind, q]);
 
   return (
     <section class="page ideas">
@@ -48,8 +60,18 @@ export function Ideas() {
           {(["list", "graph"] as View[]).map(v => <button key={v} role="tab" aria-selected={view === v} class={`chip ${view === v ? "on" : ""}`} onClick={() => setView(v)}>{v === "list" ? t("ideas.list") : t("ideas.graph")}</button>)}
         </div>
       </div>
+      {kindsPresent.length > 1 && (
+        <div class="row" style="margin:6px 0 10px;gap:6px;flex-wrap:wrap">
+          <button type="button" class={`chip small ${kindFilter === "all" ? "on" : ""}`} onClick={() => setKindFilter("all")}>All ({all.length})</button>
+          {kindsPresent.map(k => (
+            <button key={k} type="button" class={`chip small ${kindFilter === k ? "on" : ""}`} onClick={() => setKindFilter(k)}>
+              {KIND_BADGE[k] || k} ({all.filter(b => b.kind === k).length})
+            </button>
+          ))}
+        </div>
+      )}
       {!all.length && <p class="muted">{t("ideas.empty")}</p>}
-      {all.length > 0 && stats && (view === "list" ? <VList bs={found} by={by} /> : <GraphView all={all} found={found} q={q} onQuery={setQ} />)}
+      {all.length > 0 && stats && (view === "list" ? <VList bs={found} by={by} /> : <GraphView all={filteredByKind} found={found} q={q} onQuery={setQ} />)}
       {q && !found.length && <p class="muted">{t("ideas.noMatch", { q })}</p>}
     </section>
   );
@@ -356,7 +378,7 @@ function NodeInspector({
       <div class="pick">
         <div class="pick-body">
           <b>{selBook.title}</b>
-          <span class="muted">{selBook.author}{selBook.tags.length ? ` · ${selBook.tags.slice(0, 4).join(", ")}` : ""}</span>
+          <span class="muted">{selBook.kind !== "book" ? `${KIND_BADGE[selBook.kind] || selBook.kind} · ` : ""}{selBook.author}{selBook.tags.length ? ` · ${selBook.tags.slice(0, 4).join(", ")}` : ""}</span>
           {selLinks.length > 0 && (
             <div class="pick-links">
               {selLinks.slice(0, 4).map(l => {

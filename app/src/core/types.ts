@@ -5,6 +5,7 @@ export const PARSER_VERSION = 3; // 3: an author who also has other roles (Stand
 export const SCHEMA_VERSION = 1;
 
 export type SectionKind = "cover" | "front" | "body" | "back" | "notes" | "toc";
+export type ContentKind = "book" | "pdf" | "article" | "video" | "podcast" | "post";
 
 export interface BookMeta {
   id: string;            // first 16 hex chars of the SHA-256 of the original file
@@ -20,6 +21,8 @@ export interface BookMeta {
   start: number;         // section to open first (skips cover, title page, front matter)
   startBlock?: number;
   format?: "pdf";        // absent for EPUB   // block inside it (Gutenberg books start mid-section, after the license header)
+  kind?: ContentKind;    // optional content type (absent defaults to pdf if format==="pdf" else book)
+  sourceUrl?: string;    // clean original URL for web articles, videos, podcasts, or social posts
 }
 
 export interface Section {

@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { extractArticle, articleFromText, buildArticleEpub } from "../src/core/article";
+import { extractArticle, articleFromText, buildArticleEpub, cleanTrackingUrl, formatPodcastShowNotes, parseTranscriptToHtml, fetchArticleEpub } from "../src/core/article";
 import { parseEpubSync } from "../src/core/epub";
 
 describe("Substack and web article offline EPUB importer", () => {
@@ -63,5 +63,44 @@ Moving fast without quality creates rework. Moving slowly in the name of perfect
     expect(parsed.doc.meta.title).toBe("Speed and Quality");
     expect(parsed.doc.meta.author).toBe("Brad Jacobs");
     expect(parsed.doc.stats.words).toBeGreaterThan(20);
+  });
+
+  it("strips tracking params, cleans Spotify podcast show notes, parses speaker transcripts, and preserves content kind", async () => {
+    expect(cleanTrackingUrl("https://open.spotify.com/episode/2NQjkLQl?si=abc&utm_source=native-share-menu&sci=xyz"))
+      .toBe("https://open.spotify.com/episode/2NQjkLQl");
+
+    const rawNotes = `Shopify CEO Tobi Lutke joins Shane Parrish to discuss AI agents and judgment.
+----- Chapters: () Introduction () The Case for Skeuomorphism () River Internal AI
+----- Thank you to the sponsors for this episode: +Applovin +LMNT
+More episodes like this: HomeSearchYour Library`;
+    const { summaryHtml, chaptersHtml } = formatPodcastShowNotes(rawNotes);
+    expect(summaryHtml).toContain("Tobi Lutke joins Shane Parrish");
+    expect(summaryHtml).not.toMatch(/Applovin|LMNT|More episodes like this|HomeSearch/i);
+    expect(chaptersHtml).toContain("The Case for Skeuomorphism");
+    expect(chaptersHtml).toContain("River Internal AI");
+
+    const vtt = `WEBVTT\n\n00:00:01.000 --> 00:00:04.000\nShane Parrish: Welcome to the show.\n\n00:00:04.500 --> 00:00:08.000\nTobi Lutke: Great to be here talking about taste and judgment.`;
+    const trHtml = parseTranscriptToHtml(vtt);
+    expect(trHtml).toContain("<strong>Shane Parrish:</strong> Welcome to the show.");
+    expect(trHtml).toContain("<strong>Tobi Lutke:</strong> Great to be here");
+
+    const res = await fetchArticleEpub(
+      "https://open.spotify.com/episode/2NQjkLQl?si=abc&utm_source=native-share-menu",
+      async (u) => {
+        if (u.includes("oembed")) return JSON.stringify({ title: "Tobi Lutke: The Skills AI Makes More Valuable" });
+        if (u.includes("open.spotify.com/episode/")) {
+          return `<html><head><meta property="og:title" content="Tobi Lutke: The Skills AI Makes More Valuable"/><meta property="og:description" content="Listen to this episode from The Knowledge Project on Spotify. ${rawNotes.replace(/"/g, "'")}"/></head><body></body></html>`;
+        }
+        if (u.includes("itunes.apple.com")) return JSON.stringify({ results: [] });
+        return "";
+      },
+    );
+    expect(res.sourceKind).toBe("podcast");
+    const parsed = parseEpubSync(res.bytes, "9988776655443322", Date.now());
+    expect(parsed.doc.meta.kind).toBe("podcast");
+    expect(parsed.doc.meta.author).toBe("The Knowledge Project");
+    expect(parsed.doc.meta.sourceUrl).toBe("https://open.spotify.com/episode/2NQjkLQl");
+    expect(parsed.doc.sections[0].html).toContain("Spotify · Open original");
+    expect(parsed.doc.sections[0].html).not.toContain("utm_source");
   });
 });

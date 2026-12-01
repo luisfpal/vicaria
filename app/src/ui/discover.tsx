@@ -10,28 +10,21 @@ const OL = "https://openlibrary.org/search.json";
 
 const isNative = () => typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
-const CLASSICS: Item[] = [
+const SUGGESTED_READINGS: Item[] = [
   { src: "se", key: "marcus-aurelius/meditations/george-long", title: "Meditations", author: "Marcus Aurelius", img: `${SE}/ebooks/marcus-aurelius/meditations/george-long/downloads/cover-thumbnail.jpg` },
   { src: "se", key: "seneca/moral-letters-to-lucilius/richard-m-gummere", title: "Moral Letters to Lucilius", author: "Seneca", img: `${SE}/ebooks/seneca/moral-letters-to-lucilius/richard-m-gummere/downloads/cover-thumbnail.jpg` },
   { src: "se", key: "epictetus/discourses/george-long", title: "Discourses", author: "Epictetus", img: `${SE}/ebooks/epictetus/discourses/george-long/downloads/cover-thumbnail.jpg` },
+  { src: "se", key: "aristotle/nicomachean-ethics/f-h-peters", title: "Nicomachean Ethics", author: "Aristotle", img: `${SE}/ebooks/aristotle/nicomachean-ethics/f-h-peters/downloads/cover-thumbnail.jpg` },
   { src: "se", key: "niccolo-machiavelli/the-prince/w-k-marriott", title: "The Prince", author: "Niccolò Machiavelli", img: `${SE}/ebooks/niccolo-machiavelli/the-prince/w-k-marriott/downloads/cover-thumbnail.jpg` },
   { src: "se", key: "adam-smith/the-wealth-of-nations", title: "The Wealth of Nations", author: "Adam Smith", img: `${SE}/ebooks/adam-smith/the-wealth-of-nations/downloads/cover-thumbnail.jpg` },
+  { src: "se", key: "charles-darwin/the-origin-of-species", title: "On the Origin of Species", author: "Charles Darwin", img: `${SE}/ebooks/charles-darwin/the-origin-of-species/downloads/cover-thumbnail.jpg` },
+  { src: "se", key: "benjamin-franklin/the-autobiography-of-benjamin-franklin", title: "The Autobiography of Benjamin Franklin", author: "Benjamin Franklin", img: `${SE}/ebooks/benjamin-franklin/the-autobiography-of-benjamin-franklin/downloads/cover-thumbnail.jpg` },
   { src: "se", key: "laozi/tao-te-ching/james-legge", title: "Tao Te Ching", author: "Laozi", img: `${SE}/ebooks/laozi/tao-te-ching/james-legge/downloads/cover-thumbnail.jpg` },
   { src: "se", key: "sun-tzu/the-art-of-war/lionel-giles", title: "The Art of War", author: "Sun Tzu", img: `${SE}/ebooks/sun-tzu/the-art-of-war/lionel-giles/downloads/cover-thumbnail.jpg` },
+  { src: "se", key: "fyodor-dostoevsky/crime-and-punishment/constance-garnett", title: "Crime and Punishment", author: "Fyodor Dostoevsky", img: `${SE}/ebooks/fyodor-dostoevsky/crime-and-punishment/constance-garnett/downloads/cover-thumbnail.jpg` },
   { src: "se", key: "hermann-hesse/siddhartha/various-translators", title: "Siddhartha", author: "Hermann Hesse", img: `${SE}/ebooks/hermann-hesse/siddhartha/various-translators/downloads/cover-thumbnail.jpg` },
   { src: "se", key: "homer/the-odyssey/william-cullen-bryant", title: "The Odyssey", author: "Homer", img: `${SE}/ebooks/homer/the-odyssey/william-cullen-bryant/downloads/cover-thumbnail.jpg` },
   { src: "se", key: "jane-austen/pride-and-prejudice", title: "Pride and Prejudice", author: "Jane Austen", img: `${SE}/ebooks/jane-austen/pride-and-prejudice/downloads/cover-thumbnail.jpg` },
-  { src: "se", key: "mary-shelley/frankenstein", title: "Frankenstein", author: "Mary Shelley", img: `${SE}/ebooks/mary-shelley/frankenstein/downloads/cover-thumbnail.jpg` },
-];
-
-// Officially free or author-published modern works: linked directly to their authorized publisher/author sites.
-interface ModernPick { title: string; author: string; url: string; license: "free" | "official"; note: string }
-const MODERN_PICKS: ModernPick[] = [
-  { title: "Make Something Wonderful", author: "Steve Jobs Archive", url: "https://book.stevejobsarchive.com/", license: "free", note: "Free official edition (EPUB & web)" },
-  { title: "The Almanack of Naval Ravikant", author: "Eric Jorgenson", url: "https://www.navalmanack.com/", license: "free", note: "Free official PDF & EPUB from author" },
-  { title: "The Anthology of Balaji", author: "Eric Jorgenson", url: "https://balajianthology.com/", license: "free", note: "Free official edition from author" },
-  { title: "The Book of Elon", author: "Eric Jorgenson", url: "https://www.ejorgenson.com/", license: "official", note: "Official author site" },
-  { title: "Crafting Interpreters", author: "Robert Nystrom", url: "https://craftinginterpreters.com/", license: "free", note: "Free official web edition" },
 ];
 type Item = { src: "se" | "pg" | "ol"; key: string; title: string; author: string; img: string | null };
 
@@ -336,19 +329,8 @@ export function Discover() {
       <ArticleCard />
       {se === null ? (
         <>
-          <h3 class="src">{t("discover.modernHeading")}</h3>
-          <div class="dgrid">
-            {MODERN_PICKS.map(m => (
-              <div key={m.url} class="dcard">
-                <Cover id={m.title} title={m.title} author={m.author} cover={null} />
-                <b>{m.title}</b>
-                <small class="muted">{m.author} · {m.note}</small>
-                <a class="btn ghost small" href={m.url} target="_blank" rel="noopener">{m.license === "free" ? t("discover.getFreeOfficial") : t("discover.visitOfficial")}</a>
-              </div>
-            ))}
-          </div>
-          <h3 class="src">{t("discover.startWithClassic")}</h3>
-          <div class="dgrid">{CLASSICS.map(item => <Card key={`${item.src}:${item.key}`} x={item} />)}</div>
+          <h3 class="src">{t("discover.suggestedReadings")}</h3>
+          <div class="dgrid">{SUGGESTED_READINGS.map(item => <Card key={`${item.src}:${item.key}`} x={item} />)}</div>
         </>
       ) : (
         <>

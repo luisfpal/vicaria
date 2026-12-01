@@ -2,6 +2,15 @@
 
 Notable changes for readers and contributors. Newest first. Versions follow `app/package.json`.
 
+## 1.3.0 (2026-12-01)
+
+- **Fixed Android sharing from Brave, YouTube, and Spotify.** Prioritized shared URLs in `EXTRA_TEXT` over attached browser preview thumbnails in `EXTRA_STREAM`, fixing the `Unsupported file: ...png` error when sharing YouTube videos or articles from Brave.
+- **Unified multi-type content ingestion & clean source attribution.** Added dedicated Spotify podcast parsing (oEmbed, sponsor/sidebar stripping, structured topic chapters, and best-effort RSS `<podcast:transcript>` speaker parsing), YouTube caption/description fallback, tracking-parameter stripping, clean platform attribution links, and explicit content types (`book`, `pdf`, `article`, `video`, `podcast`, `post`) across Library and Ideas.
+- **Natural TTS cadence, Lesson audio controls & voice everywhere.** Added natural breathing pauses between headings, paragraphs, and sentences in both Book reading aloud and Lessons; added a visible Play/Pause/Resume/Speed/Progress bar to Lessons; and added voice dictation to Lesson follow-up chat and Book Podcast custom direction.
+- **Audio-first Book Podcasts with duration customization & real Android playback.** Upgraded `playPodcast` to use on-device Studio TTS (`speakNativeTts` + pre-synthesized gapless WAV audio with distinct M1/F1 voices in two-host mode) instead of broken WebView `speechSynthesis`; redesigned the podcast player as an audio-first card with Play/Pause/Resume, segment skip, speed, collapsible transcript, `~3 min` / `~6 min` / `~12 min` duration presets, and default settings in Settings > Book podcasts.
+- **Unified Discover Suggested Readings & Highlights to Thoughts.** Merged Discover into one **Suggested Readings** collection of 14 verified, directly importable EPUBs (removed Frankenstein and external-only redirects), and added one-tap **Save as thought** on any highlight with source links back to the book.
+- **Settings audit.** Removed the non-functional browser-only "Ask to keep my library" button and browser-eviction notice in favor of clean local storage status and Book podcast defaults.
+
 ## 1.2.9 (2026-12-01)
 
 - **EPUB image integrity & vector preservation.** Added magic-byte MIME sniffing, case-insensitive and percent-decoded relative path resolution, inline `data:image` support, and sanitized inline `<svg>` vector diagram preservation, backed by SHA-256 byte-for-byte image integrity tests.

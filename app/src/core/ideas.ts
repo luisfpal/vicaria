@@ -3,9 +3,10 @@
 // Everything here is pure; the worker folds the marks and the page draws.
 import type { Mark } from "./marks";
 import type { LibraryBook } from "./read";
+import type { ContentKind } from "./types";
 
 export interface BookStat { n: number; tags: string[] } // marks in the book; tags by how often they are used, most first
-export interface IdeaBook { id: string; title: string; author: string; words: number; marks: number; tags: string[]; topic: string; key: string }
+export interface IdeaBook { id: string; title: string; author: string; words: number; marks: number; tags: string[]; topic: string; key: string; kind: ContentKind; sourceUrl?: string }
 export const NO_TOPIC = "No topic yet";
 const TAGS_KEPT = 12;
 
@@ -53,6 +54,7 @@ export function ideaBooks(lib: LibraryBook[], stats: Record<string, BookStat>): 
     const userTags = s?.tags ?? [];
     const auto = userTags.length ? [] : inferredConcepts(b.title, b.author);
     const allTags = userTags.length ? userTags : auto;
+    const kind: ContentKind = b.kind ?? (b.format === "pdf" ? "pdf" : "book");
     return {
       id: b.id,
       title: b.title,
@@ -61,7 +63,9 @@ export function ideaBooks(lib: LibraryBook[], stats: Record<string, BookStat>): 
       marks: s?.n ?? 0,
       tags: allTags,
       topic: userTags[0] ?? auto[0] ?? NO_TOPIC,
-      key: fold(`${b.title} ${b.author} ${allTags.join(" ")}`),
+      key: fold(`${b.title} ${b.author} ${allTags.join(" ")} ${kind}`),
+      kind,
+      ...(b.sourceUrl ? { sourceUrl: b.sourceUrl } : {}),
     };
   });
 }

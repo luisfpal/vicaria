@@ -19,10 +19,10 @@ import { t, tparts, lang, setLang, LANGS, type Lang } from "../core/i18n";
 const save = (blob: Blob, name: string) => { const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); };
 const mb = (n: number) => (n / 1e6).toFixed(n > 1e8 ? 0 : 1) + " MB";
 
-type SettingsSub = "skills" | "wiser" | "models" | "appearance" | null;
+type SettingsSub = "skills" | "wiser" | "podcast" | "models" | "appearance" | null;
 const hashSub = (): SettingsSub => {
   const h = location.hash.slice(1);
-  return h === "skills" || h === "wiser" || h === "models" || h === "appearance" ? h : null;
+  return h === "skills" || h === "wiser" || h === "podcast" || h === "models" || h === "appearance" ? h : null;
 };
 
 export function Settings() {
@@ -30,10 +30,8 @@ export function Settings() {
   const pr = use(prefs);
   const [sub, setSub] = useState<SettingsSub>(() => hashSub());
   const [est, setEst] = useState<{ usage?: number; quota?: number } | null>(null);
-  const [persisted, setPersisted] = useState<boolean | null>(null);
   useEffect(() => {
     navigator.storage?.estimate?.().then(setEst).catch(() => {});
-    navigator.storage?.persisted?.().then(setPersisted).catch(() => {});
   }, [bs.length]);
   useEffect(() => {
     const syncHash = () => setSub(hashSub());
@@ -66,6 +64,7 @@ export function Settings() {
         </div>
         {sub === "skills" && <div class="setcard"><SkillsSettings /></div>}
         {sub === "wiser" && <div class="setcard"><WiserSettings /></div>}
+        {sub === "podcast" && <div class="setcard"><PodcastSettings /></div>}
         {sub === "models" && <div class="setcard"><OnDevice /></div>}
         {sub === "appearance" && (
           <div class="setcard">
@@ -95,9 +94,7 @@ export function Settings() {
           </select>
         </label>
         <h2>{t("settings.libraryHeading")}</h2>
-        <p>{est?.usage != null ? t("settings.libraryUsed", { n: bs.length, size: mb(est.usage) }) : t("settings.library", { n: bs.length })}{" "}
-          {persisted === true ? t("settings.kept") : persisted === false ? t("settings.mayClear") : ""}</p>
-        {persisted === false && <button class="btn ghost" onClick={async () => setPersisted(await navigator.storage.persist())}>{t("settings.askKeep")}</button>}
+        <p>{est?.usage != null ? t("settings.libraryUsed", { n: bs.length, size: mb(est.usage) }) : t("settings.library", { n: bs.length })}</p>
       </div>
       <div class="setcard"><Devices /></div>
       <div class="setcard"><AiKey /></div>
@@ -108,6 +105,10 @@ export function Settings() {
         </button>
         <button type="button" class="setnav-row" onClick={() => openSub("wiser")}>
           <span class="tx"><b>{t("wiser.set.heading")}</b><small class="muted">{t("settings.navWiserDesc")}</small></span>
+          <span class="chev" aria-hidden="true">›</span>
+        </button>
+        <button type="button" class="setnav-row" onClick={() => openSub("podcast")}>
+          <span class="tx"><b>{t("settings.podcastHeading")}</b><small class="muted">{t("settings.podcastDesc")}</small></span>
           <span class="chev" aria-hidden="true">›</span>
         </button>
         <button type="button" class="setnav-row" onClick={() => openSub("models")}>
@@ -439,6 +440,47 @@ function SkillsSettings() {
           <button type="button" class="link" onClick={() => setList(resetExampleSkills(lang))}>{t("skills.restoreExamples")}</button>
         </div>
       </form>
+    </div>
+  );
+}
+
+function PodcastSettings() {
+  const read = () => {
+    try {
+      const r = JSON.parse(localStorage.getItem("vic:pod:prefs") || "{}") as { style?: string; tone?: string; duration?: string };
+      return {
+        style: (r.style === "duo" ? "duo" : "solo") as "solo" | "duo",
+        tone: (r.tone === "conversational" || r.tone === "narrative" ? r.tone : "analytical") as "analytical" | "conversational" | "narrative",
+        duration: (r.duration === "short" || r.duration === "long" ? r.duration : "medium") as "short" | "medium" | "long",
+      };
+    } catch { return { style: "solo" as const, tone: "analytical" as const, duration: "medium" as const }; }
+  };
+  const [p, setP] = useState(read);
+  const save = (next: typeof p) => {
+    setP(next);
+    try { localStorage.setItem("vic:pod:prefs", JSON.stringify(next)); } catch { /* ignore */ }
+  };
+  return (
+    <div>
+      <h2>{t("settings.podcastHeading")}</h2>
+      <p class="muted small">{t("settings.podcastDesc")}</p>
+      <p class="small" style="margin:12px 0 6px"><b>Format</b></p>
+      <div class="row" style="gap:6px;flex-wrap:wrap">
+        <button type="button" class={`chip small ${p.style === "solo" ? "on" : ""}`} onClick={() => save({ ...p, style: "solo" })}>{t("podcast.styleSolo")}</button>
+        <button type="button" class={`chip small ${p.style === "duo" ? "on" : ""}`} onClick={() => save({ ...p, style: "duo" })}>{t("podcast.styleDuo")}</button>
+      </div>
+      <p class="small" style="margin:12px 0 6px"><b>Duration</b></p>
+      <div class="row" style="gap:6px;flex-wrap:wrap">
+        <button type="button" class={`chip small ${p.duration === "short" ? "on" : ""}`} onClick={() => save({ ...p, duration: "short" })}>~3 min</button>
+        <button type="button" class={`chip small ${p.duration === "medium" ? "on" : ""}`} onClick={() => save({ ...p, duration: "medium" })}>~6 min</button>
+        <button type="button" class={`chip small ${p.duration === "long" ? "on" : ""}`} onClick={() => save({ ...p, duration: "long" })}>~12 min</button>
+      </div>
+      <p class="small" style="margin:12px 0 6px"><b>Tone</b></p>
+      <div class="row" style="gap:6px;flex-wrap:wrap">
+        <button type="button" class={`chip small ${p.tone === "analytical" ? "on" : ""}`} onClick={() => save({ ...p, tone: "analytical" })}>{t("podcast.toneAnalytical")}</button>
+        <button type="button" class={`chip small ${p.tone === "conversational" ? "on" : ""}`} onClick={() => save({ ...p, tone: "conversational" })}>{t("podcast.toneConversational")}</button>
+        <button type="button" class={`chip small ${p.tone === "narrative" ? "on" : ""}`} onClick={() => save({ ...p, tone: "narrative" })}>{t("podcast.toneNarrative")}</button>
+      </div>
     </div>
   );
 }

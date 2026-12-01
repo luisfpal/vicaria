@@ -559,6 +559,25 @@ export function Reader({ id }: { id: string }) {
           setEdit(null);
           setPanel("ask");
         } : undefined}
+        onSaveThought={editing.at?.exact ? (noteText) => {
+          void import("../wiser/data").then(async ({ putThought }) => {
+            const now = Date.now();
+            await putThought({
+              id: `hl-${editing.id}`,
+              text: editing.at!.exact,
+              ...(noteText ? { act: noteText } : {}),
+              ...(h?.meta.author ? { by: h.meta.author } : {}),
+              ...(h?.meta.title ? { from: h.meta.title } : {}),
+              ...(editing.tags[0] ? { domain: editing.tags[0] } : {}),
+              book: id,
+              kind: "note",
+              src: "mine",
+              day: new Date(now).toISOString().slice(0, 10),
+              made: now,
+            });
+            toast(t("wiser.nuggetSaved"));
+          });
+        } : undefined}
         onClose={() => setEdit(null)} />}
       {panel && h && sec && (
         <div class="panel" dir="ltr" role="dialog" aria-label={panel}>

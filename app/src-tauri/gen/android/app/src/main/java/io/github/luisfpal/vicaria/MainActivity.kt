@@ -389,21 +389,31 @@ class MainActivity : TauriActivity() {
           @Suppress("DEPRECATION")
           intent.getParcelableExtra(Intent.EXTRA_STREAM)
         }
+        val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)
+          ?: intent.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString()
+        val urlMatch = sharedText?.let { Regex("https?://[^\\s<>\"']+").find(it) }
+        val streamMime = single?.let { contentResolver.getType(it) } ?: intent.type ?: ""
+        val streamName = single?.let { resolveName(it) } ?: ""
+        val streamLooksBook = single != null && (
+          streamMime.contains("epub", ignoreCase = true) ||
+          streamMime.contains("pdf", ignoreCase = true) ||
+          streamName.endsWith(".epub", ignoreCase = true) ||
+          streamName.endsWith(".pdf", ignoreCase = true)
+        )
+        // Browsers (Brave, Chrome) and YouTube attach a preview PNG in EXTRA_STREAM alongside the shared URL in EXTRA_TEXT.
+        // Always prioritize the shared URL unless EXTRA_STREAM is explicitly an EPUB or PDF book file.
+        if (urlMatch != null && !streamLooksBook) {
+          pendingUrls.add(urlMatch.value)
+          notifyIncomingReady()
+          return
+        }
         if (single != null) uris.add(single)
         else intent.clipData?.let { cd ->
           for (i in 0 until cd.itemCount) cd.getItemAt(i).uri?.let { uris.add(it) }
         }
-        // Also support shared URLs from YouTube, X, Substack, or any mobile browser
-        if (uris.isEmpty()) {
-          val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)
-            ?: intent.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString()
-          if (!sharedText.isNullOrBlank()) {
-            val urlMatch = Regex("https?://[^\\s<>\"']+").find(sharedText)
-            if (urlMatch != null) {
-              pendingUrls.add(urlMatch.value)
-              notifyIncomingReady()
-            }
-          }
+        if (uris.isEmpty() && urlMatch != null) {
+          pendingUrls.add(urlMatch.value)
+          notifyIncomingReady()
         }
       }
       Intent.ACTION_SEND_MULTIPLE -> {

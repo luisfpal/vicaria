@@ -23,6 +23,34 @@ export function proseForSpeech(md: string): string {
     .trim();
 }
 
+export interface SpeechSegment {
+  text: string;
+  pauseAfterMs: number;
+}
+
+// Split markdown into natural spoken segments preserving pauses after headings, paragraphs, and sentences.
+export function segmentsForSpeech(md: string): SpeechSegment[] {
+  const cleaned = md
+    .replace(/```[\s\S]*?```/g, "\n\n")
+    .replace(/\$\$[\s\S]*?\$\$/g, "\n\n")
+    .replace(/\r\n/g, "\n");
+  const blocks = cleaned.split(/\n{2,}/).map(b => b.trim()).filter(Boolean);
+  const out: SpeechSegment[] = [];
+  for (const raw of blocks) {
+    const isHeading = /^#{1,6}\s+/.test(raw) || (/^\*\*[^*]{2,80}\*\*[:.]?$/.test(raw));
+    const prose = proseForSpeech(raw);
+    if (!prose) continue;
+    const sents = prose.match(/[^.!?…]+(?:[.!?…]+["”’)]*|$)/g)?.map(s => s.trim()).filter(s => s.length >= 2) || [prose];
+    sents.forEach((s, idx) => {
+      const isLastInBlock = idx === sents.length - 1;
+      const pauseAfterMs = isHeading ? 580 : isLastInBlock ? 440 : 160;
+      out.push({ text: s, pauseAfterMs });
+    });
+  }
+  if (out.length) out[out.length - 1].pauseAfterMs = 0;
+  return out;
+}
+
 // Incremental sentence splitter for streaming LLM tokens.
 // Emits completed sentences as soon as punctuation arrives so TTS starts speaking within ~1s.
 export class SentenceStream {
@@ -114,21 +142,38 @@ export class VadDetector {
   }
 }
 
-// ---- Playback queue for AI answers & live voice replies ----
+// ---- Playback queue for AI answers, lessons & live voice replies ----
+
+export interface SpeakPlaybackState {
+  active: boolean;
+  paused: boolean;
+  index: number;
+  total: number;
+  rate: number;
+}
 
 let activeToken = 0;
 let speaking = false;
+let paused = false;
+let curSegments: SpeechSegment[] = [];
+let curIndex = 0;
+let curLang = "en";
 let audioEl: HTMLAudioElement | null = null;
 let activeUrl: string | null = null;
 const subs = new Set<() => void>();
 const notify = () => { for (const s of subs) s(); };
 
-export const isSpeaking = () => speaking;
+export const isSpeaking = () => speaking && !paused;
+export const getSpeakState = (): SpeakPlaybackState => ({
+  active: speaking,
+  paused,
+  index: curIndex,
+  total: curSegments.length,
+  rate: getSpeakRate(),
+});
 export function onSpeakChange(f: () => void) { subs.add(f); return () => subs.delete(f); }
 
-export function stopSpeaking(): void {
-  activeToken++;
-  speaking = false;
+function haltAudio() {
   if (audioEl) {
     audioEl.onended = null;
     audioEl.onerror = null;
@@ -138,7 +183,53 @@ export function stopSpeaking(): void {
   if (typeof speechSynthesis !== "undefined") {
     try { speechSynthesis.cancel(); } catch { /* ignore */ }
   }
+}
+
+export function stopSpeaking(): void {
+  activeToken++;
+  speaking = false;
+  paused = false;
+  curSegments = [];
+  curIndex = 0;
+  haltAudio();
   notify();
+}
+
+export function pauseSpeaking(): void {
+  if (!speaking || paused) return;
+  activeToken++;
+  paused = true;
+  haltAudio();
+  notify();
+}
+
+async function runSegmentsFrom(startIdx: number, lang: string, my: number): Promise<void> {
+  for (let i = startIdx; i < curSegments.length; i++) {
+    if (my !== activeToken) return;
+    curIndex = i;
+    notify();
+    const seg = curSegments[i];
+    await playOneSentence(seg.text, lang, my);
+    if (my !== activeToken) return;
+    if (seg.pauseAfterMs > 0) {
+      const scaled = Math.round(seg.pauseAfterMs / Math.max(0.75, Math.min(1.5, getSpeakRate())));
+      await new Promise(r => setTimeout(r, scaled));
+    }
+  }
+  if (my === activeToken) {
+    speaking = false;
+    paused = false;
+    curIndex = 0;
+    notify();
+  }
+}
+
+export function resumeSpeaking(): void {
+  if (!speaking || !paused || !curSegments.length) return;
+  paused = false;
+  const my = ++activeToken;
+  notify();
+  void runSegmentsFrom(curIndex, curLang, my);
 }
 
 export const SPEAK_RATES = [0.8, 0.9, 1.0, 1.15, 1.25, 1.5] as const;
@@ -256,11 +347,19 @@ export function createSpeechStream(lang: string): SpeechQueue {
   };
 }
 
-// Speak a completed markdown text block (reply, chapter card, or Wiser lesson).
+// Speak a completed markdown text block (reply, chapter card, or Wiser lesson) with natural pauses and pause/resume.
 export function speakMarkdown(md: string, lang: string): Promise<void> {
-  const q = createSpeechStream(lang);
-  q.pushDelta(md + "\n\n");
-  return q.finish();
+  stopSpeaking();
+  const segs = segmentsForSpeech(md);
+  if (!segs.length) return Promise.resolve();
+  const my = ++activeToken;
+  speaking = true;
+  paused = false;
+  curSegments = segs;
+  curIndex = 0;
+  curLang = lang || "en";
+  notify();
+  return runSegmentsFrom(0, curLang, my);
 }
 
 // Hands-free microphone capture with live RMS level callback and automatic silence-end detection.

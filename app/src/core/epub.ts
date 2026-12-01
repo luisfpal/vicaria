@@ -565,9 +565,20 @@ export function parseEpubSync(bytes: Uint8Array, hash: string, addedAt: number):
   const css = Object.keys(files).filter(k => k.endsWith(".css")).map(k => strFromU8(files[k])).join("\n");
   const vertical = /writing-mode\s*:\s*vertical-(rl|lr)/i.test(css) && /^(ja|zh|ko)/.test(language);
 
+  const rawKind = metaTags.find(m => m.attribs.property === "vicaria:kind");
+  const kindVal = rawKind ? text(rawKind).toLowerCase() : "";
+  const validKinds = new Set(["book", "pdf", "article", "video", "podcast", "post"]);
+  const kind = validKinds.has(kindVal) ? (kindVal as BookMeta["kind"]) : undefined;
+  const rawSource = metaTags.find(m => m.attribs.property === "vicaria:source");
+  const sourceVal = rawSource ? text(rawSource).trim() : "";
+  const sourceUrl = /^https?:\/\//i.test(sourceVal) ? sourceVal.slice(0, 500) : undefined;
+
   const meta: BookMeta = {
     id: hash.slice(0, 16), sha256: hash, title: title.slice(0, 300), author: (authors[0] ? authors.join(", ") : "").slice(0, 300),
-    language, dir: rtl ? "rtl" : "ltr", vertical, cover, size: bytes.length, addedAt, start, ...(startBlock ? { startBlock } : {}),
+    language, dir: rtl ? "rtl" : "ltr", vertical, cover, size: bytes.length, addedAt, start,
+    ...(startBlock ? { startBlock } : {}),
+    ...(kind ? { kind } : {}),
+    ...(sourceUrl ? { sourceUrl } : {}),
   };
   const images: Record<string, Uint8Array> = {};
   const maybeCleanImg = (p: string, raw: Uint8Array) => (/svg/i.test(ctx.images[p] || "") || /\.svg$/i.test(p)) ? sanitizeSvgBytes(raw) : raw;

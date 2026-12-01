@@ -23,7 +23,7 @@ import {
 import { toast } from "./state";
 import { t } from "../core/i18n";
 
-export interface Utt { block: number; text: string; nodes: { node: Text; at: number }[]; start: number; end: number }
+export interface Utt { block: number; text: string; nodes: { node: Text; at: number }[]; start: number; end: number; heading?: boolean }
 export interface ListenState { on: boolean; playing: boolean; engine: "system" | "neural" | "none"; rate: number; block: number; voice: string }
 type Meta = { bookId?: string; section?: number; title: string; author: string; chapter: string; lang: string; cover?: string };
 interface NativeMediaBridge { update(title: string, chapter: string, playing: boolean): void; stop(): void }
@@ -81,7 +81,8 @@ export function utterances(el: HTMLElement, fromBlock: number, lang: string): Ut
       const p = n.parentElement; if (p?.closest("a.nref, sup.nref, .katex-mathml, script, style, rt")) continue;
       nodes.push({ node: n, at: text.length }); text += n.data;
     }
-    for (const s of sentences(text, lang)) out.push({ block, text: s.text, nodes, start: s.start, end: s.end });
+    const heading = /^H[1-6]$/.test(b.tagName);
+    for (const s of sentences(text, lang)) out.push({ block, text: s.text, nodes, start: s.start, end: s.end, heading });
   }
   return out;
 }
@@ -103,7 +104,7 @@ const synth = () => (typeof speechSynthesis !== "undefined" ? speechSynthesis : 
 function systemVoice(lang: string): SpeechSynthesisVoice | null { const s = synth(); return s ? rankVoices(s.getVoices(), lang)[0] ?? null : null; }
 
 let list: Utt[] = [], i = 0, meta: Meta = { title: "", author: "", chapter: "", lang: "en" };
-let onEnd: (() => void) | null = null, token = 0, userScrolled = 0, pausedAt = 0;
+let onEnd: (() => void) | null = null, token = 0, userScrolled = 0, pausedAt = 0, pauseTimer = 0;
 let audioEl: HTMLAudioElement | null = null, activeUrl: string | null = null;
 let ctx: AudioContext | null = null, source: AudioBufferSourceNode | null = null;
 const ahead = new Map<number, Promise<PcmChunk | null>>();
@@ -223,7 +224,19 @@ async function play(k: number) {
   const useNeural = neuralReady(meta.lang);
   listen.engine = useNeural ? "neural" : synth() ? "system" : "none"; listen.playing = true; emit();
   media();
-  const next = () => { if (my === token && listen.playing) void play(i + 1); };
+  const next = () => {
+    if (my !== token || !listen.playing) return;
+    const nxt = list[i + 1];
+    // Natural cadence pauses: longer breath after headings and paragraph breaks, gentle pause between sentences
+    const rawPause = !nxt ? 0 : u.heading ? 620 : nxt.block !== u.block ? 460 : 170;
+    const delay = rawPause ? Math.round(rawPause / Math.max(0.75, Math.min(1.5, listen.rate))) : 0;
+    if (delay > 0) {
+      clearTimeout(pauseTimer);
+      pauseTimer = window.setTimeout(() => { if (my === token && listen.playing) void play(i + 1); }, delay);
+    } else {
+      void play(i + 1);
+    }
+  };
   if (useNeural) {
     const chunk = await neuralChunk(k);
     const prefetch = isNativeTts() ? 3 : 2;
@@ -259,6 +272,8 @@ async function play(k: number) {
 }
 
 function stopSound() {
+  clearTimeout(pauseTimer);
+  pauseTimer = 0;
   if (audioEl) {
     audioEl.onended = null;
     audioEl.onerror = null;

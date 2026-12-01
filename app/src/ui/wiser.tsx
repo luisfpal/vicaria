@@ -322,6 +322,7 @@ function Home({ all }: { all: All }) {
                     {th.domain && <span class="revdom">{th.domain}</span>}
                     <blockquote class="wtext">{th.text}</blockquote>
                     <span class="muted small">{[th.by, th.from].filter(Boolean).join(" · ")}</span>{" "}
+                    {th.book && <><button type="button" class="link small" onClick={() => go(`/book/${th.book}`)}>{t("wiser.reviewOpenBook")}</button>{" "}</>}
                     <button type="button" class="link small" onClick={() => import("./share").then(m => m.openShare({ text: th.text, note: th.act, author: th.by, source: th.from, domain: th.domain }))}>{t("share.button")}</button>{" "}
                     <button class="link danger" onClick={() => putThought({ ...th, gone: true })}>{t("wiser.unsave")}</button>
                   </li>
@@ -349,20 +350,67 @@ function RichText({ text, cls = "answer", lang: lg }: { text: string; cls?: stri
 
 function LessonView({ id, all }: { id: string; all: All }) {
   const l = all.lessons.find(x => x.id === id) ?? all.starter.find(x => x.id === id);
+  const [spk, setSpk] = useState<{ active: boolean; paused: boolean; index: number; total: number; rate: number }>({ active: false, paused: false, index: 0, total: 0, rate: 0.95 });
+  const spModRef = useRef<typeof import("../ai/speak") | null>(null);
+  useEffect(() => {
+    let off = () => {};
+    void import("../ai/speak").then(m => {
+      spModRef.current = m;
+      setSpk(m.getSpeakState());
+      off = m.onSpeakChange(() => setSpk(m.getSpeakState()));
+    });
+    return () => { off(); spModRef.current?.stopSpeaking(); };
+  }, [id]);
+
   if (!l) return <section class="page wiser"><p class="muted">{t("wiser.none")}</p><button class="link" onClick={() => go("/wiser")}>{t("wiser.back")}</button></section>;
   const kept = all.lessons.some(x => x.id === l.id);
+
+  async function toggleLessonAudio() {
+    const sp = spModRef.current ?? await import("../ai/speak");
+    spModRef.current = sp;
+    const st = sp.getSpeakState();
+    if (!st.active) {
+      void sp.speakMarkdown(`# ${l!.title}\n\n${l!.body}`, l!.lang || lang);
+    } else if (st.paused) {
+      sp.resumeSpeaking();
+    } else {
+      sp.pauseSpeaking();
+    }
+  }
+
+  async function cycleLessonRate() {
+    const sp = spModRef.current ?? await import("../ai/speak");
+    spModRef.current = sp;
+    const rates = sp.SPEAK_RATES;
+    const idx = rates.indexOf(spk.rate as typeof rates[number]);
+    const next = rates[(idx + 1) % rates.length] ?? 1.0;
+    sp.setSpeakRate(next);
+    setSpk(s => ({ ...s, rate: next }));
+  }
+
   return (
     <section class="page wiser lesson">
       <p><button class="link" onClick={() => go("/wiser")}>← {t("wiser.back")}</button></p>
       <h1>{l.title}</h1>
       <p class="muted small">{[l.people.length ? t("wiser.people", { list: l.people.join(", ") }) : "", l.models.length ? t("wiser.models", { list: l.models.join(", ") }) : ""].filter(Boolean).join(" · ")}</p>
+
+      <div class="lesson-audio" role="region" aria-label={t("voice.listen")} style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:10px 12px;border:1px solid var(--line);border-radius:12px;margin:12px 0">
+        <button type="button" class="btn small" onClick={() => void toggleLessonAudio()}>
+          {!spk.active ? `▶ ${t("voice.listen")}` : spk.paused ? `▶ ${t("listen.play")}` : `⏸ ${t("listen.pause")}`}
+        </button>
+        <button type="button" class="chip small" aria-label={t("listen.speed")} onClick={() => void cycleLessonRate()}>{spk.rate}×</button>
+        {spk.active && (
+          <>
+            <button type="button" class="chip small" onClick={() => spModRef.current?.stopSpeaking()}>⏹ {t("voice.stop")}</button>
+            <span class="muted small" aria-live="polite">
+              {spk.paused ? t("listen.pause") : t("voice.listen")} · {Math.min(spk.index + 1, Math.max(1, spk.total))} / {Math.max(1, spk.total)}
+            </span>
+          </>
+        )}
+      </div>
+
       <RichText text={l.body} cls="answer lessonbody" lang={l.lang} />
       <div class="row">
-        <button class="btn ghost" onClick={async () => {
-          const sp = await import("../ai/speak");
-          if (sp.isSpeaking()) sp.stopSpeaking();
-          else void sp.speakMarkdown(`${l.title}. ${l.body}`, l.lang || lang);
-        }}>{t("voice.listen")}</button>
         <button type="button" class="btn ghost" onClick={() => import("./share").then(m => m.openShare({ text: l.summary || l.body.slice(0, 320), author: l.people.join(", "), source: l.title, domain: l.topics[0] }))}>{t("share.button")}</button>
         {kept ? <button class={`btn ghost ${l.fav ? "on" : ""}`} aria-pressed={!!l.fav} onClick={() => putLesson({ ...l, fav: !l.fav, made: l.made })}>♥ {l.fav ? t("wiser.unfav") : t("wiser.fav")}</button>
           : <button class="btn ghost" onClick={() => putLesson({ ...l, made: Date.now() })}>{t("wiser.keep")}</button>}
@@ -379,9 +427,49 @@ function LessonChat({ lesson }: { lesson: Lesson }) {
   const [turns, setTurns] = useState<Turn[]>([]);
   const [q, setQ] = useState("");
   const [live, setLive] = useState<string | null>(null);
+  const [mic, setMic] = useState<"idle" | "listening" | "transcribing">("idle");
   const stop = useRef<AbortController | null>(null);
+  const recRef = useRef<{ stop(): void } | null>(null);
+  const whispRef = useRef<{ stop(): Promise<Float32Array> } | null>(null);
   useEffect(() => { loadThread(lesson.id).then(setTurns).catch(() => {}); }, [lesson.id]);
+  useEffect(() => () => { recRef.current?.stop(); }, []);
   if (!ai) return <div class="ask empty"><h2>{t("wiser.chatLabel")}</h2><p class="muted">{t("wiser.chatNoKey")}</p><button class="btn" onClick={() => go("/settings#ai")}>{t("chat.openSettings")}</button></div>;
+
+  async function toggleMic() {
+    if (mic === "listening") {
+      if (recRef.current) { recRef.current.stop(); recRef.current = null; setMic("idle"); return; }
+      if (whispRef.current) {
+        const w = whispRef.current; whispRef.current = null; setMic("transcribing");
+        try {
+          const samples = await w.stop();
+          const { transcribe } = await import("../ai/whisper");
+          const txt = (await transcribe(samples, lesson.lang || lang)).trim();
+          if (txt) setQ(prev => prev ? `${prev.trim()} ${txt}` : txt);
+        } catch { toast(t("chat.somethingWrong")); }
+        finally { setMic("idle"); }
+      }
+      return;
+    }
+    const baseText = q.trim();
+    const voice = await import("../ai/voice");
+    const mode = await voice.voiceMode(lesson.lang || lang || "en");
+    if (mode.kind !== "none") {
+      if (mode.kind === "local" && mode.install) await voice.installVoice(lesson.lang || lang || "en");
+      setMic("listening");
+      recRef.current = voice.listen(lesson.lang || lang || "en", mode, {
+        text: txt => setQ(baseText ? `${baseText} ${txt}` : txt),
+        end: err => { recRef.current = null; setMic("idle"); if (err && err !== "aborted") toast(voice.voiceError(err)); },
+      });
+      return;
+    }
+    const wh = await import("../ai/whisper");
+    if (!wh.canRecord()) { toast(t("chat.somethingWrong")); return; }
+    try {
+      whispRef.current = await wh.record();
+      setMic("listening");
+    } catch { setMic("idle"); }
+  }
+
   async function send() {
     const text = q.trim(); if (!text || live !== null || !ai) return;
     const done = busy("ask"), ac = new AbortController(); stop.current = ac;
@@ -409,6 +497,9 @@ function LessonChat({ lesson }: { lesson: Lesson }) {
         <textarea rows={2} value={q} placeholder={t("wiser.chatPlaceholder")} aria-label={t("wiser.chatLabel")} onInput={e => setQ((e.target as HTMLTextAreaElement).value)}
           onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } }} />
         <div class="row">
+          <button type="button" class={`chip small ${mic !== "idle" ? "on" : ""}`} disabled={mic === "transcribing" || live !== null} aria-label={t("chat.dictate")} onClick={() => void toggleMic()}>
+            {mic === "listening" ? `⏹ ${t("voice.stop")}` : mic === "transcribing" ? "…" : `🎙 ${t("chat.dictate")}`}
+          </button>
           <span class="grow" />
           {turns.length > 0 && live === null && <button type="button" class="link" onClick={async () => { setTurns([]); await saveThread(lesson.id, []); }}>{t("wiser.clearChat")}</button>}
           {live !== null ? <button type="button" class="btn ghost" onClick={() => stop.current?.abort()}>{t("chat.stop")}</button> : <button class="btn" disabled={!q.trim()}>{t("wiser.ask")}</button>}
