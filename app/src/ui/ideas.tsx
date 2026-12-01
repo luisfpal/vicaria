@@ -128,12 +128,35 @@ function GraphView({ all, found, q, onQuery }: { all: IdeaBook[]; found: IdeaBoo
     return () => { dead = true; h.current?.destroy(); h.current = null; };
   }, [sig]);
 
-  // Resize WebGL canvas cleanly when toggling expanded full-screen mode
+  // Resize WebGL canvas cleanly when toggling expanded full-screen mode, lock body scroll,
+  // and let hardware/browser Back or Escape exit full-screen without leaving Ideas.
+  const closeExpanded = () => {
+    if (history.state?.vicGraphFs) history.back();
+    else setExpanded(false);
+  };
   useEffect(() => {
-    const id = requestAnimationFrame(() => h.current?.resize());
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape" && expanded) setExpanded(false); };
-    if (expanded) addEventListener("keydown", onKey);
-    return () => { cancelAnimationFrame(id); removeEventListener("keydown", onKey); };
+    const raf1 = requestAnimationFrame(() => h.current?.resize());
+    const raf2 = window.setTimeout(() => h.current?.resize(), 120);
+    const onResize = () => h.current?.resize();
+    if (expanded) {
+      document.body.style.overflow = "hidden";
+      if (!history.state?.vicGraphFs) history.pushState({ ...(history.state || {}), vicGraphFs: true }, "", location.href);
+      const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") closeExpanded(); };
+      const onPop = () => setExpanded(false);
+      addEventListener("keydown", onKey);
+      addEventListener("popstate", onPop);
+      addEventListener("resize", onResize);
+      addEventListener("orientationchange", onResize);
+      return () => {
+        cancelAnimationFrame(raf1); clearTimeout(raf2);
+        document.body.style.overflow = "";
+        removeEventListener("keydown", onKey);
+        removeEventListener("popstate", onPop);
+        removeEventListener("resize", onResize);
+        removeEventListener("orientationchange", onResize);
+      };
+    }
+    return () => { cancelAnimationFrame(raf1); clearTimeout(raf2); };
   }, [expanded]);
 
   // Filter visible/bright nodes by search query and chosen cluster
@@ -243,7 +266,7 @@ function GraphView({ all, found, q, onQuery }: { all: IdeaBook[]; found: IdeaBoo
               {aiBusy ? t("ideas.aiWorking") : t("ideas.aiSuggest")}
             </button>
           )}
-          <button type="button" class="btn small" onClick={() => setExpanded(true)}>{t("ideas.expandGraph")}</button>
+          <button type="button" class="chip small" aria-pressed={expanded} onClick={() => setExpanded(true)}>⤢ {t("ideas.expandGraph")}</button>
         </div>
       </div>
 
@@ -266,7 +289,7 @@ function GraphView({ all, found, q, onQuery }: { all: IdeaBook[]; found: IdeaBoo
               <button type="button" class={`chip small ${mode === "lattice" ? "on" : ""}`} onClick={() => setMode("lattice")}>{t("ideas.modeLattice")}</button>
               <button type="button" class={`chip small ${mode === "books" ? "on" : ""}`} onClick={() => setMode("books")}>{t("ideas.modeBooks")}</button>
             </div>
-            <button type="button" class="iconbtn" aria-label={t("ideas.closeGraph")} onClick={() => setExpanded(false)}>✕</button>
+            <button type="button" class="iconbtn" aria-label={t("ideas.closeGraph")} onClick={closeExpanded}>✕</button>
           </div>
         )}
 
@@ -279,13 +302,13 @@ function GraphView({ all, found, q, onQuery }: { all: IdeaBook[]; found: IdeaBoo
 
         {expanded && (selBook || selNode) && (
           <div class="graph-fs-inspector">
-            <NodeInspector selBook={selBook} selNode={selNode} selLinks={selLinks} byId={byId} onAccept={acceptLink} onRemove={removeLink} onClose={() => { setPick(null); h.current?.select(null); }} />
+            <NodeInspector selBook={selBook} selNode={selNode} selLinks={selLinks} byId={byId} onAccept={acceptLink} onRemove={removeLink} onFocusNode={nid => { setPick(nid); h.current?.select(nid); h.current?.zoomTo(nid); }} onClose={() => { setPick(null); h.current?.select(null); }} />
           </div>
         )}
       </div>
 
       {!expanded && (selBook || selNode) && (
-        <NodeInspector selBook={selBook} selNode={selNode} selLinks={selLinks} byId={byId} onAccept={acceptLink} onRemove={removeLink} />
+        <NodeInspector selBook={selBook} selNode={selNode} selLinks={selLinks} byId={byId} onAccept={acceptLink} onRemove={removeLink} onFocusNode={nid => { setPick(nid); h.current?.select(nid); h.current?.zoomTo(nid); }} />
       )}
 
       {!expanded && pendingSuggestions.length > 0 && (
@@ -317,7 +340,7 @@ function GraphView({ all, found, q, onQuery }: { all: IdeaBook[]; found: IdeaBoo
 }
 
 function NodeInspector({
-  selBook, selNode, selLinks, byId, onAccept, onRemove, onClose,
+  selBook, selNode, selLinks, byId, onAccept, onRemove, onFocusNode, onClose,
 }: {
   selBook: IdeaBook | null;
   selNode: LatticeData["nodes"][number] | null;
@@ -325,6 +348,7 @@ function NodeInspector({
   byId: Map<string, IdeaBook>;
   onAccept: (id: string) => void;
   onRemove: (id: string) => void;
+  onFocusNode?: (nodeId: string) => void;
   onClose?: () => void;
 }) {
   if (selBook) {
@@ -343,7 +367,10 @@ function NodeInspector({
                     <span class={l.status === "accepted" ? "badge-ok" : "badge-ai"}>
                       {l.status === "accepted" ? t("ideas.verified") : t("ideas.aiSuggested")}
                     </span>{" "}
-                    <span class="rel-pill">{t(REL_LABELS[l.relation])}</span> <b>{other.title}</b>
+                    <span class="rel-pill">{t(REL_LABELS[l.relation])}</span>{" "}
+                    {onFocusNode
+                      ? <button type="button" class="link small" onClick={() => onFocusNode(other.id)}><b>{other.title}</b></button>
+                      : <b>{other.title}</b>}
                     {l.reason ? ` - ${l.reason}` : ""}
                     {l.status === "suggested" && (
                       <>{" "}<button type="button" class="link small" onClick={() => onAccept(l.id)}>{t("ideas.accept")}</button>{" · "}<button type="button" class="link small" onClick={() => onRemove(l.id)}>{t("ideas.dismiss")}</button></>
@@ -368,8 +395,11 @@ function NodeInspector({
         <div class="pick-body">
           <b>{selNode.label}</b> <span class="muted">· {t("ideas.mentalModel")} ({linked.length})</span>
           <div class="pick-chips">
-            {linked.slice(0, 6).map(b => (
-              <a key={b.id} class="chip small" href={`${BASE}/book/${b.id}`} onClick={e => { e.preventDefault(); go(`/book/${b.id}`); }}>{b.title}</a>
+            {linked.slice(0, 8).map(b => (
+              <span key={b.id} class="row" style="gap:4px">
+                {onFocusNode && <button type="button" class="chip small" onClick={() => onFocusNode(b.id)}>{b.title}</button>}
+                <a class="link small" href={`${BASE}/book/${b.id}`} onClick={e => { e.preventDefault(); go(`/book/${b.id}`); }}>{t("ideas.open")}</a>
+              </span>
             ))}
           </div>
         </div>

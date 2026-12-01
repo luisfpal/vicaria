@@ -2,6 +2,15 @@
 
 Notable changes for readers and contributors. Newest first. Versions follow `app/package.json`.
 
+## 1.2.9 (2026-12-01)
+
+- **EPUB image integrity & vector preservation.** Added magic-byte MIME sniffing, case-insensitive and percent-decoded relative path resolution, inline `data:image` support, and sanitized inline `<svg>` vector diagram preservation, backed by SHA-256 byte-for-byte image integrity tests.
+- **Canonical chapter & Table of Contents synchronization.** Tracked live `(section, block)` reading positions via `activeTocIndex` so the reader header subtitle, TOC active highlight, and Chapter Card always agree even when multiple subchapters share one EPUB spine section.
+- **Mobile chapter navigation & horizontal swipe gestures.** Separated chapter arrow icons from ellipsis-truncated titles with 44px touch targets (eliminating left-arrow clipping on narrow phones) and added horizontal touch swipe gestures between chapters (disabled during text selection or wide tables/math).
+- **Predictable Back button & overlay history.** Flattened top-level tab history so Back returns cleanly to Library instead of old unrelated tabs, pushed history for Settings sub-views so Back returns to Settings overview, and intercepted Back to close open reader drawers and full-screen Graph before leaving the screen.
+- **Interactive Knowledge Graph upgrades.** Fixed the full-screen button styling so it never looks active when collapsed, added Obsidian-style node dragging, tuned mobile label collision avoidance, locked background scroll on full-screen expand, and made related nodes clickable inside the inspector to focus and zoom directly.
+- **Scalable Thoughts & Lessons (Wiser) and continuous voice dictation.** Eliminated duplicate cards between Today and Daily Review, organized Wiser into Today, Saved thoughts, and Lessons tabs with instant search and progressive pagination for 365+ entries, and enabled continuous speech recognition with gentler Whisper silence trimming and noise suppression.
+
 ## 1.2.8 (2026-12-01)
 
 - **Ideas crash fix & AI link suggestions.** Fixed the `null is not an object (evaluating 'h.current.show')` crash when switching between Mental models and Books in the Ideas graph, improved small-library node spacing, surfaced real AI errors, and fixed the desktop Codex CLI bridge (`--skip-git-repo-check` + stderr capture).

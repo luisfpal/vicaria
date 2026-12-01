@@ -24,6 +24,41 @@ const hex = (h: number, s: number, l: number) => {
 };
 export const clusterColor = (i: number, dark: boolean) => hex((i * 137.508) % 360, 0.62, dark ? 0.62 : 0.45);
 
+// Obsidian-style interactive node dragging: drag any node directly on the canvas without panning the camera.
+function attachNodeDrag(sigma: Sigma, g: Graph, onClick: (node: string) => void) {
+  let dragged: string | null = null;
+  let didDrag = false;
+  sigma.on("downNode", ({ node }) => {
+    dragged = node;
+    didDrag = false;
+    g.setNodeAttribute(node, "highlighted", true);
+  });
+  sigma.getMouseCaptor().on("mousemovebody", e => {
+    if (!dragged) return;
+    didDrag = true;
+    const pos = sigma.viewportToGraph(e);
+    g.setNodeAttribute(dragged, "x", pos.x);
+    g.setNodeAttribute(dragged, "y", pos.y);
+    e.preventSigmaDefault();
+    e.original.preventDefault();
+    e.original.stopPropagation();
+  });
+  const endDrag = () => {
+    if (dragged) {
+      g.removeNodeAttribute(dragged, "highlighted");
+      dragged = null;
+    }
+  };
+  sigma.getMouseCaptor().on("mouseup", endDrag);
+  sigma.getMouseCaptor().on("mousedown", () => {
+    if (!sigma.getCustomBBox()) sigma.setCustomBBox(sigma.getBBox());
+  });
+  sigma.on("clickNode", ({ node }) => {
+    if (didDrag) { didDrag = false; return; }
+    onClick(node);
+  });
+}
+
 export async function drawGraph(parent: HTMLElement, books: IdeaBook[], data: GraphData, on: { pick(id: string | null): void }, dark: boolean): Promise<GraphHandle> {
   const t0 = performance.now();
   // its own element: a draw that is cancelled while it lays out can never clear the next one's canvases
@@ -58,7 +93,8 @@ export async function drawGraph(parent: HTMLElement, books: IdeaBook[], data: Gr
     step();
   });
   if (!el.isConnected) return { ms: { layout: performance.now() - t0 }, destroy() { el.remove(); }, show() {}, select() {}, zoomTo() {}, zoomIn() {}, zoomOut() {}, resetView() {}, resize() {} };
-  const sigma = new Sigma(g, el, { styles: { nodes: { color: { attribute: "color" }, size: { attribute: "size" }, label: { attribute: "label" }, labelColor: dark ? "#e8e2d6" : "#1d1a16", labelVisibility: { attribute: "forceLabel", then: "visible", else: "auto" } } }, settings: { labelDensity: 0.7, labelGridCellSize: 90, labelRenderedSizeThreshold: 6, hideEdgesOnMove: true, minCameraRatio: 0.03, maxCameraRatio: 8, enableEdgeEvents: false } });
+  const compact = parent.clientWidth > 0 && parent.clientWidth < 520;
+  const sigma = new Sigma(g, el, { styles: { nodes: { color: { attribute: "color" }, size: { attribute: "size" }, label: { attribute: "label" }, labelColor: dark ? "#e8e2d6" : "#1d1a16", labelVisibility: { attribute: "forceLabel", then: "visible", else: "auto" } } }, settings: { labelDensity: compact ? 0.5 : 0.7, labelGridCellSize: compact ? 120 : 90, labelRenderedSizeThreshold: compact ? 5 : 6, hideEdgesOnMove: true, minCameraRatio: 0.03, maxCameraRatio: 8, enableEdgeEvents: false } });
   const layout = performance.now() - t0;
 
   let sel: string | null = null, shown: Set<string> | null = null;
@@ -71,7 +107,7 @@ export async function drawGraph(parent: HTMLElement, books: IdeaBook[], data: Gr
     });
     sigma.refresh();
   };
-  sigma.on("clickNode", ({ node }) => { sel = node; paint(); on.pick(node); });
+  attachNodeDrag(sigma, g, node => { sel = node; paint(); on.pick(node); });
   sigma.on("clickStage", () => { if (sel) { sel = null; paint(); on.pick(null); } });
   return {
     ms: { layout },
@@ -98,14 +134,16 @@ export async function drawLatticeGraph(parent: HTMLElement, data: LatticeData, o
   const t0 = performance.now();
   const el = document.createElement("div"); el.style.cssText = "position:absolute;inset:0"; parent.appendChild(el);
   const g = new Graph({ type: "undirected" });
-  const n = data.nodes.length, ring = Math.max(4.5, Math.sqrt(n) * 3.4);
+  const compact = parent.clientWidth > 0 && parent.clientWidth < 520;
+  const n = data.nodes.length, ring = Math.max(5.5, Math.sqrt(n) * 3.8);
 
   data.nodes.forEach((node, i) => {
     const c = node.cluster, a = c * 2.399963, r = ring * Math.sqrt((c + 0.5) / Math.max(1, data.clusters.length + 1));
     const j = ((i * 2654435761) >>> 0) / 4294967296, k = ((i * 40503) % 65521) / 65521;
     const isModel = node.kind === "model";
-    const jitter = isModel ? 0.14 : 0.45;
-    const size = isModel ? Math.min(10, 4.5 + Math.sqrt((node.books || []).length) * 1.5) : Math.min(8, Math.max(3.5, node.weight * 0.85));
+    const jitter = isModel ? 0.16 : 0.45;
+    const baseModel = compact ? 3.8 : 4.5;
+    const size = isModel ? Math.min(compact ? 7.5 : 10, baseModel + Math.sqrt((node.books || []).length) * 1.2) : Math.min(compact ? 6.5 : 8, Math.max(3.2, node.weight * 0.8));
     g.addNode(node.id, {
       x: r * Math.cos(a) + (j - 0.5) * ring * jitter,
       y: r * Math.sin(a) + (k - 0.5) * ring * jitter,
@@ -114,7 +152,7 @@ export async function drawLatticeGraph(parent: HTMLElement, data: LatticeData, o
       label: node.label,
       cluster: c,
       kind: node.kind,
-      forceLabel: isModel,
+      forceLabel: false,
     });
   });
 
@@ -134,9 +172,9 @@ export async function drawLatticeGraph(parent: HTMLElement, data: LatticeData, o
     ...forceAtlas2.inferSettings(g),
     barnesHutOptimize: n > 120,
     barnesHutTheta: n > 300 ? 1.0 : 0.5,
-    adjustSizes: n < 80,
-    scalingRatio: n < 30 ? 9 : 2.5,
-    gravity: n < 30 ? 0.35 : 1,
+    adjustSizes: n < 120,
+    scalingRatio: n < 30 ? 14 : 3.5,
+    gravity: n < 30 ? 0.3 : 1,
     slowDown: 1.5 + Math.log(n + 1) * 0.6,
   };
   const total = n > 400 ? 64 : 160, slice = n > 400 ? 16 : 8;
@@ -162,7 +200,7 @@ export async function drawLatticeGraph(parent: HTMLElement, data: LatticeData, o
         labelVisibility: { attribute: "forceLabel", then: "visible", else: "auto" },
       },
     },
-    settings: { labelDensity: 0.85, labelGridCellSize: 80, labelRenderedSizeThreshold: 5, hideEdgesOnMove: true, minCameraRatio: 0.03, maxCameraRatio: 8, enableEdgeEvents: false },
+    settings: { labelDensity: compact ? 0.5 : 0.75, labelGridCellSize: compact ? 130 : 100, labelRenderedSizeThreshold: compact ? 4 : 5, hideEdgesOnMove: true, minCameraRatio: 0.03, maxCameraRatio: 8, enableEdgeEvents: false },
   });
   const layout = performance.now() - t0;
 
@@ -174,11 +212,11 @@ export async function drawLatticeGraph(parent: HTMLElement, data: LatticeData, o
       const dim = (shown && !shown.has(id)) || (neigh && !neigh.has(id)) || false;
       g.setNodeAttribute(id, "color", dim ? (dark ? "#2e2e36" : "#dcdce2") : isModel ? (dark ? "#e8c47a" : "#9c6b1c") : clusterColor(a.cluster as number, dark));
       g.setNodeAttribute(id, "zIndex", id === sel ? 4 : isModel ? 2 : dim ? 0 : 1);
-      g.setNodeAttribute(id, "forceLabel", id === sel || (isModel && !dim) || (!!neigh && neigh.has(id)));
+      g.setNodeAttribute(id, "forceLabel", id === sel || (!!neigh && neigh.has(id)));
     });
     sigma.refresh();
   };
-  sigma.on("clickNode", ({ node }) => { sel = node; paint(); on.pick(node); });
+  attachNodeDrag(sigma, g, node => { sel = node; paint(); on.pick(node); });
   sigma.on("clickStage", () => { if (sel) { sel = null; paint(); on.pick(null); } });
 
   return {

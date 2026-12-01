@@ -32,6 +32,33 @@ export function cmpPos(a: Pos, b: Pos): number {
   return a.section !== b.section ? a.section - b.section : a.block - b.block;
 }
 
+/**
+ * Canonical TOC entry index for a live reading position (section, block).
+ * Returns the latest TOC entry whose (section, block) <= (section, block),
+ * ensuring header subtitle, TOC active highlight, and Chapter Card stay in sync
+ * even when multiple subchapters share one EPUB spine HTML section.
+ */
+export function activeTocIndex(
+  toc: TocEntry[] | undefined,
+  section: number,
+  block = 0,
+): number {
+  if (!toc || !toc.length) return -1;
+  const cur: Pos = { section, block };
+  let best = -1;
+  let bestPos: Pos | null = null;
+  for (let i = 0; i < toc.length; i++) {
+    const e = toc[i];
+    if (cmpPos(e, cur) <= 0) {
+      if (!bestPos || cmpPos(e, bestPos) >= 0) {
+        best = i;
+        bestPos = e;
+      }
+    }
+  }
+  return best >= 0 ? best : 0;
+}
+
 function passageInRange(p: Passage, start: Pos, endExclusive: Pos | null): boolean {
   const pStart: Pos = { section: p.section, block: p.b0 };
   const pEnd: Pos = { section: p.section, block: p.b1 };

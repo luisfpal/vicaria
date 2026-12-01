@@ -36,16 +36,25 @@ export function Settings() {
     navigator.storage?.persisted?.().then(setPersisted).catch(() => {});
   }, [bs.length]);
   useEffect(() => {
-    const onHash = () => setSub(hashSub());
-    addEventListener("hashchange", onHash);
+    const syncHash = () => setSub(hashSub());
+    addEventListener("hashchange", syncHash);
+    addEventListener("popstate", syncHash);
     const id = location.hash.slice(1);
     if (id && !hashSub()) document.getElementById(id)?.scrollIntoView();
-    return () => removeEventListener("hashchange", onHash);
+    return () => { removeEventListener("hashchange", syncHash); removeEventListener("popstate", syncHash); };
   }, []);
   const openSub = (next: SettingsSub) => {
-    setSub(next);
-    history.replaceState(history.state, "", `${BASE}/settings${next ? `#${next}` : ""}`);
-    scrollTo(0, 0);
+    if (next) {
+      history.pushState({ settingsSub: next }, "", `${BASE}/settings#${next}`);
+      setSub(next);
+      scrollTo(0, 0);
+    } else if (history.state?.settingsSub) {
+      history.back();
+    } else {
+      history.replaceState(null, "", `${BASE}/settings`);
+      setSub(null);
+      scrollTo(0, 0);
+    }
   };
   const day = new Date().toISOString().slice(0, 10);
 

@@ -9,7 +9,9 @@ export const canRecord = () => typeof MediaRecorder !== "undefined" && !!navigat
 
 export interface Recording { stop(): Promise<Float32Array> }
 export async function record(): Promise<Recording> {
-  const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  const stream = await navigator.mediaDevices.getUserMedia({
+    audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+  }).catch(() => navigator.mediaDevices.getUserMedia({ audio: true }));
   const rec = new MediaRecorder(stream), parts: Blob[] = [];
   rec.ondataavailable = e => parts.push(e.data);
   rec.start();
@@ -37,11 +39,11 @@ async function samplesOf(b: Blob): Promise<Float32Array> {
 // below a quiet room through a phone microphone) gives no text instead
 export function silent(samples: Float32Array): boolean {
   let sum = 0; for (let i = 0; i < samples.length; i++) sum += samples[i] * samples[i];
-  return !samples.length || Math.sqrt(sum / samples.length) < 0.002;
+  return !samples.length || Math.sqrt(sum / samples.length) < 0.0012;
 }
-// Trim leading/trailing silence (20 ms windows, 200 ms padding) to keep speech crisp and avoid padding hallucinations
+// Trim leading/trailing silence (20 ms windows, 300 ms padding) to keep speech crisp without clipping soft syllables
 export function trimSilence(samples: Float32Array, sr = 16000): Float32Array {
-  const win = Math.floor(sr * 0.02), pad = Math.floor(sr * 0.2), thresh = 0.004;
+  const win = Math.floor(sr * 0.02), pad = Math.floor(sr * 0.3), thresh = 0.0025;
   let first = -1, last = -1;
   for (let i = 0; i + win <= samples.length; i += win) {
     let s = 0; for (let j = i; j < i + win; j++) s += samples[j] * samples[j];

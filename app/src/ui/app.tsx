@@ -36,8 +36,8 @@ const Settings = screen(() => import("./settings").then(m => m.Settings));
 const Wiser = screen(() => import("./wiser").then(m => m.Wiser));
 const Privacy = screen(() => import("./privacy").then(m => m.Privacy));
 
-export function Link(p: { href: string; class?: string; children: preact.ComponentChildren; label?: string }) {
-  return <a href={BASE + p.href} class={p.class} aria-label={p.label} onClick={e => { if (e.metaKey || e.ctrlKey || e.shiftKey) return; e.preventDefault(); go(p.href); }}>{p.children}</a>;
+export function Link(p: { href: string; class?: string; children: preact.ComponentChildren; label?: string; replace?: boolean }) {
+  return <a href={BASE + p.href} class={p.class} aria-label={p.label} onClick={e => { if (e.metaKey || e.ctrlKey || e.shiftKey) return; e.preventDefault(); go(p.href, p.replace); }}>{p.children}</a>;
 }
 
 export function App() {
@@ -115,16 +115,16 @@ export function App() {
       {!m && <BgLayer textShown appWideOnly />}
       {!m && (
         <header class="bar" ref={bar}>
-          <Link href="/" class="brand">
+          <Link href="/" class="brand" replace={tab !== "library"}>
             <img class="brand-mark" src={`${BASE}/icons/favicon.svg`} width={20} height={20} alt="" />
             <b>Vicaria</b>
           </Link>
           <nav>
-            <Link href="/" class={tab === "library" ? "on" : ""}>{t("app.library")}</Link>
-            <Link href="/ideas" class={tab === "ideas" ? "on" : ""}>{t("app.ideas")}</Link>
-            <Link href="/places" class={tab === "places" ? "on" : ""}>{t("app.places")}</Link>
-            <Link href="/discover" class={tab === "discover" ? "on" : ""}>{t("app.discover")}</Link>
-            <Link href="/settings" class={tab === "settings" ? "on" : ""}>{t("app.settings")}</Link>
+            <Link href="/" class={tab === "library" ? "on" : ""} replace={tab !== "library"}>{t("app.library")}</Link>
+            <Link href="/ideas" class={tab === "ideas" ? "on" : ""} replace={tab !== "library"}>{t("app.ideas")}</Link>
+            <Link href="/places" class={tab === "places" ? "on" : ""} replace={tab !== "library"}>{t("app.places")}</Link>
+            <Link href="/discover" class={tab === "discover" ? "on" : ""} replace={tab !== "library"}>{t("app.discover")}</Link>
+            <Link href="/settings" class={tab === "settings" ? "on" : ""} replace={tab !== "library"}>{t("app.settings")}</Link>
           </nav>
         </header>
       )}

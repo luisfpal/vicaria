@@ -13,6 +13,7 @@ import { fraction } from "../core/progress";
 import { go, books, markOpened, setProgress, mark, prefs, setPrefs, use, toast, BASE } from "./state";
 import { imageUrl } from "./covers";
 import { anchorFromRange } from "./anchors";
+import { activeTocIndex } from "../core/chapter-scope";
 import { t } from "../core/i18n";
 import { ErrorScreen } from "./errors";
 
@@ -42,6 +43,7 @@ export function Reader({ id }: { id: string }) {
   const [h, setH] = useState<Head | null>(null);
   const [sec, setSec] = useState<Section | null>(null);
   const [spot, setSpot] = useState<Spot | null>(null);
+  const [curBlock, setCurBlock] = useState(0);
   const [missing, setMissing] = useState(false);
   const [broken, setBroken] = useState<string | null>(null);
   const [note, setNote] = useState<{ n: Note; x: number; y: number; below: boolean } | null>(null);
@@ -199,6 +201,7 @@ export function Reader({ id }: { id: string }) {
       const blocks = el.querySelectorAll<HTMLElement>("[data-b]");
       let b = 0;
       for (const x of blocks) { if (x.getBoundingClientRect().bottom > 80) { b = +x.dataset.b!; break; } }
+      setCurBlock(prev => prev === b ? prev : b);
       const s = { section: sec.idx, block: b }; const key = JSON.stringify(s);
       localStorage.setItem("vic:pos:" + id, key);
       if (h) setProgress(id, fraction(h.sectionInfo.map(x => x.blocks), s.section, s.block));
@@ -222,15 +225,28 @@ export function Reader({ id }: { id: string }) {
       history.pushState({ vicJump: true }, "", spotUrl(s));
     } else if (!fromHistory) history.replaceState(history.state, "", spotUrl(s));
     target.current = { block: s.block, frag: s.frag, flash: s.flash };
+    setCurBlock(s.block);
     setNote(null); setPanel(null); setSel(null); setEdit(null); setDraft(null);
     if (sec && s.section === sec.idx) { setSec({ ...sec }); return; }
     setSpot({ section: s.section, block: s.block });
   };
   const currentBlock = () => { const el = prose.current; if (!el) return 0; for (const x of el.querySelectorAll<HTMLElement>("[data-b]")) if (x.getBoundingClientRect().bottom > 80) return +x.dataset.b!; return 0; };
   const goBack = () => { if (back.length) history.back(); };
+  // Push a lightweight history entry when a reader drawer opens so hardware/browser Back closes the drawer first
+  const panelRef = useRef<Panel>(null);
+  useEffect(() => {
+    const prevP = panelRef.current;
+    panelRef.current = panel;
+    if (panel && !prevP && !history.state?.vicOverlay) {
+      history.pushState({ ...(history.state || {}), vicOverlay: true }, "", location.href);
+    } else if (!panel && prevP && history.state?.vicOverlay) {
+      history.replaceState({ ...(history.state || {}), vicOverlay: false }, "", location.href);
+    }
+  }, [panel]);
   useEffect(() => {
     const pop = () => {
       if (!location.pathname.endsWith(`/book/${id}`)) return; // leaving the book: the router handles it
+      if (panelRef.current) { setPanel(null); return; }
       const u = readUrl();
       setBack(b => b.slice(0, -1));
       open({ section: u.section ?? 0, block: u.block ?? 0, flash: true }, false, true);
@@ -286,6 +302,33 @@ export function Reader({ id }: { id: string }) {
     setSel({ a, x: r.left + r.width / 2, y: r.top - 8 });
   };
   const onUp = () => setTimeout(syncSelection, 10);
+
+  // Horizontal touch swipe between chapters (disabled during text selection, open panels, or wide horizontal tables/math)
+  const swipeRef = useRef<{ x: number; y: number; t: number } | null>(null);
+  const onTouchStart = (e: TouchEvent) => {
+    if (e.touches.length !== 1 || panel || h?.meta.vertical) { swipeRef.current = null; return; }
+    const tgt = e.target as HTMLElement | null;
+    if (tgt?.closest(".wide, table, math, pre, a, button, input, textarea")) { swipeRef.current = null; return; }
+    swipeRef.current = { x: e.touches[0].clientX, y: e.touches[0].clientY, t: Date.now() };
+  };
+  const onTouchEnd = (e: TouchEvent) => {
+    onUp();
+    const st = swipeRef.current;
+    swipeRef.current = null;
+    if (!st || panel || !e.changedTouches.length) return;
+    if (getSelection()?.toString().trim()) return;
+    const dx = e.changedTouches[0].clientX - st.x;
+    const dy = e.changedTouches[0].clientY - st.y;
+    const dt = Date.now() - st.t;
+    if (dt > 600 || Math.abs(dx) < 72 || Math.abs(dx) < Math.abs(dy) * 2.2) return;
+    if (dx < 0) {
+      if (next) open({ section: next.idx, block: 0 }, false);
+      else toast(t("reader.endOfBook"));
+    } else {
+      if (prev) open({ section: prev.idx, block: 0 }, false);
+      else toast(t("reader.startOfBook"));
+    }
+  };
 
   // Android WebView & iOS WKWebView update text selections via selectionchange when users long-press or drag handles,
   // often without firing touchend on the article. Debouncing selectionchange keeps the dock smooth and reliable.
@@ -401,8 +444,19 @@ export function Reader({ id }: { id: string }) {
   const linear = info ? info.filter(s => s.linear || s.idx === sec?.idx) : [];
   const pos = sec ? linear.findIndex(s => s.idx === sec.idx) : -1;
   const prev = pos > 0 ? linear[pos - 1] : null, next = pos >= 0 && pos < linear.length - 1 ? linear[pos + 1] : null;
-  const chapterOf = (s: number) => (h?.meta.format === "pdf" && h.toc.find(x => x.section === s) || h?.toc.filter(x => x.section <= s).pop())?.title || info?.[s]?.title || "";
-  const listenMeta = () => ({ bookId: id, section: sec?.idx ?? 0, title: h?.meta.title || "", author: h?.meta.author || "", chapter: sec ? chapterOf(sec.idx) : "", lang: h?.meta.language || "en" });
+  const chapterAt = (s: number, b = 0) => {
+    if (h?.toc.length) {
+      if (h.meta.format === "pdf") {
+        const exact = h.toc.find(x => x.section === s);
+        if (exact) return exact.title;
+      }
+      const idx = activeTocIndex(h.toc, s, b);
+      if (idx >= 0) return h.toc[idx].title;
+    }
+    return info?.[s]?.title || "";
+  };
+  const chapterOf = (s: number) => chapterAt(s, sec && s === sec.idx ? curBlock : 0);
+  const listenMeta = () => ({ bookId: id, section: sec?.idx ?? 0, title: h?.meta.title || "", author: h?.meta.author || "", chapter: sec ? chapterAt(sec.idx, curBlock) : "", lang: h?.meta.language || "en" });
   const listenEnd = () => { const nx = next; if (!nx) return null; return () => { listenNext.current = true; open({ section: nx.idx, block: 0 }, false); }; };
   const startListen = async () => {
     const m = Listen ?? await import("./listen"); setListen(() => m);
@@ -417,7 +471,7 @@ export function Reader({ id }: { id: string }) {
       <BgLayer textShown={!!sec} />
       <header class="rbar" dir="ltr">
         <a class="icon" href={BASE + "/"} aria-label={t("reader.library")} onClick={e => { e.preventDefault(); go("/"); }}><svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M11 4L6 9l5 5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" /></svg></a>
-        <div class="rtitle"><b>{h?.meta.title || ""}</b>{sec && <span>{chapterOf(sec.idx)}</span>}</div>
+        <div class="rtitle"><b>{h?.meta.title || ""}</b>{sec && <span>{chapterAt(sec.idx, curBlock)}</span>}</div>
         <button class="icon" aria-label={t("reader.contents")} onClick={() => setPanel(panel === "contents" ? null : "contents")}><svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M3 5h12M3 9h12M3 13h8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" /></svg></button>
         <button class="icon" aria-label={t("reader.searchInBook")} onClick={() => setPanel(panel === "search" ? null : "search")}><svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><circle cx="8" cy="8" r="4.8" fill="none" stroke="currentColor" stroke-width="1.6" /><path d="M11.6 11.6L15 15" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" /></svg></button>
         <button class="icon" aria-label={t("reader.bookmarkPage")} onClick={e => { const a = topAnchor(); const r = (e.currentTarget as HTMLElement).getBoundingClientRect(); if (a) bookmark(a, r.left, r.bottom + 8); }}><svg width="16" height="18" viewBox="0 0 16 18" aria-hidden="true"><path d="M3 1.5h10v15l-5-3.6-5 3.6z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" /></svg></button>
@@ -430,7 +484,7 @@ export function Reader({ id }: { id: string }) {
         <button class="icon" aria-label={t("reader.textSettings")} onClick={() => setPanel(panel === "type" ? null : "type")}>Aa</button>
       </header>
       <div class="pagewrap">
-        <article class="prose" ref={prose} onClick={onClick as never} onMouseOver={onOver as never} onMouseMove={onMove as never} onMouseUp={onUp} onTouchEnd={onUp} onKeyUp={onUp} />
+        <article class="prose" ref={prose} onClick={onClick as never} onMouseOver={onOver as never} onMouseMove={onMove as never} onMouseUp={onUp} onTouchStart={onTouchStart as never} onTouchEnd={onTouchEnd as never} onKeyUp={onUp} />
         <div class="margin" dir="ltr" role="region" aria-label={t("reader.notesMargin")}>
           {glyphs.map(g => {
             const sticky = g.marks.find(m => m.sticky);
@@ -443,9 +497,9 @@ export function Reader({ id }: { id: string }) {
         </div>
       </div>
       {sec && (
-        <nav class="chapnav" dir="ltr">
-          {prev ? <button class="btn ghost" onClick={() => open({ section: prev.idx, block: 0 }, false)}>← {title(prev)}</button> : <span />}
-          {next && <button class="btn" onClick={() => open({ section: next.idx, block: 0 }, false)}>{title(next)} →</button>}
+        <nav class="chapnav" dir="ltr" aria-label={t("reader.contents")}>
+          {prev ? <button class="btn ghost chapnav-prev" onClick={() => open({ section: prev.idx, block: 0 }, false)}><span class="chapnav-ico" aria-hidden="true">←</span><span class="chapnav-lbl">{title(prev)}</span></button> : <span />}
+          {next && <button class="btn chapnav-next" onClick={() => open({ section: next.idx, block: 0 }, false)}><span class="chapnav-lbl">{title(next)}</span><span class="chapnav-ico" aria-hidden="true">→</span></button>}
         </nav>
       )}
       {Listen && <Listen.ListenBar lang={h?.meta.language || "en"} />}
@@ -509,7 +563,7 @@ export function Reader({ id }: { id: string }) {
       {panel && h && sec && (
         <div class="panel" dir="ltr" role="dialog" aria-label={panel}>
           <div class="ptop"><b>{{ contents: t("reader.contents"), search: t("reader.search"), type: t("reader.text"), marks: t("reader.marks"), ask: t("reader.ask") }[panel]}</b><button class="icon" aria-label={t("reader.close")} onClick={() => setPanel(null)}>×</button></div>
-          {panel === "contents" && <Contents h={h} current={sec.idx} onPick={t => open({ section: t.section, block: t.block }, false)} />}
+          {panel === "contents" && <Contents h={h} current={sec.idx} currentBlock={curBlock} onPick={t => open({ section: t.section, block: t.block }, false)} />}
           {panel === "search" && <Search id={id} onPick={x => open({ section: x.section, block: x.block, flash: true })} />}
           {panel === "type" && <TypePanel pdf={h.meta.format === "pdf"} />}
           {panel === "ask" && (Ask ? <Ask book={{ id, title: h.meta.title, author: h.meta.author }} toc={h.toc} selection={askSel} picture={askPic} chapterOf={chapterOf} place={placeShown}
@@ -574,12 +628,12 @@ function NotePopover(p: { n: Note; x: number; y: number; below: boolean; book: s
   );
 }
 
-function Contents(p: { h: Head; current: number; onPick: (t: { section: number; block: number }) => void }) {
+function Contents(p: { h: Head; current: number; currentBlock: number; onPick: (t: { section: number; block: number }) => void }) {
   const ref = useRef<HTMLUListElement>(null);
   useEffect(() => { ref.current?.querySelector(".on")?.scrollIntoView({ block: "center" }); }, []);
   const toc = p.h.toc.length ? p.h.toc : p.h.sectionInfo.map(s => ({ title: s.title || t("reader.part", { n: s.idx + 1 }), section: s.idx, block: 0, depth: 0 }));
-  const cur = [...toc].reverse().find(x => x.section <= p.current);
-  return <ul class="toc" ref={ref}>{toc.map((e, i) => <li key={i} style={{ paddingLeft: e.depth * 14 + "px" }} class={e === cur ? "on" : ""}><button class="link" onClick={() => p.onPick(e)}>{e.title}</button></li>)}</ul>;
+  const activeIdx = activeTocIndex(toc, p.current, p.currentBlock);
+  return <ul class="toc" ref={ref}>{toc.map((e, i) => <li key={i} style={{ paddingLeft: e.depth * 14 + "px" }} class={i === activeIdx ? "on" : ""}><button class="link" onClick={() => p.onPick(e)}>{e.title}</button></li>)}</ul>;
 }
 
 type Hit = { section: number; block: number; before: string; match: string; after: string; title: string };

@@ -38,10 +38,17 @@ export async function installVoice(lang: string): Promise<boolean> {
 export function listen(lang: string, mode: VoiceMode, on: { text: (t: string) => void; end: (error?: string) => void }): Rec | null {
   const C = Cls(); if (!C || mode.kind === "none") return null;
   const r = new C();
-  r.lang = lang; r.interimResults = true; r.continuous = false;
+  r.lang = lang; r.interimResults = true; r.continuous = true;
   if (mode.kind === "local") r.processLocally = true;
   let err: string | undefined;
-  r.onresult = e => { let t = ""; for (let i = 0; i < e.results.length; i++) t += e.results[i][0].transcript; on.text(t); };
+  r.onresult = e => {
+    const parts: string[] = [];
+    for (let i = 0; i < e.results.length; i++) {
+      const seg = (e.results[i][0]?.transcript || "").trim();
+      if (seg) parts.push(seg);
+    }
+    on.text(parts.join(" "));
+  };
   r.onerror = e => { err = e.error; };
   r.onend = () => on.end(err);
   r.start();

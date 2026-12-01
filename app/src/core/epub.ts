@@ -1,9 +1,9 @@
 // EPUB to BookDoc: one intact semantic copy per book. Runs in a worker (no DOM needed) and in Node tests.
-import { strFromU8 } from "fflate";
+import { strFromU8, strToU8 } from "fflate";
 import { parseDocument, DomUtils } from "htmlparser2";
 import type { Element, AnyNode, Document } from "domhandler";
 import { PARSER_VERSION, type BookDoc, type BookMeta, type Note, type Passage, type Section, type SectionKind, type TocEntry } from "./types";
-import { safeUnzip, sanitizeSvgBytes } from "./book-safety";
+import { safeUnzip, sanitizeSvgBytes, sanitizeSvgText } from "./book-safety";
 
 export class EpubError extends Error {}
 
@@ -29,6 +29,52 @@ function resolvePath(base: string, rel: string): string {
   const out: string[] = [];
   for (const p of parts) { if (p === "..") out.pop(); else if (p !== "." && p !== "") out.push(p); }
   return out.join("/");
+}
+
+function sniffImageMime(bytes: Uint8Array, path: string, declared?: string): string {
+  if (bytes.length >= 8 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) return "image/png";
+  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return "image/jpeg";
+  if (bytes.length >= 6 && bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x38) return "image/gif";
+  if (bytes.length >= 12 && bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46 && bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50) return "image/webp";
+  if (declared && /^image\//i.test(declared)) return declared;
+  if (/\.png$/i.test(path)) return "image/png";
+  if (/\.svg$/i.test(path)) return "image/svg+xml";
+  if (/\.gif$/i.test(path)) return "image/gif";
+  if (/\.webp$/i.test(path)) return "image/webp";
+  if (/\.jpe?g$/i.test(path)) return "image/jpeg";
+  const head = strFromU8(bytes.subarray(0, Math.min(bytes.length, 256)));
+  if (/<svg[\s>]/i.test(head)) return "image/svg+xml";
+  return "image/jpeg";
+}
+
+function resolveFileKey(files: Files, path: string): string | null {
+  if (files[path]) return path;
+  const lower = path.toLowerCase();
+  for (const k of Object.keys(files)) {
+    if (k.toLowerCase() === lower || safeDecode(k).toLowerCase() === lower) return k;
+  }
+  return null;
+}
+
+function decodeBase64Bytes(b64: string): Uint8Array | null {
+  try {
+    const clean = b64.replace(/\s+/g, "");
+    const bin = atob(clean);
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  } catch {
+    return null;
+  }
+}
+
+function serializeXmlNode(n: AnyNode): string {
+  if (n.type === "text") return esc(n.data);
+  if (!isEl(n)) return "";
+  const tag = n.name;
+  const attrs = Object.entries(n.attribs).map(([k, v]) => ` ${k}="${escA(v)}"`).join("");
+  if (!n.children.length) return `<${tag}${attrs}/>`;
+  return `<${tag}${attrs}>${n.children.map(serializeXmlNode).join("")}</${tag}>`;
 }
 
 function parseXml(text: string): Document {
@@ -120,10 +166,21 @@ class SectionWriter {
       const d = n.children.find(c => isEl(c) && local(c.name) === "default") as Element | undefined;
       this.write((c || d)?.children || [], inMath); return;
     }
-    if (name === "svg") { // cover pages: keep the image inside an svg wrapper
+    if (name === "svg") { // cover pages: keep the image inside an svg wrapper; inline vector diagrams: preserve as sanitized SVG image
       const im = findOne(n, e => local(e.name) === "image");
       const href = im && (attr(im, "xlink:href") || attr(im, "href"));
-      if (href) this.img(resolvePath(this.path, href), ""); return;
+      if (href) { this.img(resolvePath(this.path, href), ""); return; }
+      const rawSvg = serializeXmlNode(n);
+      const cleanSvg = sanitizeSvgText(rawSvg);
+      if (/<svg\b/i.test(cleanSvg)) {
+        const withNs = /\bxmlns=/.test(cleanSvg) ? cleanSvg : cleanSvg.replace(/<svg\b/i, `<svg xmlns="http://www.w3.org/2000/svg"`);
+        const key = `__inline_svg_${this.idx}_${this.imgs}.svg`;
+        this.ctx.files[key] = strToU8(withNs);
+        this.ctx.images[key] = "image/svg+xml";
+        this.imgs++;
+        this.out.push(`<img data-src="${escA(key)}" alt="" loading="lazy">`);
+      }
+      return;
     }
     if (inMath || name === "math") { this.mathEl(n, name); return; }
     if (!KEEP.has(name)) { this.write(n.children, inMath); return; }
@@ -167,10 +224,23 @@ class SectionWriter {
   }
 
   private img(path: string, alt: string) {
-    const mt = this.ctx.mediaTypes.get(path) || (/\.png$/i.test(path) ? "image/png" : /\.svg$/i.test(path) ? "image/svg+xml" : /\.gif$/i.test(path) ? "image/gif" : /\.webp$/i.test(path) ? "image/webp" : "image/jpeg");
-    if (!this.ctx.files[path]) return;
-    this.ctx.images[path] = mt; this.imgs++;
-    this.out.push(`<img data-src="${escA(path)}" alt="${escA(alt)}" loading="lazy">`);
+    const dataMatch = /^data:(image\/(?:png|jpeg|jpg|gif|webp));base64,(.+)$/i.exec(path);
+    if (dataMatch) {
+      const raw = decodeBase64Bytes(dataMatch[2]);
+      if (!raw || !raw.length) return;
+      const mime = sniffImageMime(raw, "", dataMatch[1].toLowerCase().replace("image/jpg", "image/jpeg"));
+      const key = `__inline_img_${this.idx}_${this.imgs}`;
+      this.ctx.files[key] = raw;
+      this.ctx.images[key] = mime;
+      this.imgs++;
+      this.out.push(`<img data-src="${escA(key)}" alt="${escA(alt)}" loading="lazy">`);
+      return;
+    }
+    const key = resolveFileKey(this.ctx.files, path);
+    if (!key) return;
+    const mt = sniffImageMime(this.ctx.files[key], key, this.ctx.mediaTypes.get(key) || this.ctx.mediaTypes.get(path));
+    this.ctx.images[key] = mt; this.imgs++;
+    this.out.push(`<img data-src="${escA(key)}" alt="${escA(alt)}" loading="lazy">`);
   }
 
   private anchor(n: Element, attrs: string[]) {

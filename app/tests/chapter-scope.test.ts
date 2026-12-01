@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { resolveChapterScope } from "../src/core/chapter-scope";
+import { activeTocIndex, resolveChapterScope } from "../src/core/chapter-scope";
 import type { Passage, TocEntry } from "../src/core/types";
 
 const p = (section: number, b0: number, b1: number, text: string, chapter = ""): Passage => ({
@@ -99,5 +99,22 @@ describe("resolveChapterScope: multi-level chapter and subchapter hierarchy", ()
     const onCh2 = resolveChapterScope(toc, passages, 3, 1);
     expect(onCh2.chapter?.title).toBe("Chapter 2: Iteration");
     expect(onCh2.subchapter).toBeNull();
+  });
+
+  it("syncs activeTocIndex by (section, block) when multiple subchapters share one spine section", () => {
+    const toc: TocEntry[] = [
+      { title: "Building Wealth", section: 5, block: 0, depth: 0 },
+      { title: "Find Work That Feels Like Play", section: 5, block: 40, depth: 1 },
+      { title: "How to Get Lucky", section: 5, block: 80, depth: 1 },
+      { title: "Be Patient", section: 5, block: 120, depth: 1 },
+      { title: "Building Judgment", section: 6, block: 0, depth: 0 },
+    ];
+    expect(toc[activeTocIndex(toc, 5, 0)].title).toBe("Building Wealth");
+    expect(toc[activeTocIndex(toc, 5, 45)].title).toBe("Find Work That Feels Like Play");
+    expect(toc[activeTocIndex(toc, 5, 80)].title).toBe("How to Get Lucky");
+    expect(toc[activeTocIndex(toc, 5, 105)].title).toBe("How to Get Lucky");
+    expect(toc[activeTocIndex(toc, 5, 120)].title).toBe("Be Patient");
+    expect(toc[activeTocIndex(toc, 5, 140)].title).toBe("Be Patient");
+    expect(toc[activeTocIndex(toc, 6, 0)].title).toBe("Building Judgment");
   });
 });

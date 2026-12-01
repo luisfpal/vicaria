@@ -122,7 +122,7 @@ h3.src { font-size: 13px; letter-spacing: .06em; text-transform: uppercase; colo
 .prose p { margin: 0 0 .9em; }
 .prose h1, .prose h2, .prose h3 { line-height: 1.25; font-weight: 600; margin: 1.6em 0 .7em; }
 .prose h1 { font-size: 1.6em; } .prose h2 { font-size: 1.35em; } .prose h3 { font-size: 1.15em; }
-.prose img { max-width: 100%; height: auto; display: block; margin: 1em auto; }
+.prose img { max-width: 100%; height: auto; display: block; margin: 1em auto; border-radius: 6px; }
 .prose blockquote { margin: 1em 0; padding-left: 1em; border-left: 3px solid var(--line); }
 .prose table { border-collapse: collapse; max-width: 100%; display: block; overflow-x: auto; }
 .prose td, .prose th { border: 1px solid var(--line); padding: 4px 8px; }
@@ -169,8 +169,11 @@ mark.hl[data-s][data-c=pink] { text-decoration-color: #d0507f; } mark.hl[data-s]
 .vertical .prose { writing-mode: vertical-rl; max-width: none; height: calc(100vh - 140px); overflow-x: auto; }
 .fixed-wrap { margin: 0 auto; overflow: hidden; }
 .fixed-page { border: 0; transform-origin: 0 0; background: #fff; }
-.chapnav { max-width: var(--measure); margin: 0 auto; display: flex; justify-content: space-between; gap: 10px; padding: 0 20px calc(100px + var(--sab)); }
-.chapnav .btn { max-width: 48%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chapnav { max-width: var(--measure); margin: 0 auto; display: flex; justify-content: space-between; align-items: stretch; gap: 10px; padding: 0 20px calc(100px + var(--sab)); }
+.chapnav .btn { max-width: 48%; min-width: 0; min-height: 44px; display: inline-flex; align-items: center; justify-content: flex-start; gap: 6px; padding: 10px 14px; }
+.chapnav .chapnav-next { justify-content: flex-end; }
+.chapnav .chapnav-ico { flex: none; line-height: 1; }
+.chapnav .chapnav-lbl { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .backchip { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(18px + var(--sab)); z-index: 30; background: var(--ink); color: var(--paper); border: 0; border-radius: 18px; padding: 8px 16px; box-shadow: 0 2px 10px #0004; }
 
 .popover { position: fixed; z-index: 40; transform: translate(-50%, 0); background: var(--paper); color: var(--ink); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 8px 28px #0003; }

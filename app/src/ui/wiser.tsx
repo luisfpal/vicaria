@@ -47,6 +47,10 @@ function Home({ all }: { all: All }) {
   const ai = activeRoute();
   const [today, setToday] = useState<Today | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const [tab, setTab] = useState<"today" | "thoughts" | "lessons">("today");
+  const [thoughtQ, setThoughtQ] = useState("");
+  const [thoughtLimit, setThoughtLimit] = useState(25);
+  const [lessonLimit, setLessonLimit] = useState(25);
   const [topic, setTopic] = useState("");
   const [q, setQ] = useState("");
   const [writing, setWriting] = useState(false);
@@ -67,10 +71,19 @@ function Home({ all }: { all: All }) {
     loadSource().then(setSource).catch(() => {});
   }, []);
 
-  const reviewQueue = useMemo(
-    () => buildReviewQueue(source, all.thoughts, revState, Date.now(), 12, activeDomain || undefined),
-    [source, all.thoughts, revState, activeDomain],
-  );
+  const normText = (s?: string) => (s || "").replace(/\s+/g, " ").trim().toLowerCase();
+
+  const reviewQueue = useMemo(() => {
+    const raw = buildReviewQueue(source, all.thoughts, revState, Date.now(), 16, activeDomain || undefined);
+    const todayKey = normText(today?.thought.text);
+    const seen = new Set<string>(todayKey ? [todayKey] : []);
+    return raw.filter(item => {
+      const k = normText(item.text);
+      if (!k || seen.has(k)) return false;
+      seen.add(k);
+      return true;
+    });
+  }, [source, all.thoughts, revState, activeDomain, today?.thought.text]);
   const currentReview = reviewQueue[0] ?? null;
 
   const shown = useMemo(() => {
@@ -81,10 +94,22 @@ function Home({ all }: { all: All }) {
   }, [all.lessons, q, activeDomain]);
 
   const shownThoughts = useMemo(() => {
-    if (!activeDomain) return all.thoughts;
-    const dl = activeDomain.toLowerCase();
-    return all.thoughts.filter(th => (th.domain || "").toLowerCase() === dl);
-  }, [all.thoughts, activeDomain]);
+    let list = all.thoughts;
+    if (activeDomain) {
+      const dl = activeDomain.toLowerCase();
+      list = list.filter(th => (th.domain || "").toLowerCase() === dl);
+    }
+    const needle = thoughtQ.trim().toLowerCase();
+    if (needle) {
+      list = list.filter(th =>
+        th.text.toLowerCase().includes(needle)
+        || (th.by || "").toLowerCase().includes(needle)
+        || (th.from || "").toLowerCase().includes(needle)
+        || (th.domain || "").toLowerCase().includes(needle),
+      );
+    }
+    return list;
+  }, [all.thoughts, activeDomain, thoughtQ]);
 
   async function anotherThought() {
     if (refreshing) return;
@@ -145,52 +170,68 @@ function Home({ all }: { all: All }) {
       <h1>{t("wiser.title")}</h1>
       <p class="muted">{t("wiser.intro")}</p>
 
-      <h2>{t("wiser.today")}</h2>
-      {today ? (
-        <div class="wisercard plain">
-          <ThoughtView today={today}>
-            <button type="button" class="link small" disabled={refreshing} onClick={anotherThought}>{t("wiser.another")}</button>
-          </ThoughtView>
-        </div>
-      ) : <p class="muted">{t("wiser.thinking")}</p>}
+      <div class="seg wiser-tabs" role="tablist" aria-label={t("wiser.title")} style="margin:10px 0 14px">
+        <button type="button" role="tab" aria-selected={tab === "today"} class={`chip small ${tab === "today" ? "on" : ""}`} onClick={() => setTab("today")}>
+          {t("wiser.today")}
+        </button>
+        <button type="button" role="tab" aria-selected={tab === "thoughts"} class={`chip small ${tab === "thoughts" ? "on" : ""}`} onClick={() => setTab("thoughts")}>
+          {t("wiser.savedThoughts")}{all.thoughts.length > 0 ? ` (${all.thoughts.length})` : ""}
+        </button>
+        <button type="button" role="tab" aria-selected={tab === "lessons"} class={`chip small ${tab === "lessons" ? "on" : ""}`} onClick={() => setTab("lessons")}>
+          {t("wiser.lessons")}{all.lessons.length > 0 ? ` (${all.lessons.length})` : ""}
+        </button>
+      </div>
 
-      {hasReviewMaterial && (
-        <div class="revbox">
-          <div class="row revhead">
-            <h2>{t("wiser.reviewTitle")}</h2>
-            {reviewQueue.length > 0 && <span class="muted small">{t("wiser.reviewDue", { n: reviewQueue.length })}</span>}
-          </div>
-          {currentReview ? (
-            <article class="revcard">
-              {currentReview.domain && <span class="revdom">{currentReview.domain}</span>}
-              <blockquote class="wtext">{currentReview.text}</blockquote>
-              {currentReview.note && <p class="wact">{currentReview.note}</p>}
-              <p class="muted small">{[currentReview.by, currentReview.from].filter(Boolean).join(" · ")}</p>
-              <div class="row revact">
-                <button type="button" class="btn ghost small" onClick={() => gradeReview("soon")}>{t("wiser.reviewSoon")}</button>
-                <button type="button" class="btn small" onClick={() => gradeReview("keep")}>{t("wiser.reviewKeep", { n: keepDays })}</button>
-                <button type="button" class="btn ghost small" onClick={() => gradeReview("mastered")}>{t("wiser.reviewMastered")}</button>
-                <span class="grow" />
-                <button type="button" class="link small" onClick={() => import("./share").then(m => m.openShare({ text: currentReview.text, note: currentReview.note, author: currentReview.by, source: currentReview.from, domain: currentReview.domain }))}>{t("share.button")}</button>
-                <button type="button" class="link small" onClick={async () => {
-                  const sp = await import("../ai/speak");
-                  if (sp.isSpeaking()) sp.stopSpeaking();
-                  else void sp.speakMarkdown(currentReview.text, lang);
-                }}>{t("voice.listen")}</button>
-                {currentReview.book && <button type="button" class="link small" onClick={() => go(`/book/${currentReview.book}`)}>{t("wiser.reviewOpenBook")}</button>}
+      {tab === "today" && (
+        <>
+          <h2>{t("wiser.today")}</h2>
+          {today ? (
+            <div class="wisercard plain">
+              <ThoughtView today={today}>
+                <button type="button" class="link small" disabled={refreshing} onClick={anotherThought}>{t("wiser.another")}</button>
+              </ThoughtView>
+            </div>
+          ) : <p class="muted">{t("wiser.thinking")}</p>}
+
+          {hasReviewMaterial && (
+            <div class="revbox">
+              <div class="row revhead">
+                <h2>{t("wiser.reviewTitle")}</h2>
+                {reviewQueue.length > 0 && <span class="muted small">{t("wiser.reviewDue", { n: reviewQueue.length })}</span>}
               </div>
-            </article>
-          ) : (
-            <p class="muted small">{t("wiser.reviewDone")}</p>
+              {currentReview ? (
+                <article class="revcard">
+                  {currentReview.domain && <span class="revdom">{currentReview.domain}</span>}
+                  <blockquote class="wtext">{currentReview.text}</blockquote>
+                  {currentReview.note && <p class="wact">{currentReview.note}</p>}
+                  <p class="muted small">{[currentReview.by, currentReview.from].filter(Boolean).join(" · ")}</p>
+                  <div class="row revact">
+                    <button type="button" class="btn ghost small" onClick={() => gradeReview("soon")}>{t("wiser.reviewSoon")}</button>
+                    <button type="button" class="btn small" onClick={() => gradeReview("keep")}>{t("wiser.reviewKeep", { n: keepDays })}</button>
+                    <button type="button" class="btn ghost small" onClick={() => gradeReview("mastered")}>{t("wiser.reviewMastered")}</button>
+                    <span class="grow" />
+                    <button type="button" class="link small" onClick={() => import("./share").then(m => m.openShare({ text: currentReview.text, note: currentReview.note, author: currentReview.by, source: currentReview.from, domain: currentReview.domain }))}>{t("share.button")}</button>
+                    <button type="button" class="link small" onClick={async () => {
+                      const sp = await import("../ai/speak");
+                      if (sp.isSpeaking()) sp.stopSpeaking();
+                      else void sp.speakMarkdown(currentReview.text, lang);
+                    }}>{t("voice.listen")}</button>
+                    {currentReview.book && <button type="button" class="link small" onClick={() => go(`/book/${currentReview.book}`)}>{t("wiser.reviewOpenBook")}</button>}
+                  </div>
+                </article>
+              ) : (
+                <p class="muted small">{t("wiser.reviewDone")}</p>
+              )}
+            </div>
           )}
-        </div>
+        </>
       )}
 
       {domains.length > 0 && (
         <div class="dombar" role="group" aria-label={t("wiser.nuggetDomain")}>
-          <button type="button" class={`chip small ${!activeDomain ? "on" : ""}`} aria-pressed={!activeDomain} onClick={() => setActiveDomain("")}>{t("wiser.domainsAll")}</button>
+          <button type="button" class={`chip small ${!activeDomain ? "on" : ""}`} aria-pressed={!activeDomain} onClick={() => { setActiveDomain(""); setThoughtLimit(25); setLessonLimit(25); }}>{t("wiser.domainsAll")}</button>
           {domains.map(d => (
-            <button key={d} type="button" class={`chip small ${activeDomain === d ? "on" : ""}`} aria-pressed={activeDomain === d} onClick={() => setActiveDomain(activeDomain === d ? "" : d)}>{d}</button>
+            <button key={d} type="button" class={`chip small ${activeDomain === d ? "on" : ""}`} aria-pressed={activeDomain === d} onClick={() => { setActiveDomain(activeDomain === d ? "" : d); setThoughtLimit(25); setLessonLimit(25); }}>{d}</button>
           ))}
           <button type="button" class="link small" onClick={() => setEditDomains(!editDomains)}>{t("wiser.domainsEdit")}</button>
         </div>
@@ -210,69 +251,89 @@ function Home({ all }: { all: All }) {
         </div>
       )}
 
-      <h2>{t("wiser.lessons")}</h2>
-      {ai ? <>
-        <p class="muted">{t("wiser.lessonsBody")}</p>
-        <form class="row" onSubmit={e => { e.preventDefault(); write(); }}>
-          <input type="text" class="grow" placeholder={activeDomain ? activeDomain : t("wiser.topic")} aria-label={t("wiser.topic")} value={topic} maxLength={60} onInput={e => setTopic((e.target as HTMLInputElement).value)} disabled={writing} />
-          {writing ? <button type="button" class="btn ghost" onClick={() => stop.current?.abort()}>{t("chat.stop")}</button> : <button class="btn">{t("wiser.write")}</button>}
-        </form>
-        {writing && <p class="muted small" role="status">{t("wiser.writing")}</p>}
-      </> : <p class="muted">{t("wiser.noAi")} <button class="link" onClick={() => go("/settings#ai")}>{t("wiser.addKey")}</button></p>}
-      {all.lessons.length > 0 && (() => {
-        const groups = new Map<string, Lesson[]>();
-        for (const l of shown) {
-          const g = l.topics[0] || t("wiser.generalFolder");
-          (groups.get(g) ?? groups.set(g, []).get(g)!).push(l);
-        }
-        const entries = [...groups.entries()].sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]));
-        return <>
-          <h3>📚 {t("wiser.yours")} ({shown.length})</h3>
-          {all.lessons.length > 3 && <input type="search" placeholder={t("wiser.search")} aria-label={t("wiser.search")} value={q} onInput={e => setQ((e.target as HTMLInputElement).value)} />}
-          {entries.length > 1 ? entries.map(([folder, items], idx) => (
-            <details key={folder} class="folder" open={idx < 2 || !!q || !!activeDomain}>
-              <summary><b>📁 {folder}</b> <span class="muted small">({items.length})</span></summary>
-              <ul class="lessons">{items.map(row)}</ul>
-            </details>
-          )) : <ul class="lessons">{shown.map(row)}</ul>}
-          {!shown.length && <p class="muted">{t("wiser.noMatch", { q: q || activeDomain })}</p>}
-        </>;
-      })()}
-      {(!ai || !all.lessons.length) && all.starter.length > 0 && <>
-        <h3>{t("wiser.starter")}</h3>
-        <ul class="lessons">{all.starter.map(row)}</ul>
-      </>}
-
-      <div class="row revhead">
-        <h2>{t("wiser.savedThoughts")}</h2>
-        <button type="button" class="btn ghost small" onClick={() => { setAddingNugget(!addingNugget); if (!nuggetDomain && activeDomain) setNuggetDomain(activeDomain); }}>+ {t("wiser.addNugget")}</button>
-      </div>
-      {addingNugget && (
-        <form class="nugform" onSubmit={e => { e.preventDefault(); void saveNugget(); }}>
-          <textarea rows={3} maxLength={1200} placeholder={t("wiser.nuggetPlaceholder")} aria-label={t("wiser.nuggetPlaceholder")} value={nuggetText} onInput={e => setNuggetText((e.target as HTMLTextAreaElement).value)} />
-          <div class="row">
-            <input type="text" class="grow" maxLength={120} placeholder={t("wiser.nuggetSource")} aria-label={t("wiser.nuggetSource")} value={nuggetBy} onInput={e => setNuggetBy((e.target as HTMLInputElement).value)} />
-            <select aria-label={t("wiser.nuggetDomain")} value={nuggetDomain} onChange={e => setNuggetDomain((e.target as HTMLSelectElement).value)}>
-              <option value="">{t("wiser.nuggetNone")}</option>
-              {domains.map(d => <option key={d} value={d}>{d}</option>)}
-            </select>
-            <button class="btn small" disabled={!nuggetText.trim()}>{t("wiser.nuggetSave")}</button>
-          </div>
-        </form>
+      {tab === "lessons" && (
+        <>
+          <h2>{t("wiser.lessons")}</h2>
+          {ai ? <>
+            <p class="muted">{t("wiser.lessonsBody")}</p>
+            <form class="row" onSubmit={e => { e.preventDefault(); write(); }}>
+              <input type="text" class="grow" placeholder={activeDomain ? activeDomain : t("wiser.topic")} aria-label={t("wiser.topic")} value={topic} maxLength={60} onInput={e => setTopic((e.target as HTMLInputElement).value)} disabled={writing} />
+              {writing ? <button type="button" class="btn ghost" onClick={() => stop.current?.abort()}>{t("chat.stop")}</button> : <button class="btn">{t("wiser.write")}</button>}
+            </form>
+            {writing && <p class="muted small" role="status">{t("wiser.writing")}</p>}
+          </> : <p class="muted">{t("wiser.noAi")} <button class="link" onClick={() => go("/settings#ai")}>{t("wiser.addKey")}</button></p>}
+          {all.lessons.length > 0 && (() => {
+            const visibleLessons = shown.slice(0, lessonLimit);
+            const groups = new Map<string, Lesson[]>();
+            for (const l of visibleLessons) {
+              const g = l.topics[0] || t("wiser.generalFolder");
+              (groups.get(g) ?? groups.set(g, []).get(g)!).push(l);
+            }
+            const entries = [...groups.entries()].sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]));
+            return <>
+              <h3>📚 {t("wiser.yours")} ({shown.length})</h3>
+              {all.lessons.length > 3 && <input type="search" placeholder={t("wiser.search")} aria-label={t("wiser.search")} value={q} onInput={e => { setQ((e.target as HTMLInputElement).value); setLessonLimit(25); }} />}
+              {entries.length > 1 ? entries.map(([folder, items], idx) => (
+                <details key={folder} class="folder" open={idx < 2 || !!q || !!activeDomain}>
+                  <summary><b>📁 {folder}</b> <span class="muted small">({items.length})</span></summary>
+                  <ul class="lessons">{items.map(row)}</ul>
+                </details>
+              )) : <ul class="lessons">{visibleLessons.map(row)}</ul>}
+              {shown.length > lessonLimit && (
+                <p><button type="button" class="btn ghost small" onClick={() => setLessonLimit(n => n + 25)}>{t("wiser.showMore", { n: shown.length - lessonLimit })}</button></p>
+              )}
+              {!shown.length && <p class="muted">{t("wiser.noMatch", { q: q || activeDomain })}</p>}
+            </>;
+          })()}
+          {(!ai || !all.lessons.length) && all.starter.length > 0 && <>
+            <h3>{t("wiser.starter")}</h3>
+            <ul class="lessons">{all.starter.map(row)}</ul>
+          </>}
+        </>
       )}
-      {shownThoughts.length ? (
-        <ul class="saved">
-          {shownThoughts.map(th => (
-            <li key={th.id}>
-              {th.domain && <span class="revdom">{th.domain}</span>}
-              <blockquote class="wtext">{th.text}</blockquote>
-              <span class="muted small">{[th.by, th.from].filter(Boolean).join(" · ")}</span>{" "}
-              <button type="button" class="link small" onClick={() => import("./share").then(m => m.openShare({ text: th.text, note: th.act, author: th.by, source: th.from, domain: th.domain }))}>{t("share.button")}</button>{" "}
-              <button class="link danger" onClick={() => putThought({ ...th, gone: true })}>{t("wiser.unsave")}</button>
-            </li>
-          ))}
-        </ul>
-      ) : <p class="muted">{t("wiser.noSaved")}</p>}
+
+      {tab === "thoughts" && (
+        <>
+          <div class="row revhead">
+            <h2>{t("wiser.savedThoughts")} ({shownThoughts.length})</h2>
+            <button type="button" class="btn ghost small" onClick={() => { setAddingNugget(!addingNugget); if (!nuggetDomain && activeDomain) setNuggetDomain(activeDomain); }}>+ {t("wiser.addNugget")}</button>
+          </div>
+          {all.thoughts.length > 3 && (
+            <input type="search" placeholder={t("wiser.searchThoughts")} aria-label={t("wiser.searchThoughts")} value={thoughtQ} onInput={e => { setThoughtQ((e.target as HTMLInputElement).value); setThoughtLimit(25); }} style="margin-bottom:10px" />
+          )}
+          {addingNugget && (
+            <form class="nugform" onSubmit={e => { e.preventDefault(); void saveNugget(); }}>
+              <textarea rows={3} maxLength={1200} placeholder={t("wiser.nuggetPlaceholder")} aria-label={t("wiser.nuggetPlaceholder")} value={nuggetText} onInput={e => setNuggetText((e.target as HTMLTextAreaElement).value)} />
+              <div class="row">
+                <input type="text" class="grow" maxLength={120} placeholder={t("wiser.nuggetSource")} aria-label={t("wiser.nuggetSource")} value={nuggetBy} onInput={e => setNuggetBy((e.target as HTMLInputElement).value)} />
+                <select aria-label={t("wiser.nuggetDomain")} value={nuggetDomain} onChange={e => setNuggetDomain((e.target as HTMLSelectElement).value)}>
+                  <option value="">{t("wiser.nuggetNone")}</option>
+                  {domains.map(d => <option key={d} value={d}>{d}</option>)}
+                </select>
+                <button class="btn small" disabled={!nuggetText.trim()}>{t("wiser.nuggetSave")}</button>
+              </div>
+            </form>
+          )}
+          {shownThoughts.length ? (
+            <>
+              <ul class="saved">
+                {shownThoughts.slice(0, thoughtLimit).map(th => (
+                  <li key={th.id}>
+                    {th.domain && <span class="revdom">{th.domain}</span>}
+                    <blockquote class="wtext">{th.text}</blockquote>
+                    <span class="muted small">{[th.by, th.from].filter(Boolean).join(" · ")}</span>{" "}
+                    <button type="button" class="link small" onClick={() => import("./share").then(m => m.openShare({ text: th.text, note: th.act, author: th.by, source: th.from, domain: th.domain }))}>{t("share.button")}</button>{" "}
+                    <button class="link danger" onClick={() => putThought({ ...th, gone: true })}>{t("wiser.unsave")}</button>
+                  </li>
+                ))}
+              </ul>
+              {shownThoughts.length > thoughtLimit && (
+                <p><button type="button" class="btn ghost small" onClick={() => setThoughtLimit(n => n + 25)}>{t("wiser.showMore", { n: shownThoughts.length - thoughtLimit })}</button></p>
+              )}
+            </>
+          ) : <p class="muted">{t("wiser.noSaved")}</p>}
+        </>
+      )}
       <p><button class="link" onClick={() => go("/settings#wiser")}>{t("wiser.customize")}</button></p>
     </section>
   );
