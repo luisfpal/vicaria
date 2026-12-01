@@ -44,6 +44,8 @@ jobs:
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
         run: |
+          # Tauri treats an empty APPLE_CERTIFICATE env var as a set .p12 certificate; unset when no secret is configured.
+          [ -z "${APPLE_CERTIFICATE:-}" ] && unset APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY
           # Use a stable Developer ID identity when provided so macOS Keychain preserves ACLs across updates;
           # otherwise keep ad-hoc signing ("-") from tauri.conf.json.
           SIGN_CFG=""
