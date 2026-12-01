@@ -1,0 +1,200 @@
+// Lazy-loaded Dictionary & Translator popover for selected words or phrases.
+// Never imported in the initial bundle; loaded only when the reader taps Define or Translate.
+import { useEffect, useState } from "preact/hooks";
+import { activeRoute, stream, AiError } from "../ai/providers";
+import { t } from "../core/i18n";
+
+export const TRANSLATE_LANGS = [
+  { code: "es", name: "Español" },
+  { code: "en", name: "English" },
+  { code: "fr", name: "Français" },
+  { code: "de", name: "Deutsch" },
+  { code: "pt", name: "Português" },
+  { code: "it", name: "Italiano" },
+  { code: "ja", name: "日本語" },
+  { code: "zh", name: "中文" },
+] as const;
+
+const LANG_KEY = "vic:translate:lang";
+export function savedTargetLang(): string {
+  try {
+    const v = localStorage.getItem(LANG_KEY);
+    if (v) return v;
+  } catch { /* ignore */ }
+  return (navigator.language || "en").toLowerCase().startsWith("es") ? "es" : "en";
+}
+export function setTargetLang(code: string) {
+  try { localStorage.setItem(LANG_KEY, code); } catch { /* ignore */ }
+}
+
+interface DictEntry {
+  word: string;
+  phonetic?: string;
+  meanings: { partOfSpeech: string; definitions: { definition: string; example?: string }[] }[];
+}
+
+export function LookupPopover(p: {
+  mode: "define" | "translate";
+  text: string;
+  context: string;
+  bookTitle: string;
+  bookLang?: string;
+  onAskAi: (prompt: string) => void;
+  onClose: () => void;
+}) {
+  const [tab, setTab] = useState<"define" | "translate">(p.mode);
+  const [target, setTarget] = useState<string>(() => {
+    const saved = savedTargetLang();
+    // If translating an English book and target is English, default to Spanish (and vice versa).
+    if (p.bookLang?.toLowerCase().startsWith("en") && saved === "en") return "es";
+    if (p.bookLang?.toLowerCase().startsWith("es") && saved === "es") return "en";
+    return saved;
+  });
+  const [dict, setDict] = useState<DictEntry[] | null>(null);
+  const [dictErr, setDictErr] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [aiOut, setAiOut] = useState("");
+  const [aiErr, setAiErr] = useState("");
+  const [transOut, setTransOut] = useState("");
+  const [transErr, setTransErr] = useState("");
+
+  const cleanWord = p.text.trim().replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "");
+  const isSingleWord = cleanWord.length > 0 && !/\s/.test(cleanWord);
+  const route = activeRoute();
+
+  // Instant dictionary lookup for single English words via Free Dictionary API.
+  useEffect(() => {
+    if (tab !== "define") return;
+    setDict(null); setDictErr(""); setAiOut(""); setAiErr("");
+    if (!isSingleWord) return;
+    let alive = true;
+    setLoading(true);
+    fetch(`https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(cleanWord.toLowerCase())}`, { signal: AbortSignal.timeout(7000) })
+      .then(r => (r.ok ? r.json() : Promise.reject(new Error("not_found"))))
+      .then((data: DictEntry[]) => { if (alive) setDict(data.slice(0, 2)); })
+      .catch(() => { if (alive) setDictErr(t("lookup.noDict")); })
+      .finally(() => { if (alive) setLoading(false); });
+    return () => { alive = false; };
+  }, [tab, cleanWord, isSingleWord]);
+
+  // Translate selected word/phrase into target language (AI first for nuance, MyMemory fallback if no AI key).
+  useEffect(() => {
+    if (tab !== "translate") return;
+    let alive = true;
+    setTransOut(""); setTransErr(""); setLoading(true);
+    const langName = TRANSLATE_LANGS.find(l => l.code === target)?.name || target;
+    const run = async () => {
+      if (route) {
+        try {
+          let acc = "";
+          const prompt = `Translate the following ${isSingleWord ? "word" : "passage"} into ${langName}. Give the clear natural translation first, then one short plain-language line explaining any nuance in this context. No filler.\n\nSelected: "${p.text.trim()}"\nContext from "${p.bookTitle}": "${p.context.slice(0, 400)}"`;
+          await stream(route.route, route.key, [{ role: "user", content: prompt }], {
+            maxTokens: 320,
+            onText: d => { if (alive) { acc += d; setTransOut(acc); } },
+          });
+          if (alive) setLoading(false);
+          return;
+        } catch (e) {
+          if (!alive) return;
+          setTransErr(e instanceof AiError ? e.message : t("lookup.transFailed"));
+        }
+      }
+      // Fallback when no AI key is set: lightweight public translation API.
+      try {
+        const src = (p.bookLang || "en").slice(0, 2).toLowerCase();
+        const pair = src === target ? `autodetect|${target}` : `${src}|${target}`;
+        const r = await fetch(`https://api.mymemory.translated.net/get?q=${encodeURIComponent(p.text.trim().slice(0, 480))}&langpair=${encodeURIComponent(pair)}`, { signal: AbortSignal.timeout(9000) });
+        if (!r.ok) throw new Error(String(r.status));
+        const j = await r.json() as { responseData?: { translatedText?: string } };
+        if (alive) {
+          const out = j.responseData?.translatedText?.trim();
+          if (out) setTransOut(out);
+          else setTransErr(t("lookup.transFailed"));
+        }
+      } catch {
+        if (alive) setTransErr(t("lookup.transFailed"));
+      } finally {
+        if (alive) setLoading(false);
+      }
+    };
+    void run();
+    return () => { alive = false; };
+  }, [tab, target, p.text]);
+
+  const explainWithAi = async () => {
+    if (!route) { setAiErr(t("lookup.needKey")); return; }
+    setAiOut(""); setAiErr(""); setLoading(true);
+    try {
+      let acc = "";
+      const prompt = `Explain "${p.text.trim()}" from first principles in plain, clear language as it is used in "${p.bookTitle}". Give 1 crisp definition and 1 concrete example. No fluff.\n\nContext: "${p.context.slice(0, 500)}"`;
+      await stream(route.route, route.key, [{ role: "user", content: prompt }], {
+        maxTokens: 320,
+        onText: d => { acc += d; setAiOut(acc); },
+      });
+    } catch (e) {
+      setAiErr(e instanceof AiError ? e.message : t("lookup.aiFailed"));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <div class="lookup-sheet" role="dialog" aria-label={t("lookup.title")}>
+      <div class="row" style="justify-content:space-between">
+        <div class="row">
+          <button type="button" class={`chip small ${tab === "define" ? "on" : ""}`} onClick={() => setTab("define")}>{t("lookup.define")}</button>
+          <button type="button" class={`chip small ${tab === "translate" ? "on" : ""}`} onClick={() => setTab("translate")}>{t("lookup.translate")}</button>
+        </div>
+        <button type="button" class="icon" aria-label={t("reader.close")} onClick={p.onClose}>×</button>
+      </div>
+      <blockquote class="lookup-q">“{p.text.trim().slice(0, 220)}”</blockquote>
+
+      {tab === "define" && (
+        <div class="lookup-body">
+          {loading && !dict && !aiOut && <p class="muted small">{t("lookup.loading")}</p>}
+          {dict && dict.map((e, i) => (
+            <div key={i} class="dict-entry">
+              <b>{e.word}</b> {e.phonetic && <span class="muted small">{e.phonetic}</span>}
+              {e.meanings.slice(0, 3).map((m, mi) => (
+                <div key={mi} class="dict-m">
+                  <em class="muted small">{m.partOfSpeech}</em>
+                  <ul>
+                    {m.definitions.slice(0, 2).map((d, di) => (
+                      <li key={di}>{d.definition}{d.example && <div class="muted small">“{d.example}”</div>}</li>
+                    ))}
+                  </ul>
+                </div>
+              ))}
+            </div>
+          ))}
+          {(!isSingleWord || dictErr) && !aiOut && (
+            <p class="muted small">{isSingleWord ? dictErr : t("lookup.phraseHint")}</p>
+          )}
+          {aiOut && <div class="lookup-ai">{aiOut}</div>}
+          {aiErr && <p class="muted small">{aiErr}</p>}
+          <div class="row" style="margin-top:8px">
+            <button type="button" class="btn ghost small" disabled={loading} onClick={() => void explainWithAi()}>{t("lookup.explainInContext")}</button>
+            <button type="button" class="link small" onClick={() => p.onAskAi(t("lookup.askPrompt", { text: p.text.trim().slice(0, 140) }))}>{t("marks.ask")}</button>
+          </div>
+        </div>
+      )}
+
+      {tab === "translate" && (
+        <div class="lookup-body">
+          <label class="row small">
+            <span class="muted">{t("lookup.toLang")}</span>
+            <select value={target} onChange={e => { const v = (e.target as HTMLSelectElement).value; setTarget(v); setTargetLang(v); }}>
+              {TRANSLATE_LANGS.map(l => <option key={l.code} value={l.code}>{l.name}</option>)}
+            </select>
+          </label>
+          {loading && !transOut && <p class="muted small">{t("lookup.translating")}</p>}
+          {transOut && <div class="lookup-ai">{transOut}</div>}
+          {transErr && <p class="muted small">{transErr}</p>}
+          <div class="row" style="margin-top:8px">
+            <button type="button" class="link small" onClick={() => p.onAskAi(t("lookup.askPrompt", { text: p.text.trim().slice(0, 140) }))}>{t("marks.ask")}</button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

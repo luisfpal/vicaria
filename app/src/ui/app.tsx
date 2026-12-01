@@ -6,8 +6,7 @@ import type { FunctionComponent } from "preact";
 import { ErrorScreen } from "./errors";
 import { listBooks } from "../core/read";
 import { setupUpdates, afterOpen } from "./updates";
-import { importFiles, ensureClassic, moveLegacy, pickupNativeIncoming } from "./importer";
-import { startSync, pickUpPairLink } from "./sync-ui";
+import { importFiles, moveLegacy, pickupNativeIncoming } from "./importer";
 import { t } from "../core/i18n";
 
 // Screens other than the library and the book are their own files, so the first script stays small; they are
@@ -48,7 +47,7 @@ export function App() {
   const [crash, resetCrash] = useErrorBoundary();
   const [noStorage, setNoStorage] = useState(false);
   useEffect(() => {
-    pickUpPairLink();
+    if (location.hash.startsWith("#pair=")) void import("./sync-ui").then(m => m.pickUpPairLink());
     listBooks().then(bs => { if (bs.length || !library.get().length) setLibrary(bs); }).catch(() => setNoStorage(true)).finally(() => afterOpen());
     setupUpdates();
     const idle = (window as unknown as { requestIdleCallback?: (f: () => void) => void }).requestIdleCallback || ((f: () => void) => setTimeout(f, 300));
@@ -56,11 +55,10 @@ export function App() {
       for (const S of [Reader, Ideas, Places, Discover, Settings, Privacy, Wiser]) void S.preload();
       books.warm();
       await moveLegacy();
-      ensureClassic();
       books.call("refresh").then(bs => setLibrary(bs as never)).catch(() => {});
       applySyncedBg().catch(() => {});
       if (localStorage.getItem("vic:wiser:notify")) import("../wiser/notify").then(m => m.start()).catch(() => {}); // the optional daily reminder
-      startSync(); // only on a paired device; loads the sync code then
+      if (localStorage.getItem("xsync")) import("./sync-ui").then(m => m.startSync()).catch(() => {}); // only on a paired device; loads sync code then
       // models the reader asked for: an interrupted download resumes (the code loads only if there is one)
       if (localStorage.getItem("vicaria.models.wanted")) import("../models/client").then(m => m.checkModels()).catch(() => {});
       setTimeout(() => books.call("compact").catch(e => console.warn("compact", e)), 2000); // pack the mark log so big libraries stay fast to read, after start-up settles
@@ -73,6 +71,19 @@ export function App() {
     lq?.setConsumer(async p => { if (p.files?.length) importFiles(await Promise.all(p.files.map(f => f.getFile()))); });
     const onFocus = () => { if ("__TAURI_INTERNALS__" in window) void pickupNativeIncoming(); };
     if ("__TAURI_INTERNALS__" in window) {
+      // Pull Android system bar insets immediately on startup if the bridge is present.
+      const ib = (window as unknown as { VicariaInsets?: { get(): string } }).VicariaInsets;
+      if (ib) {
+        try {
+          const [top, bottom, left, right] = ib.get().split(",").map(Number);
+          const s = document.documentElement.style;
+          if (top >= 0) s.setProperty("--vic-sat", `${top}px`);
+          if (bottom >= 0) s.setProperty("--vic-sab", `${bottom}px`);
+          if (left >= 0) s.setProperty("--vic-sal", `${left}px`);
+          if (right >= 0) s.setProperty("--vic-sar", `${right}px`);
+        } catch { /* ignore */ }
+      }
+      (window as unknown as { __vicIncomingReady?: () => void }).__vicIncomingReady = () => { void pickupNativeIncoming(); };
       void pickupNativeIncoming();
       import("@tauri-apps/api/event").then(m => m.listen("native-incoming-file", () => void pickupNativeIncoming())).catch(() => {});
     }

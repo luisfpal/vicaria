@@ -48,7 +48,7 @@ for (const [label, viewport] of [["desktop", { width: 1280, height: 860 }], ["ph
     const last = body.messages[body.messages.length - 1];
     const text = typeof last.content === "string" ? last.content : last.content.find(x => x.type === "text").text;
     if (/single word OK/.test(text)) return route.fulfill({ status: 200, contentType: "text/event-stream", body: 'data: {"choices":[{"delta":{"content":"OK"}}]}\n\ndata: [DONE]\n\n' });
-    if (/hand on the lessons/.test(body.messages[0].content)) {
+    if (/Reply with JSON only|hand on the lessons/.test(body.messages[0].content)) {
       const card = { core: "Expect difficult people each morning and keep your own judgment calm.", lessons: [{ lesson: "Wrongdoers share your nature", why: "He calls them kin who partake of the same reason." }, { lesson: "Only judgment can injure you", why: "No one can fix ugliness on you; harm comes from opinion." }, { lesson: "Cooperation is natural", why: "Like hands and eyelids, people exist to work together." }], remember: "", terms: [], diagram: { type: "cause", title: "How an insult becomes harm", nodes: [{ id: "a", label: "Someone acts badly" }, { id: "b", label: "You judge harm" }, { id: "c", label: "Anger follows" }, { id: "d", label: "Your mind is disturbed" }, { id: "e", label: "You act badly in turn" }], edges: [{ from: "a", to: "b", label: "prompts" }, { from: "b", to: "c", label: "produces" }, { from: "c", to: "d", label: "causes" }, { from: "d", to: "e", label: "leads to" }] } };
       return route.fulfill({ status: 200, contentType: "text/event-stream", body: `data: ${JSON.stringify({ choices: [{ delta: { content: JSON.stringify(card) } }] })}\n\ndata: [DONE]\n\n` });
     }
@@ -60,7 +60,9 @@ for (const [label, viewport] of [["desktop", { width: 1280, height: 860 }], ["ph
 
   // ---- the key ----
   await p.goto(BASE + "/");
-  await p.waitForFunction(() => localStorage.getItem("vic:classic") === "done", null, { timeout: 30000 });
+  await p.locator('.lib-tools input[type="file"]').setInputFiles("public/classics/meditations.epub");
+  await p.waitForURL(/\/book\/[0-9a-f]{16}/, { timeout: 30000 });
+  const id = p.url().match(/\/book\/([0-9a-f]{16})/)?.[1];
   await p.goto(BASE + "/settings#ai");
   await p.getByLabel("Provider").selectOption({ label: "DeepSeek" }); await p.getByLabel("DeepSeek API key").fill("sk-mock-not-a-real-key");
   await p.getByRole("button", { name: "Add key" }).click();
@@ -71,7 +73,6 @@ for (const [label, viewport] of [["desktop", { width: 1280, height: 860 }], ["ph
   if (stored) fail(`${label}: the key went into the synced op log`);
 
   // ---- a question in chapter mode ----
-  const id = await p.evaluate(() => localStorage.getItem("vic:classic-id"));
   await p.goto(`${BASE}/book/${id}?s=3&b=0`);
   await p.locator(".prose [data-b]").first().waitFor();
   const before = fetched.length;
@@ -206,8 +207,10 @@ for (const avail of ["downloadable", "unavailable"]) {
     localStorage.setItem("vic:aikey:deepseek", "sk-mock-not-a-real-key");
   }, avail);
   const p = await ctx.newPage();
-  await p.goto(BASE + "/"); await p.waitForFunction(() => localStorage.getItem("vic:classic") === "done", null, { timeout: 30000 });
-  const id = await p.evaluate(() => localStorage.getItem("vic:classic-id"));
+  await p.goto(BASE + "/");
+  await p.locator('.lib-tools input[type="file"]').setInputFiles("public/classics/meditations.epub");
+  await p.waitForURL(/\/book\/[0-9a-f]{16}/, { timeout: 30000 });
+  const id = p.url().match(/\/book\/([0-9a-f]{16})/)?.[1];
   await p.goto(`${BASE}/book/${id}?s=3&b=0`); await p.locator(".prose [data-b]").first().waitFor();
   await p.getByRole("button", { name: "Ask about this book" }).click();
   await p.getByLabel("Question").waitFor();

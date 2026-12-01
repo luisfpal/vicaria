@@ -47,7 +47,7 @@
 - **Ask the book, with page citations.** Answers quote the passages they used, and a tap jumps to the page. By default only what you have already read is sent, so nothing is spoiled. Includes chapter cards with verified quotes, semantic SVG diagrams, math rendering, and editable AI skills.
 - **Keep and review what you learn.** Highlight in six named colours, add margin notes, or capture standalone nuggets by life domain. Daily Review brings highlights and nuggets back on a spaced-repetition schedule, and the Ideas graph shows how your books connect.
 - **Listen offline, even with the screen locked.** Any book or saved essay reads aloud with on-device studio voices (44.1 kHz neural TTS on desktop and Android) and lock-screen media controls, plus hands-free voice chat with on-device Whisper dictation.
-- **Books, PDFs, and web articles in one shelf.** Open any DRM-free EPUB or PDF, search Standard Ebooks, Open Library, Project Gutenberg, or Anna's Archive, or paste a Substack or web article link to strip ads and read it offline like a book.
+- **Books, PDFs, and web articles in one shelf.** Open any DRM-free EPUB or PDF, search Standard Ebooks, Open Library, or Project Gutenberg, or paste a Substack or web article link to strip ads and read it offline like a book.
 - **Share clean quote cards.** Export any highlight, daily thought, nugget, or lesson as a crisp PNG quote card (Obsidian, Paper, or Ink) or clean text.
 - **Yours alone, hardened for untrusted files.** Books, notes, and keys stay on your device. Sync directly between devices by scanning a code (end-to-end encrypted). Every imported EPUB and PDF is checked for zip bombs, active scripts, and remote tracking pixels before opening.
 
@@ -102,7 +102,7 @@ The Mac app is ad-hoc signed, so Homebrew (`brew install --cask luisfpal/tap/vic
 
 ## Books and articles
 
-A classic is ready on your shelf the first time you open Vicaria. **Discover** searches Standard Ebooks, Open Library, Project Gutenberg, and Anna's Archive, or add any DRM-free EPUB or PDF from your device ("Open with Vicaria" works on Mac, Linux, and Android). Paste a public Substack, newsletter, or essay URL (or paste the text) in Discover to save it as a clean offline EPUB.
+A classic is ready on your shelf the first time you open Vicaria. **Discover** searches Standard Ebooks, Open Library, and Project Gutenberg, or add any DRM-free EPUB or PDF from your device ("Open with Vicaria" or Share works on Mac, Linux, and Android). Paste a public Substack, newsletter, or essay URL (or paste the text) in Discover to save it as a clean offline EPUB.
 
 ## AI
 

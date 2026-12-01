@@ -11,14 +11,17 @@ import { canRecord, record, transcribe, warmDictation, type Recording } from "..
 import { progressOf, startModel, checkModels } from "../models/client";
 import { isNativeStt, initNativeStt, nativeSttProgress, startNativeStt } from "../models/native-stt";
 import { voiceSupport, voiceMode, installVoice, listen, voiceError, type Rec } from "../ai/voice";
-import { speakMarkdown, createSpeechStream, stopSpeaking, isSpeaking, onSpeakChange, type SpeechQueue } from "../ai/speak";
+import { speakMarkdown, createSpeechStream, stopSpeaking, isSpeaking, onSpeakChange, getSpeakRate, setSpeakRate, SPEAK_RATES, type SpeechQueue } from "../ai/speak";
 import { loadSkills, addSkill, extractInlineSkill, onSkills, type Skill } from "../ai/skills";
 import { toast } from "./state";
 import { go } from "./state";
 import { t } from "../core/i18n";
 
+export interface TocItem { title: string; section: number; block: number; depth: number }
+
 export interface AskProps {
   book: BookInfo;
+  toc?: TocItem[];
   place: () => { section: number; block: number };
   selection?: { section: number; block: number; text: string; markId?: string } | null;
   picture?: Blob | null; // a picture from the book to ask about
@@ -27,6 +30,36 @@ export interface AskProps {
   onMarkRemoved?: (markId: string) => void;
   onSaveMarkNote?: (markId: string, note: string) => void;
   onHighlightQuote?: (quote: string, note: string) => Promise<boolean>;
+}
+
+// Resolve whether a section sits inside a nested subchapter (depth > 0) and collect all sections of its parent chapter.
+function parentChapterGroup(toc: TocItem[] | undefined, section: number): { title: string; sections: number[] } | null {
+  if (!toc || !toc.length) return null;
+  let curIdx = -1;
+  for (let i = 0; i < toc.length; i++) {
+    if (toc[i].section <= section) curIdx = i;
+    else break;
+  }
+  if (curIdx < 0 || toc[curIdx].depth <= 0) return null;
+  let pIdx = curIdx;
+  while (pIdx > 0 && toc[pIdx].depth > 0) pIdx--;
+  if (toc[pIdx].depth > 0) return null;
+  const startSec = toc[pIdx].section;
+  let endSec = Infinity;
+  for (let j = pIdx + 1; j < toc.length; j++) {
+    if (toc[j].depth === 0 && toc[j].section > startSec) { endSec = toc[j].section; break; }
+  }
+  const sections: number[] = [];
+  for (let j = pIdx; j < toc.length; j++) {
+    if (toc[j].section >= endSec) break;
+    if (!sections.includes(toc[j].section)) sections.push(toc[j].section);
+  }
+  return sections.length > 1 ? { title: toc[pIdx].title, sections } : null;
+}
+
+function nextRate(cur: number): number {
+  const idx = SPEAK_RATES.findIndex(r => r > cur + 0.01);
+  return idx >= 0 ? SPEAK_RATES[idx] : SPEAK_RATES[0];
 }
 
 let katex: KatexLike | null = null;
@@ -108,20 +141,29 @@ async function picture(f: Blob): Promise<Part & { type: "image" }> {
 }
 
 // The card for the chapter on screen: made on request from the chapter's text, kept and synced as an op
-function ChapterCard(p: { book: BookInfo; section: number; chapter: string; label: (id: string) => string; onCite: (id: string) => void; onHighlightQuote?: (quote: string, note: string) => Promise<boolean> }) {
+function ChapterCard(p: { book: BookInfo; toc?: TocItem[]; section: number; chapter: string; label: (id: string) => string; onCite: (id: string) => void; onHighlightQuote?: (quote: string, note: string) => Promise<boolean> }) {
+  const parent = parentChapterGroup(p.toc, p.section);
+  const [useParent, setUseParent] = useState(!!parent);
+  const targetSection = parent && useParent ? parent.sections[0] : p.section;
+  const targetTitle = parent && useParent ? parent.title : p.chapter;
   const [card, setCard] = useState<import("../ai/cards").Card | null | undefined>(undefined);
   const [state, setState] = useState<string>("");
   const [doneQuotes, setDoneQuotes] = useState<Record<number, boolean>>({});
+  const [playing, setPlaying] = useState(false);
+  const [rate, setRate] = useState(() => getSpeakRate());
   const r = activeRoute();
-  useEffect(() => { let on = true; setCard(undefined); import("../ai/cards").then(m => m.savedCard(p.book.id, p.section)).then(c => on && setCard(c)); return () => { on = false; }; }, [p.book.id, p.section]);
+  useEffect(() => onSpeakChange(() => { if (!isSpeaking()) setPlaying(false); }), []);
+  useEffect(() => { let on = true; setCard(undefined); import("../ai/cards").then(m => m.savedCard(p.book.id, targetSection)).then(c => on && setCard(c)); return () => { on = false; }; }, [p.book.id, targetSection]);
   const make = async () => {
     if (!r) return; const done = busy("card"); setState(t("chat.readingChapter"));
     try {
       const [m, { passages }] = await Promise.all([import("../ai/cards"), import("../core/read")]);
-      const text = ((await passages(p.book.id)) ?? []).filter(x => x.section === p.section).map(x => x.text).join("\n\n");
+      const all = (await passages(p.book.id)) ?? [];
+      const wanted = parent && useParent ? new Set(parent.sections) : new Set([p.section]);
+      const text = all.filter(x => wanted.has(x.section)).map(x => x.text).join("\n\n");
       if (!text.trim()) { setState(t("chat.noChapterText")); return; }
-      const c = await m.makeCard(r.route, r.key, p.book, p.chapter, text);
-      await m.saveCard(p.book.id, p.section, c); setCard(c); setState("");
+      const c = await m.makeCard(r.route, r.key, p.book, targetTitle, text);
+      await m.saveCard(p.book.id, targetSection, c); setCard(c); setState("");
     } catch (e) { setState(e instanceof AiError ? e.message : (e as Error).message || t("chat.cardFailed")); }
     finally { done(); }
   };
@@ -129,10 +171,24 @@ function ChapterCard(p: { book: BookInfo; section: number; chapter: string; labe
   useEffect(() => { if (card) import("../ai/cards").then(m => setMd(m.cardMarkdown(card))); }, [card]);
   return (
     <div class="cardview">
+      {parent && (
+        <div class="row" style="margin-bottom:10px">
+          <button type="button" class={`chip small ${useParent ? "on" : ""}`} onClick={() => setUseParent(true)}>{t("chat.fullChapter")}: {parent.title}</button>
+          <button type="button" class={`chip small ${!useParent ? "on" : ""}`} onClick={() => setUseParent(false)}>{t("chat.thisSubchapter")}: {p.chapter}</button>
+        </div>
+      )}
       {card === undefined ? <p class="muted">{t("chat.loading")}</p> : card ? <>
         <Answer text={md} sent={new Set()} done label={p.label} onCite={p.onCite} />
         <div class="row ans-tools">
-          <button type="button" class="link small" onClick={() => void (isSpeaking() ? stopSpeaking() : speakMarkdown(md, navigator.language || "en"))}>{t("voice.listen")}</button>
+          <button type="button" class="chip small" onClick={() => {
+            if (playing && isSpeaking()) { stopSpeaking(); setPlaying(false); return; }
+            setPlaying(true);
+            void speakMarkdown(md, navigator.language || "en");
+          }}>{playing ? `⏹ ${t("voice.stop")}` : `🔊 ${t("voice.listen")}`}</button>
+          <button type="button" class="chip small" title={t("chat.speakSpeed")} onClick={() => {
+            const nr = setSpeakRate(nextRate(rate));
+            setRate(nr);
+          }}>{rate}×</button>
         </div>
         {card.quotes && card.quotes.length > 0 && p.onHighlightQuote && (
           <div class="card-quotes">
@@ -172,8 +228,78 @@ function ChapterCard(p: { book: BookInfo; section: number; chapter: string; labe
   );
 }
 
+function PodcastView(p: { book: BookInfo; section: number; chapter: string }) {
+  const [scope, setScope] = useState<"chapter" | "book">("chapter");
+  const [ep, setEp] = useState<import("../ai/podcast").PodcastEpisode | null>(null);
+  const [busyState, setBusyState] = useState("");
+  const [activeTurn, setActiveTurn] = useState<number | null>(null);
+  const [rate, setRate] = useState(() => getSpeakRate());
+  const r = activeRoute();
+
+  useEffect(() => () => { void import("../ai/podcast").then(m => m.stopPodcast()); }, []);
+
+  const make = async () => {
+    if (!r) return;
+    const done = busy("podcast");
+    setBusyState(t("podcast.generating"));
+    try {
+      const [pm, { passages }] = await Promise.all([import("../ai/podcast"), import("../core/read")]);
+      const all = (await passages(p.book.id)) ?? [];
+      const chosen = scope === "chapter" ? all.filter(x => x.section === p.section) : all;
+      const text = chosen.map(x => x.text).join("\n\n");
+      if (!text.trim()) { setBusyState(t("chat.noChapterText")); return; }
+      const out = await pm.generatePodcast(r.route, r.key, p.book, scope === "chapter" ? p.chapter : p.book.title, text, navigator.language || "en");
+      setEp(out);
+      setBusyState("");
+    } catch (e) {
+      setBusyState(e instanceof AiError ? e.message : (e as Error).message || t("podcast.failed"));
+    } finally { done(); }
+  };
+
+  const togglePlay = async (from = 0) => {
+    const pm = await import("../ai/podcast");
+    if (activeTurn !== null) { pm.stopPodcast(); setActiveTurn(null); return; }
+    if (!ep) return;
+    setActiveTurn(from);
+    void pm.playPodcast(ep, from, idx => setActiveTurn(idx), () => setActiveTurn(null));
+  };
+
+  return (
+    <div class="cardview">
+      <p class="muted small">{t("podcast.intro")}</p>
+      <div class="row" style="margin:8px 0 12px">
+        <button type="button" class={`chip small ${scope === "chapter" ? "on" : ""}`} onClick={() => setScope("chapter")}>{t("chat.thisChapter")}</button>
+        <button type="button" class={`chip small ${scope === "book" ? "on" : ""}`} onClick={() => setScope("book")}>{t("podcast.wholeBook")}</button>
+        <button type="button" class="btn small" disabled={busyState.endsWith("…")} onClick={() => void make()}>{ep ? t("podcast.regenerate") : `🎙️ ${t("podcast.generate")}`}</button>
+      </div>
+      {busyState && <p class={busyState.endsWith("…") ? "muted thinking" : "err"} role="status">{busyState}</p>}
+      {ep && (
+        <>
+          <h3>{ep.title}</h3>
+          <div class="row ans-tools" style="margin-bottom:10px">
+            <button type="button" class="btn small" onClick={() => void togglePlay(0)}>{activeTurn !== null ? `⏹ ${t("voice.stop")}` : `▶ ${t("podcast.play")}`}</button>
+            <button type="button" class="chip small" onClick={() => setRate(setSpeakRate(nextRate(rate)))}>{rate}×</button>
+            <button type="button" class="link small" onClick={async () => {
+              const pm = await import("../ai/podcast");
+              await navigator.clipboard?.writeText(pm.podcastTranscript(ep));
+              toast(t("reader.copied"));
+            }}>{t("podcast.copyScript")}</button>
+          </div>
+          <div class="pod-turns">
+            {ep.turns.map((tr, i) => (
+              <div key={i} class={`pod-turn ${activeTurn === i ? "on" : ""}`} onClick={() => void togglePlay(i)}>
+                <b class={tr.speaker === "Alex" ? "spk-a" : "spk-b"}>{tr.speaker}:</b> <span>{tr.text}</span>
+              </div>
+            ))}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
 export function AskPanel(p: AskProps) {
-  const [mode, setMode] = useState<"chapter" | "book" | "card">("chapter");
+  const [mode, setMode] = useState<"chapter" | "book" | "card" | "podcast">("chapter");
   const [whole, setWhole] = useState(false);
   const [useWeb, setUseWeb] = useState(() => { try { return localStorage.getItem("vic:ask:web") === "1"; } catch { return false; } });
   const [sel, setSel] = useState(p.selection ?? null);
@@ -323,16 +449,18 @@ export function AskPanel(p: AskProps) {
         <button role="radio" aria-checked={mode === "chapter"} class={`chip ${mode === "chapter" ? "on" : ""}`} onClick={() => setMode("chapter")}>{t("chat.thisChapter")}</button>
         <button role="radio" aria-checked={mode === "book"} class={`chip ${mode === "book" ? "on" : ""}`} onClick={() => setMode("book")}>{t("chat.bookSoFar")}</button>
         <button role="radio" aria-checked={mode === "card"} class={`chip ${mode === "card" ? "on" : ""}`} onClick={() => setMode("card")}>{t("chat.chapterCard")}</button>
-        {mode !== "card" && (
+        <button role="radio" aria-checked={mode === "podcast"} class={`chip ${mode === "podcast" ? "on" : ""}`} onClick={() => setMode("podcast")}>🎙️ {t("podcast.tab")}</button>
+        {mode !== "card" && mode !== "podcast" && (
           <div class="row whole">
             <label><input type="checkbox" checked={whole} onChange={e => setWhole((e.target as HTMLInputElement).checked)} /> {t("chat.includeUnread")}</label>
             <label><input type="checkbox" checked={useWeb} onChange={e => { const v = (e.target as HTMLInputElement).checked; setUseWeb(v); try { localStorage.setItem("vic:ask:web", v ? "1" : "0"); } catch { /* ignore */ } }} /> {t("chat.webContext")}</label>
           </div>
         )}
       </div>
-      {reading && <p class="muted small" data-embed={reading.done >= reading.total ? "done" : `${reading.done}/${reading.total}`} role="status">{reading.done >= reading.total ? t("chat.readyForMeaning") : t("chat.readingForMeaning", { pct: Math.floor(100 * reading.done / reading.total) })}</p>}
-      {mode === "card" && <ChapterCard book={p.book} section={p.place().section} chapter={p.chapterOf(p.place().section)} label={label} onCite={cite} onHighlightQuote={p.onHighlightQuote} />}
-      {mode !== "card" && <>
+      {reading && reading.done < reading.total && mode !== "card" && mode !== "podcast" && <p class="muted small" style="padding:6px 14px 0;margin:0" data-embed={`${reading.done}/${reading.total}`} role="status">{t("chat.readingForMeaning", { pct: Math.floor(100 * reading.done / reading.total) })}</p>}
+      {mode === "card" && <ChapterCard book={p.book} toc={p.toc} section={p.place().section} chapter={p.chapterOf(p.place().section)} label={label} onCite={cite} onHighlightQuote={p.onHighlightQuote} />}
+      {mode === "podcast" && <PodcastView book={p.book} section={p.place().section} chapter={p.chapterOf(p.place().section)} />}
+      {mode !== "card" && mode !== "podcast" && <>
       <div class="turns" ref={list} aria-live="polite">
         {!turns.length && !live && (
           <div class="ask-empty">

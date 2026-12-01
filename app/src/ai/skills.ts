@@ -17,19 +17,19 @@ export function onSkills(f: () => void) { subs.add(f); return () => subs.delete(
 export function exampleSkills(lang = "en"): Skill[] {
   if (lang.toLowerCase().startsWith("es")) {
     return [
+      { id: "tldr", name: "TL;DR primeros principios", prompt: "Dame el resumen directo y sin relleno desde primeros principios, en un relato claro y conciso. Quita jerga innecesaria y explica el mecanismo real." },
+      { id: "feynman", name: "Explicar simple (Feynman)", prompt: "Explica la idea más compleja de aquí desde primeros principios, con palabras simples y una analogía cotidiana concreta." },
+      { id: "compare", name: "Comparar capítulos", prompt: "Compara esta parte con los capítulos anteriores del libro: qué idea continúa, qué cambia y qué se contradice o profundiza." },
       { id: "diagram", name: "Diagrama visual", prompt: "Dibuja un diagrama semántico en bloque ```diagram JSON que capture la estructura lógica, causal o de proceso de esta parte. Usa etiquetas claras y concisas." },
-      { id: "thesis", name: "Tesis central", prompt: "¿Cuál es la tesis central de esta parte y los argumentos clave que usa el autor? Responde en 3 frases claras." },
-      { id: "feynman", name: "Explicar simple", prompt: "Explica la idea más difícil de aquí con palabras sencillas y una analogía cotidiana concreta." },
-      { id: "socratic", name: "Preguntas socráticas", prompt: "Hazme 3 preguntas agudas sobre esta parte para poner a prueba si realmente la entendí, sin darme todavía las respuestas." },
       { id: "critique", name: "Puntos ciegos", prompt: "Resume la versión más fuerte del argumento del autor y señala su mayor supuesto oculto o punto ciego." },
       { id: "apply", name: "Aplicar hoy", prompt: "Convierte la idea principal de esta parte en una acción concreta que pueda probar hoy." },
     ];
   }
   return [
+    { id: "tldr", name: "First-principles TL;DR", prompt: "Give me the no-BS summary from first principles in a crisp, clear narrative. Strip out jargon and fluff and explain the real underlying mechanism." },
+    { id: "feynman", name: "Feynman explain", prompt: "Explain the hardest idea here from first principles in plain language with one concrete everyday analogy." },
+    { id: "compare", name: "Compare chapters", prompt: "Compare this section with earlier chapters of the book: what builds on prior ideas, what shifts, and what contrasts?" },
     { id: "diagram", name: "Visual diagram", prompt: "Draw a clean semantic ```diagram JSON block that captures the causal, process, cycle, or conceptual structure here. Keep labels short and concrete." },
-    { id: "thesis", name: "Core thesis", prompt: "What is the core argument here and the strongest evidence the author gives? Answer in 3 crisp sentences." },
-    { id: "feynman", name: "Feynman explain", prompt: "Explain the hardest idea here in plain language with one concrete everyday analogy." },
-    { id: "socratic", name: "Socratic tutor", prompt: "Ask me 3 sharp questions about this passage to test whether I actually understand it, without giving the answers yet." },
     { id: "critique", name: "Steelman & critique", prompt: "State the strongest version of the author's argument, then identify its biggest hidden assumption or blind spot." },
     { id: "apply", name: "Apply today", prompt: "Turn the main idea here into one concrete experiment or action I can try today." },
   ];

@@ -56,10 +56,16 @@ export function Reader({ id }: { id: string }) {
   const [pic, setPic] = useState<{ img: HTMLImageElement; block: number; x: number; y: number } | null>(null);
   const [askPic, setAskPic] = useState<Blob | null>(null);
   const [Ask, setAsk] = useState<typeof import("./chat").AskPanel | null>(null);
+  const [Lookup, setLookup] = useState<typeof import("./lookup").LookupPopover | null>(null);
+  const [lookupReq, setLookupReq] = useState<{ mode: "define" | "translate"; text: string; context: string; a: Anchor } | null>(null);
+  const [trLang, setTrLang] = useState<string | null>(null);
+  const [trBlocks, setTrBlocks] = useState<string[] | null>(null);
+  const [trBusy, setTrBusy] = useState(false);
   // reading aloud: loaded on the first tap of Listen; it carries on into the next section by itself
   const [Listen, setListen] = useState<typeof import("./listen") | null>(null);
   const listenNext = useRef(false);
   useEffect(() => { if (panel === "ask" && !Ask) import("./chat").then(m => setAsk(() => m.AskPanel)); }, [panel]);
+  useEffect(() => { if (lookupReq && !Lookup) import("./lookup").then(m => setLookup(() => m.LookupPopover)); }, [lookupReq]);
   const prose = useRef<HTMLDivElement>(null);
   const target = useRef<{ block: number; frag?: string; flash?: boolean } | null>(null);
   const hoverT = useRef<number>(0);
@@ -270,12 +276,81 @@ export function Reader({ id }: { id: string }) {
     clearTimeout(hoverT.current);
     if (ref) hoverT.current = window.setTimeout(() => showNote(ref), 180);
   };
-  const onUp = () => setTimeout(() => {
-    const s = getSelection(); if (!s || s.isCollapsed || !sec || !prose.current?.contains(s.anchorNode)) { setSel(null); return; }
-    const a = anchorFromRange(s.getRangeAt(0), sec.idx); if (!a) return;
+  const syncSelection = () => {
+    const s = getSelection();
+    if (!s || s.isCollapsed || !sec || !prose.current?.contains(s.anchorNode)) { setSel(null); return; }
+    const a = anchorFromRange(s.getRangeAt(0), sec.idx); if (!a) { setSel(null); return; }
     const r = s.getRangeAt(0).getBoundingClientRect();
+    if (!r.width && !r.height) return;
     setSel({ a, x: r.left + r.width / 2, y: r.top - 8 });
-  }, 10);
+  };
+  const onUp = () => setTimeout(syncSelection, 10);
+
+  // Android WebView & iOS WKWebView update text selections via selectionchange when users long-press or drag handles,
+  // often without firing touchend on the article. Debouncing selectionchange keeps the dock smooth and reliable.
+  useEffect(() => {
+    let timer = 0;
+    const onSel = () => {
+      clearTimeout(timer);
+      timer = window.setTimeout(syncSelection, 140);
+    };
+    document.addEventListener("selectionchange", onSel);
+    return () => { clearTimeout(timer); document.removeEventListener("selectionchange", onSel); };
+  }, [sec]);
+
+  // Reset chapter translation overlay when switching sections; auto-load cached translation if user kept a language active.
+  useEffect(() => {
+    let alive = true;
+    setTrBlocks(null);
+    if (!sec || !trLang) return;
+    import("../ai/translate").then(m => m.getCachedTranslation(id, sec.idx, trLang)).then(cached => {
+      if (alive && cached && cached.blocks.length === sec.blocks.length) setTrBlocks(cached.blocks);
+    }).catch(() => {});
+    return () => { alive = false; };
+  }, [id, sec?.idx, trLang]);
+
+  // Apply or restore translated paragraph text in-place as a pure presentation layer (anchors & originals untouched).
+  useEffect(() => {
+    const el = prose.current;
+    if (!el || !sec) return;
+    const nodes = el.querySelectorAll<HTMLElement>("[data-b]");
+    if (trBlocks && trLang) {
+      nodes.forEach(n => {
+        const bi = Number(n.dataset.b);
+        if (bi >= 0 && bi < trBlocks.length && trBlocks[bi]) {
+          if (n.dataset.origHtml === undefined) n.dataset.origHtml = n.innerHTML;
+          n.textContent = trBlocks[bi];
+        }
+      });
+    } else {
+      nodes.forEach(n => {
+        if (n.dataset.origHtml !== undefined) {
+          n.innerHTML = n.dataset.origHtml;
+          delete n.dataset.origHtml;
+        }
+      });
+    }
+  }, [trBlocks, trLang, sec]);
+
+  const toggleChapterTranslate = async () => {
+    if (!sec || !h || trBusy) return;
+    if (trLang) { setTrLang(null); setTrBlocks(null); return; }
+    setTrBusy(true);
+    try {
+      const [{ savedTargetLang, TRANSLATE_LANGS }, trMod] = await Promise.all([import("./lookup"), import("../ai/translate")]);
+      let target = savedTargetLang();
+      if (h.meta.language?.toLowerCase().startsWith(target)) target = target === "es" ? "en" : "es";
+      const langName = TRANSLATE_LANGS.find(l => l.code === target)?.name || target;
+      const res = await trMod.translateSection(id, sec.idx, sec.blocks, target, langName, h.meta.title);
+      setTrLang(target);
+      setTrBlocks(res.blocks);
+      toast(t("reader.translatedTo", { lang: langName }));
+    } catch (e) {
+      toast((e as Error).message || t("lookup.transFailed"));
+    } finally {
+      setTrBusy(false);
+    }
+  };
 
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
@@ -340,6 +415,7 @@ export function Reader({ id }: { id: string }) {
         <button class="icon" aria-label={t("reader.bookmarkPage")} onClick={e => { const a = topAnchor(); const r = (e.currentTarget as HTMLElement).getBoundingClientRect(); if (a) bookmark(a, r.left, r.bottom + 8); }}><svg width="16" height="18" viewBox="0 0 16 18" aria-hidden="true"><path d="M3 1.5h10v15l-5-3.6-5 3.6z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" /></svg></button>
         <button class="icon" aria-label={t("reader.marks")} onClick={() => setPanel(panel === "marks" ? null : "marks")}><svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M12.5 3.2l2.3 2.3-8.3 8.3-3 .7.7-3z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" /></svg></button>
         <button class="icon" aria-label={t("reader.listen")} onClick={startListen}><svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M3 7h3l4-3.5v11L6 11H3z" fill="currentColor" /><path d="M12.5 6.2a4 4 0 0 1 0 5.6M14.6 4.1a7 7 0 0 1 0 9.8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" /></svg></button>
+        <button class={`icon ${trLang ? "on" : ""}`} aria-label={trLang ? t("reader.showOriginal") : t("reader.translateChapter")} title={trLang ? t("reader.showOriginal") : t("reader.translateChapter")} disabled={trBusy} onClick={() => void toggleChapterTranslate()}>{trBusy ? "…" : trLang ? trLang.toUpperCase() : "🌐"}</button>
         <button class="icon ask" aria-label={t("reader.askAbout")} onClick={() => { setAskSel(null); setAskPic(null); setPanel(panel === "ask" ? null : "ask"); }}>{t("reader.ask")}</button>
         <button class="icon" aria-label={t("reader.textSettings")} onClick={() => setPanel(panel === "type" ? null : "type")}>Aa</button>
       </header>
@@ -366,11 +442,32 @@ export function Reader({ id }: { id: string }) {
       {back.length > 0 && <button class="backchip" dir="ltr" onClick={goBack}>← {t("reader.back")}</button>}
       {note && <NotePopover {...note} book={id} onClose={() => setNote(null)} onGo={() => open({ section: note.n.section, block: note.n.block, frag: note.n.id.replace(/^s\d+-/, ""), flash: true })} />}
       {sel && <SelectionBar x={sel.x} y={sel.y} onColor={highlight}
+        onUnderline={async () => { if (!sel) return; const a = sel.a; clearSel(); await createMark(id, { at: a, color: "yellow", style: "underline" }).catch(failed); }}
+        onDefine={() => { if (!sel) return; const a = sel.a; const ctx = sec?.blocks[a.block] || a.exact; clearSel(); setLookupReq({ mode: "define", text: a.exact, context: ctx, a }); }}
+        onTranslate={() => { if (!sel) return; const a = sel.a; const ctx = sec?.blocks[a.block] || a.exact; clearSel(); setLookupReq({ mode: "translate", text: a.exact, context: ctx, a }); }}
         onNote={() => { setDraft({ a: sel.a, x: sel.x, y: sel.y + 12, sticky: false }); clearSel(); }}
         onSticky={() => { setDraft({ a: sel.a, x: sel.x, y: sel.y + 12, sticky: true }); clearSel(); }}
         onBookmark={() => { const a = sel.a; clearSel(); bookmark(a, sel.x, sel.y + 12); }}
         onCopy={() => { navigator.clipboard?.writeText(sel.a.exact); clearSel(); toast(t("reader.copied")); }}
+        onShare={() => { const a = sel.a; clearSel(); void import("./share").then(s => s.openShare({ text: a.exact, author: h?.meta.author, source: h?.meta.title })); }}
         onAsk={() => { const a = sel.a; setAskPic(null); setAskSel({ section: a.section, block: a.block, text: a.exact }); clearSel(); setPanel("ask"); }} />}
+      {lookupReq && Lookup && h && (
+        <Lookup
+          mode={lookupReq.mode}
+          text={lookupReq.text}
+          context={lookupReq.context}
+          bookTitle={h.meta.title}
+          bookLang={h.meta.language}
+          onAskAi={() => {
+            const a = lookupReq.a;
+            setAskPic(null);
+            setAskSel({ section: a.section, block: a.block, text: a.exact });
+            setLookupReq(null);
+            setPanel("ask");
+          }}
+          onClose={() => setLookupReq(null)}
+        />
+      )}
       {pic && <div class="popover seltools" dir="ltr" role="toolbar" aria-label={t("reader.picture")} style={{ left: pic.x + "px", top: pic.y + "px" }}>
         <button onClick={async () => { const blob = await (await fetch(pic.img.src)).blob().catch(() => null); setAskSel({ section: sec?.idx ?? 0, block: pic.block, text: pic.img.alt ? `(picture: ${pic.img.alt})` : "(picture)" }); setAskPic(blob); setPic(null); setPanel("ask"); }}>{t("reader.askPicture")}</button>
         <button class="icon" aria-label={t("reader.close")} onClick={() => setPic(null)}>×</button>
@@ -391,7 +488,7 @@ export function Reader({ id }: { id: string }) {
           {panel === "contents" && <Contents h={h} current={sec.idx} onPick={t => open({ section: t.section, block: t.block }, false)} />}
           {panel === "search" && <Search id={id} onPick={x => open({ section: x.section, block: x.block, flash: true })} />}
           {panel === "type" && <TypePanel pdf={h.meta.format === "pdf"} />}
-          {panel === "ask" && (Ask ? <Ask book={{ id, title: h.meta.title, author: h.meta.author }} selection={askSel} picture={askPic} chapterOf={chapterOf} place={placeShown}
+          {panel === "ask" && (Ask ? <Ask book={{ id, title: h.meta.title, author: h.meta.author }} toc={h.toc} selection={askSel} picture={askPic} chapterOf={chapterOf} place={placeShown}
             onMarkRemoved={mid => { const m = marks.find(x => x.id === mid); if (m) void removeMark(m); }}
             onSaveMarkNote={(mid, note) => { const m = marks.find(x => x.id === mid); if (m) void saveMarkNote(m, m.note ? `${m.note}\n\n${note}` : note); }}
             onHighlightQuote={async (quote, note) => {

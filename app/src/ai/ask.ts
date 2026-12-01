@@ -21,7 +21,7 @@ export function systemPrompt(b: BookInfo, s: Scope, chapter?: string): string {
     "How you answer:",
     "- Ground everything in the book passages you are given. Right after a claim that uses a passage, cite it by its id in square brackets, like [12.4]. Use only ids you were given.",
     "- If the passages do not say, say \"The book does not say.\" first; then you may add your own view, marked as your own.",
-    "- Lead with the answer in one or two sentences, then the reasoning. Use the author's own examples.",
+    "- Explain from first principles with Feynman-level clarity: lead with the answer in one or two crisp sentences, strip away jargon and academic filler, and explain the underlying causal mechanism in plain words using the author's concrete examples.",
     "- Plain, exact sentences. No filler, no flattery, no restating the question, no em dashes.",
     ...(s.whole ? [] : ["- The reader has not finished the book. Never reveal what happens after the passages you were given."]),
     "- Write math in LaTeX: $...$ inline, $$...$$ for a display formula.",

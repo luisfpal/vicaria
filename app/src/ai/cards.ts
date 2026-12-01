@@ -15,7 +15,7 @@ export type Diagram =
 export interface Card { core: string; lessons: Lesson[]; remember?: string; terms?: Term[]; quotes?: QuotePick[]; diagram?: Diagram; model?: string; v?: string }
 
 const LIMITS = { core: 30, lesson: 14, why: 32, remember: 18 } as const;
-export const STYLE = `You hand on the lessons of a book the way the best book explainers do: one big idea, a few memorable lessons, timeless rather than topical. Plain words a smart 15-year-old understands. Every lesson must be something the reader can use or see the world through, grounded in the text. No filler, no praise, no em dashes, no "the author argues". Every field must add something no other field says: never restate a claim in new words. Define before you use: any word the book gives its own meaning (an everyday word it redefines, like "game", "stroke" or "script", or a technical term) goes in "terms" with the book's own definition, in plain words. Never pass off an outside definition as the book's; if the book only shows the meaning, say how the book uses it. Write in the language of the chapter. Reply with JSON only.`;
+export const STYLE = `You explain ideas from first principles with Feynman-level clarity: strip away jargon, academic filler, and complexity to reveal the real causal mechanism in plain words a smart 15-year-old immediately grasps. Every lesson must be practical, memorable, and grounded strictly in the text. No filler, no praise, no em dashes, no "the author argues". Every field must add something new: never restate a claim in different words. Define before you use: any word the book gives its own meaning or any technical term goes in "terms" in plain words. Never make a summary longer than the source text. Write in the language of the chapter. Reply with JSON only.`;
 const DIAGRAM = `"diagram": decide first whether these ideas have a structure that a list cannot show. Pick exactly one type:
  "cause": one thing causes or produces another, in a chain of at least 3 steps (causes may join or branch)
  "process": ordered steps that lead to a result
@@ -27,18 +27,28 @@ Every edge must be a relationship the text states or clearly shows: never invent
 For cause, process, cycle or map: {"type": "...", "title": "the question it answers, at most 10 words", "nodes": [{"id": "a", "label": "2 to 5 words"}], "edges": [{"from": "a", "to": "b", "label": "a verb, 1 to 3 words"}]} with 3 to 7 nodes named after things in this chapter. Never hang every node off one centre node: that is a list. At least one edge must join two nodes that are not the main idea.
 For compare: {"type": "compare", "title": "...", "sides": ["A", "B"], "rows": [{"aspect": "1 to 3 words", "a": "at most 8 words", "b": "at most 8 words"}]} with 3 to 5 rows.
 For none: {"type": "none", "why": "one short reason"}.`;
+export function targetLessonCount(sourceWords: number): number {
+  if (sourceWords >= 20 && sourceWords < 220) return 1;
+  if (sourceWords >= 220 && sourceWords < 450) return 2;
+  return 3;
+}
 export function chapterPrompt(title: string, author: string, chapter: string, text: string) {
+  const srcWords = words(text);
+  const nLessons = targetLessonCount(srcWords);
+  const shortRule = nLessons < 3
+    ? `This section is short (${srcWords} words). Keep the entire card strictly shorter than the source: give ${nLessons} sharp lesson${nLessons === 1 ? "" : "s"}, at most 1 verbatim quote, leave "remember" empty unless essential, and use {"type":"none","why":"short section"} for diagram.`
+    : `Exactly 3 lessons, each a different sub-claim. "terms": every word in the core and lessons that a reader new to this book would misread (0 to 5 of them; [] when there are none). The book's title words count when the book redefines them. "quotes": 2 to 3 highest-signal verbatim phrases copied exactly from the chapter text (never paraphrase or invent).`;
   return `Book: ${title}${author ? ` by ${author}` : ""}
 Chapter: ${chapter}
 
 Write the card for this chapter as JSON:
-{"core": "the chapter's one claim, a single sentence, at most 25 words",
+{"core": "the chapter's one claim from first principles, a single sentence, at most 25 words",
  "lessons": [{"lesson": "a sub-claim that the core does not already state, at most 12 words", "why": "the evidence, mechanism or concrete example from the text behind that sub-claim, at most 30 words; do not repeat its words"}],
  "remember": "a memorable line ONLY if it adds something new (an image, a rule of thumb, a question) and reuses no example above; otherwise an empty string",
  "terms": [{"term": "a word or phrase used above in this book's own sense", "meaning": "the book's definition, plain words, at most 25 words"}],
  "quotes": [{"quote": "exact verbatim phrase (6 to 22 words) copied straight from the chapter text worth highlighting", "why": "one short line why a busy reader should keep this phrase"}],
  ${DIAGRAM}}
-Exactly 3 lessons, each a different sub-claim. "terms": every word in the core and lessons that a reader new to this book would misread (0 to 5 of them; [] when there are none). The book's title words count when the book redefines them. "quotes": 2 to 3 highest-signal verbatim phrases copied exactly from the chapter text (never paraphrase or invent).
+${shortRule}
 
 --- CHAPTER TEXT ---
 ${text}`;
@@ -123,12 +133,12 @@ export function diagramProblems(d: unknown): string[] {
   return out;
 }
 
-export function problems(c: Card): string[] {
+export function problems(c: Card, expectedLessons = 3): string[] {
   const out: string[] = [];
   if (!c.core) out.push("missing core");
   for (const k of ["core", "remember"] as const) if (words(c[k]) > LIMITS[k]) out.push(`${k} has ${words(c[k])} words, limit ${LIMITS[k]}`);
   const ls = c.lessons || [];
-  if (ls.length !== 3) out.push(`${ls.length} lessons, need 3`);
+  if (ls.length !== expectedLessons) out.push(`${ls.length} lessons, need ${expectedLessons}`);
   ls.forEach((l, i) => {
     if (!l || !l.lesson) { out.push(`lesson ${i + 1} empty`); return; }
     for (const k of ["lesson", "why"] as const) if (words(l[k]) > LIMITS[k]) out.push(`lesson ${i + 1} ${k} has ${words(l[k])} words, limit ${LIMITS[k]}`);
@@ -166,11 +176,13 @@ export function verifyQuotes(quotes: unknown, chapterText: string): QuotePick[] 
 }
 
 export async function makeCard(route: Route, key: string, book: { title: string; author: string }, chapter: string, text: string, o: { signal?: AbortSignal; fetch?: typeof fetch } = {}): Promise<Card> {
-  let prompt = chapterPrompt(book.title, book.author, chapter, text.slice(0, 60_000)), card = {} as Card;
+  const slice = text.slice(0, 60_000);
+  const expected = targetLessonCount(words(slice));
+  let prompt = chapterPrompt(book.title, book.author, chapter, slice), card = {} as Card;
   for (let attempt = 0; attempt < 2; attempt++) {
     const r = await stream(route, key, [{ role: "system", content: STYLE }, { role: "user", content: prompt }], { ...o, maxTokens: 2500, json: true });
     card = parse(r.text);
-    const probs = problems(card);
+    const probs = problems(card, expected);
     if (!probs.length) break;
     if (attempt === 0) prompt += `\n\nYour last reply had these problems, fix every one: ${probs.join("; ")}`;
   }

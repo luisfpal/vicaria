@@ -19,8 +19,10 @@ for (const [label, viewport, ua] of [
 ]) {
   const ctx = await b.newContext({ viewport, userAgent: ua, permissions: WK ? [] : ["clipboard-read", "clipboard-write"] }); const p = await ctx.newPage();
   const errors = []; p.on("pageerror", e => errors.push(String(e)));
-  await p.goto(BASE + "/"); await p.waitForFunction(() => localStorage.getItem("vic:classic") === "done", null, { timeout: 30000 });
-  const id = await p.evaluate(() => localStorage.getItem("vic:classic-id"));
+  await p.goto(BASE + "/");
+  await p.locator('.lib-tools input[type="file"]').setInputFiles("public/classics/meditations.epub");
+  await p.waitForURL(/\/book\/[0-9a-f]{16}/, { timeout: 30000 });
+  const id = p.url().match(/\/book\/([0-9a-f]{16})/)?.[1];
   // Settings: feedback link and the privacy page
   await p.goto(BASE + "/settings");
   const body = checkIssue(await p.getByRole("link", { name: "Send feedback" }).getAttribute("href"), `${label} settings`);

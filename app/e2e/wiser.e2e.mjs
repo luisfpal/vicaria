@@ -40,14 +40,14 @@ const open = async (label, { lang = "en", theme = "light", key = false } = {}) =
   });
   const p = await ctx.newPage(), errors = []; p.on("pageerror", e => errors.push(String(e)));
   await p.goto(BASE + "/");
-  await p.waitForFunction(() => localStorage.getItem("vic:classic") === "done", null, { timeout: 30000 });
+  await p.waitForSelector(".library");
   if (key) { await p.evaluate(() => localStorage.setItem("vic:aikey:deepseek", "sk-mock-not-a-real-key")); }
   return { ctx, p, calls, errors, setMode: m => { mode = m; } };
 };
 const shot = async (p, name) => { if (SHOTS) await p.waitForTimeout(700); if (SHOTS) await p.screenshot({ path: `${SHOTS}/${name}.png` }); };
 const card = p => p.locator(".wisercard");
 const waitCard = async (p, where) => { await card(p).first().waitFor({ timeout: 15000 }).catch(() => fail(`${where}: no card`)); };
-const reload = async p => { await p.reload(); await p.waitForSelector(".shelf"); };
+const reload = async p => { await p.reload(); await p.waitForSelector(".library"); };
 const resetDay = p => p.evaluate(() => localStorage.setItem("vic:wiser:seen", "2000-01-01"));
 const clearToday = p => p.evaluate(async () => { const d = await new Promise(ok => { const r = indexedDB.open("vicaria"); r.onsuccess = () => ok(r.result); }); await new Promise(ok => { const t = d.transaction("kv", "readwrite"); t.objectStore("kv").delete("wiser:today"); t.objectStore("kv").delete("wiser:seen"); t.oncomplete = ok; }); d.close(); });
 const tags = p => p.evaluate(async () => { const d = await new Promise(ok => { const r = indexedDB.open("vicaria"); r.onsuccess = () => ok(r.result); }); const ks = await new Promise(ok => { const q = d.transaction("kv").objectStore("kv").getAllKeys(); q.onsuccess = () => ok(q.result); }); d.close(); return ks; });

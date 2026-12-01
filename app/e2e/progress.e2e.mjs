@@ -8,8 +8,10 @@ for (const [label, viewport] of [["desktop", { width: 1280, height: 860 }], ["ph
   const p = await ctx.newPage();
   const errors = []; p.on("pageerror", e => errors.push(String(e)));
   await p.goto(BASE + "/");
-  await p.waitForFunction(() => localStorage.getItem("vic:classic") === "done", null, { timeout: 30000 });
-  const id = await p.evaluate(() => localStorage.getItem("vic:classic-id"));
+  await p.locator('.lib-tools input[type="file"]').setInputFiles("public/classics/meditations.epub");
+  await p.waitForURL(/\/book\/[0-9a-f]{16}/, { timeout: 30000 });
+  const id = p.url().match(/\/book\/([0-9a-f]{16})/)?.[1];
+  await p.goto(BASE + "/");
   await p.locator(".book-card").first().waitFor();
   if (await p.locator(".book-card .prog").count()) fail(`${label}: a bar before any reading`);
   await p.goto(`${BASE}/book/${id}?s=4&b=0`); await p.locator(".prose [data-b]").first().waitFor();

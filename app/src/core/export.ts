@@ -88,3 +88,60 @@ export function exportFiles(books: ExportBook[], marks: Mark[], labels: Labels =
   out["annotations.jsonld"] = JSON.stringify(webAnnotations(books, marks, labels));
   return out;
 }
+
+const escHtml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+const MARK_BG: Record<string, string> = {
+  yellow: "#fef08a", green: "#bbf7d0", blue: "#bfdbfe", pink: "#fbcfe8", purple: "#e9d5ff", orange: "#fed7aa",
+};
+
+// Self-contained annotated HTML export: full book text with every highlight, note, bookmark, and AI Q&A embedded inline.
+export function annotatedHtmlFor(
+  b: ExportBook,
+  sections: { idx: number; title: string; blocks: string[] }[],
+  marks: Mark[],
+  labels: Labels = {},
+): string {
+  const L = { ...DEFAULT_LABELS, ...labels };
+  const live = marks.filter(m => !m.gone);
+  const byBlock = new Map<string, Mark[]>();
+  for (const m of live) {
+    if (!m.at) continue;
+    const k = `${m.at.section}:${m.at.block}`;
+    (byBlock.get(k) ?? byBlock.set(k, []).get(k)!).push(m);
+  }
+  const body: string[] = [];
+  for (const sec of sections) {
+    if (sec.title) body.push(`<h2 class="sec">${escHtml(sec.title)}</h2>`);
+    sec.blocks.forEach((txt, bi) => {
+      const ms = byBlock.get(`${sec.idx}:${bi}`) || [];
+      if (!ms.length) {
+        body.push(`<p>${escHtml(txt)}</p>`);
+        return;
+      }
+      // Highlight the first matching span cleanly and list all notes/metadata right beneath the paragraph.
+      let html = escHtml(txt);
+      const notes: string[] = [];
+      for (const m of ms) {
+        const bg = MARK_BG[m.color || "yellow"] || MARK_BG.yellow;
+        const exact = m.at?.exact?.trim();
+        if (exact) {
+          const escExact = escHtml(exact);
+          const idx = html.indexOf(escExact);
+          if (idx >= 0) {
+            html = html.slice(0, idx) + `<mark style="background:${bg}">${escExact}</mark>` + html.slice(idx + escExact.length);
+          }
+        }
+        const meta = [m.color ? L[m.color] || m.color : "", m.bookmark ? "Bookmark" : "", m.loved ? "Loved" : "", ...m.tags.map(tg => `#${tg}`)].filter(Boolean).join(" · ");
+        if (m.note || m.ask || meta) {
+          const parts: string[] = [];
+          if (meta) parts.push(`<span class="meta">${escHtml(meta)}</span>`);
+          if (m.note) parts.push(`<div class="note">${escHtml(m.note)}</div>`);
+          if (m.ask) parts.push(`<div class="ask"><b>Q:</b> ${escHtml(m.ask.q)}<br/><b>A:</b> ${escHtml(m.ask.a)}</div>`);
+          notes.push(`<aside class="ann" style="border-left-color:${bg}">${parts.join("")}</aside>`);
+        }
+      }
+      body.push(`<p>${html}</p>${notes.join("")}`);
+    });
+  }
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escHtml(b.title)} (Annotated)</title><style>body{max-width:700px;margin:40px auto;padding:0 20px;font:18px/1.68 Georgia,serif;color:#1c1917;background:#faf9f6}h1{font-size:2em;margin:0 0 4px}.author{color:#57534e;margin:0 0 32px;font-style:italic}.sec{margin-top:44px;border-top:1px solid #e7e5e4;padding-top:18px}mark{padding:1px 3px;border-radius:3px;color:#1c1917}.ann{margin:8px 0 18px 12px;padding:8px 12px;border-left:4px solid #eab308;background:#f5f5f4;font:14px/1.5 system-ui,sans-serif;border-radius:0 8px 8px 0}.meta{font-size:12px;color:#57534e;text-transform:uppercase;letter-spacing:.04em}.note{margin-top:4px;color:#1c1917}.ask{margin-top:6px;color:#292524}</style></head><body><h1>${escHtml(b.title)}</h1>${b.author ? `<p class="author">${escHtml(b.author)}</p>` : ""}${body.join("\n")}</body></html>`;
+}

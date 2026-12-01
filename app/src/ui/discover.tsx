@@ -7,8 +7,6 @@ import { t } from "../core/i18n";
 const SE = "https://standardebooks.org";
 const GD = "https://gutendex.com/books/";
 const OL = "https://openlibrary.org/search.json";
-const AA_MIRRORS = ["annas-archive.gl", "annas-archive.gd", "annas-archive.pk", "annas-archive.li"];
-const AA_KEY = "vicaria.aa.mirror";
 
 const isNative = () => typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
@@ -92,14 +90,6 @@ async function resolveIaBookUrl(ia: string): Promise<{ url: string; ext: "epub" 
   return { url: iaEpub(ia), ext: "epub" };
 }
 
-function savedMirror(): string {
-  try {
-    const v = localStorage.getItem(AA_KEY)?.trim().replace(/^https?:\/\//, "").replace(/\/.*$/, "");
-    if (v && /^[a-z0-9.-]+\.[a-z]{2,}$/i.test(v)) return v;
-  } catch { /* ignore */ }
-  return AA_MIRRORS[0];
-}
-
 function Card({ x }: { x: Item }) {
   const [state, setState] = useState<"idle" | "busy" | "gstep">("idle");
   const pick = useRef<HTMLInputElement>(null);
@@ -111,7 +101,6 @@ function Card({ x }: { x: Item }) {
         catch (e) { setState("idle"); toast(t("discover.couldNotAdd", { title: x.title, error: (e as Error).message })); }
         return;
       }
-      // Outside the native shell, Gutenberg has no CORS headers: download then pick
       const a = document.createElement("a"); a.href = pgUrl(x.key); a.target = "_blank"; a.rel = "noopener"; a.click();
       setState("gstep"); return;
     }
@@ -146,63 +135,28 @@ function Card({ x }: { x: Item }) {
   );
 }
 
-function AnnasCard({ query }: { query: string }) {
-  const [mirror, setMirror] = useState(savedMirror);
-  const [edit, setEdit] = useState(false);
-  const [draft, setDraft] = useState(mirror);
-  const [epubOnly, setEpubOnly] = useState(true);
-  const [probing, setProbing] = useState(false);
+function LocalBookCard() {
   const pick = useRef<HTMLInputElement>(null);
-  const extParams = epubOnly ? "&ext=epub" : "&ext=epub&ext=pdf";
-  const href = query.trim()
-    ? `https://${mirror}/search?q=${encodeURIComponent(query.trim())}${extParams}`
-    : `https://${mirror}/`;
-  const saveMirror = (m: string) => {
-    const clean = m.trim().replace(/^https?:\/\//, "").replace(/\/.*$/, "");
-    if (!/^[a-z0-9.-]+\.[a-z]{2,}$/i.test(clean)) return;
-    setMirror(clean); setDraft(clean); setEdit(false);
-    try { localStorage.setItem(AA_KEY, clean); } catch { /* ignore */ }
-  };
-  const checkMirrors = async () => {
-    if (!isNative() || probing) return;
-    setProbing(true);
-    try {
-      const { invoke } = await import("@tauri-apps/api/core");
-      const live = await invoke<string | null>("native_probe_mirrors", { hosts: [mirror, ...AA_MIRRORS.filter(x => x !== mirror)] });
-      if (live) { saveMirror(live); toast(t("discover.aaMirrorLive", { host: live })); }
-      else toast(t("discover.aaMirrorNone"));
-    } catch { toast(t("discover.aaMirrorNone")); }
-    finally { setProbing(false); }
-  };
   return (
     <aside class="aacard">
       <div class="row" style="justify-content:space-between">
-        <b>{t("discover.aaTitle")}</b>
-        <span class="row">
-          <button type="button" class={`chip small ${epubOnly ? "on" : ""}`} aria-pressed={epubOnly} onClick={() => setEpubOnly(!epubOnly)}>{epubOnly ? t("discover.aaEpubOnly") : t("discover.aaEpubPdf")}</button>
-          <button type="button" class="link small" onClick={() => setEdit(!edit)}>{mirror}</button>
-        </span>
+        <b>{t("discover.localTitle")}</b>
       </div>
-      <p class="muted small">{t("discover.aaBody")}</p>
-      {edit && (
-        <div class="row aamirror">
-          {AA_MIRRORS.map(m => (
-            <button key={m} type="button" class={`chip small ${mirror === m ? "on" : ""}`} onClick={() => saveMirror(m)}>{m}</button>
-          ))}
-          {isNative() && <button type="button" class="chip small" disabled={probing} onClick={checkMirrors}>{probing ? t("discover.aaChecking") : t("discover.aaFindFast")}</button>}
-          <input type="text" value={draft} aria-label={t("discover.aaMirror")} placeholder="annas-archive.gl" onInput={e => setDraft((e.target as HTMLInputElement).value)}
-            onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); saveMirror(draft); } }} />
-          <button type="button" class="btn ghost small" onClick={() => saveMirror(draft)}>{t("discover.aaSave")}</button>
-        </div>
-      )}
+      <p class="muted small">{t("discover.localBody")}</p>
       <div class="row">
-        <a class="btn" href={href} target="_blank" rel="noopener noreferrer">{query.trim() ? t("discover.aaSearchFor", { q: query.trim() }) : t("discover.aaOpen")}</a>
-        <button type="button" class="btn ghost" onClick={() => pick.current?.click()}>{t("discover.addDownloaded")}</button>
+        <button type="button" class="btn" onClick={() => pick.current?.click()}>{t("discover.localPick")}</button>
         <input ref={pick} type="file" accept=".epub,application/epub+zip,.pdf,application/pdf" multiple hidden onChange={e => { const fs = [...((e.target as HTMLInputElement).files || [])]; if (fs.length) importFiles(fs); (e.target as HTMLInputElement).value = ""; }} />
       </div>
     </aside>
   );
 }
+
+const ESSAY_PICKS: [string, string, string][] = [
+  ["https://paulgraham.com/greatwork.html", "How to Do Great Work", "Paul Graham"],
+  ["https://paulgraham.com/ds.html", "Do Things that Don't Scale", "Paul Graham"],
+  ["https://paulgraham.com/makersschedule.html", "Maker's Schedule, Manager's Schedule", "Paul Graham"],
+  ["https://paulgraham.com/read.html", "The Need to Read", "Paul Graham"],
+];
 
 function ArticleCard() {
   const [url, setUrl] = useState("");
@@ -218,8 +172,18 @@ function ArticleCard() {
     await importFiles([file], true);
   }
 
-  async function saveUrl() {
-    const clean = url.trim();
+  async function fetchText(targetUrl: string): Promise<string> {
+    if (isNative()) {
+      const { invoke } = await import("@tauri-apps/api/core");
+      return await invoke<string>("native_fetch_text", { url: targetUrl });
+    }
+    const r = await fetch(targetUrl, { signal: AbortSignal.timeout(15000) });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    return await r.text();
+  }
+
+  async function saveUrl(overrideUrl?: string) {
+    const clean = (overrideUrl ?? url).trim();
     if (!clean || busy) return;
     if (!/^https:\/\//i.test(clean)) {
       toast("Only HTTPS links are supported.");
@@ -227,19 +191,39 @@ function ArticleCard() {
     }
     setBusy(true);
     try {
-      let html = "";
-      if (isNative()) {
-        const { invoke } = await import("@tauri-apps/api/core");
-        html = await invoke<string>("native_fetch_text", { url: clean });
-      } else {
-        const r = await fetch(clean, { signal: AbortSignal.timeout(15000) });
-        if (!r.ok) throw new Error(`HTTP ${r.status}`);
-        html = await r.text();
+      const mod = await import("../core/article");
+      // 1) YouTube talk -> full timestamped transcript book
+      const ytId = mod.youtubeIdFromUrl(clean);
+      if (ytId) {
+        const html = await fetchText(`https://www.youtube.com/watch?v=${ytId}`);
+        const meta = mod.parseYoutubeCaptionTrack(html);
+        if (!meta) throw new Error("No captions available for this YouTube video.");
+        const xml = await fetchText(meta.captionUrl);
+        const art = mod.youtubeXmlToArticle(xml, { title: meta.title, author: meta.author, lang: meta.lang, sourceUrl: clean });
+        await importArticleBytes(art.title, mod.buildArticleEpub(art));
+        if (!overrideUrl) setUrl("");
+        return;
       }
-      const { extractArticle, buildArticleEpub } = await import("../core/article");
-      const art = extractArticle(html, clean);
-      await importArticleBytes(art.title, buildArticleEpub(art));
-      setUrl("");
+      // 2) X / Twitter post or article via public FxTwitter API
+      const xPost = mod.xStatusFromUrl(clean);
+      if (xPost) {
+        const raw = await fetchText(`https://api.fxtwitter.com/${xPost.user}/status/${xPost.id}`);
+        const data = JSON.parse(raw) as { tweet?: { text?: string; author?: { name?: string; screen_name?: string }; article?: { title?: string; preview_text?: string } } };
+        const tw = data.tweet;
+        const body = tw?.article?.preview_text || tw?.text;
+        if (!body) throw new Error("Could not read this X post.");
+        const title = tw?.article?.title || `Post by @${tw?.author?.screen_name || xPost.user}`;
+        const author = tw?.author?.name || `@${xPost.user}`;
+        const art = mod.articleFromText(title, body, author, clean);
+        await importArticleBytes(art.title, mod.buildArticleEpub(art));
+        if (!overrideUrl) setUrl("");
+        return;
+      }
+      // 3) Substack, Paul Graham, newsletters, or any public essay
+      const html = await fetchText(clean);
+      const art = mod.extractArticle(html, clean);
+      await importArticleBytes(art.title, mod.buildArticleEpub(art));
+      if (!overrideUrl) setUrl("");
     } catch (e) {
       const msg = (e as Error)?.message || "";
       if (!isNative() && /failed to fetch|cors|network|load failed/i.test(msg)) {
@@ -275,6 +259,12 @@ function ArticleCard() {
         <input type="url" class="grow" placeholder={t("discover.artPlaceholder")} aria-label={t("discover.artTitle")} value={url} onInput={e => setUrl((e.target as HTMLInputElement).value)} disabled={busy} />
         <button class="btn" disabled={busy || !url.trim()}>{busy ? t("discover.artSaving") : t("discover.artSave")}</button>
       </form>
+      <div class="row" style="margin-top:4px">
+        <span class="muted small">{t("discover.essayPicks")}</span>
+        {ESSAY_PICKS.map(([href, title]) => (
+          <button key={href} type="button" class="chip small" disabled={busy} onClick={() => void saveUrl(href)}>{title}</button>
+        ))}
+      </div>
       {pasteMode && (
         <form class="artpaste" onSubmit={e => { e.preventDefault(); void savePasted(); }}>
           <div class="row">
@@ -327,7 +317,7 @@ export function Discover() {
       <form onSubmit={e => { e.preventDefault(); if (q.trim()) run(q.trim()); }}>
         <input ref={input} type="search" enterkeyhint="search" placeholder={t("discover.searchPlaceholder")} aria-label={t("discover.searchLabel")} value={q} onInput={e => setQ((e.target as HTMLInputElement).value)} />
       </form>
-      <AnnasCard query={q} />
+      <LocalBookCard />
       <ArticleCard />
       {se === null ? (
         <><p class="muted">{t("discover.startWithClassic")}</p><div class="dgrid">{CLASSICS.map(([p, title, a]) => <Card key={p} x={{ src: "se", key: p, title, author: a, img: `${SE}/ebooks/${p}/downloads/cover-thumbnail.jpg` }} />)}</div></>

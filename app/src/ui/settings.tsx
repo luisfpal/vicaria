@@ -75,8 +75,6 @@ export function Settings() {
           <button class="btn ghost" onClick={async () => save(await books.call<Blob>("markdown", [fullLabels()]), `vicaria-highlights-${day}.zip`)}>{t("settings.exportMarks")}</button>
         </div>
         <Previous />
-        <h2>{t("settings.booksHeading")}</h2>
-        {bs.length ? <ul class="manage">{bs.map(b => <BookRow key={b.id} b={b} />)}</ul> : <p class="muted">{t("settings.noBooks")}</p>}
         <Removed />
       </div>
       <div class="setcard">

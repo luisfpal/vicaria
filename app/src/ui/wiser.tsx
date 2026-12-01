@@ -219,12 +219,25 @@ function Home({ all }: { all: All }) {
         </form>
         {writing && <p class="muted small" role="status">{t("wiser.writing")}</p>}
       </> : <p class="muted">{t("wiser.noAi")} <button class="link" onClick={() => go("/settings#ai")}>{t("wiser.addKey")}</button></p>}
-      {all.lessons.length > 0 && <>
-        <h3>{t("wiser.yours")}</h3>
-        {all.lessons.length > 5 && <input type="search" placeholder={t("wiser.search")} aria-label={t("wiser.search")} value={q} onInput={e => setQ((e.target as HTMLInputElement).value)} />}
-        <ul class="lessons">{shown.map(row)}</ul>
-        {!shown.length && <p class="muted">{t("wiser.noMatch", { q: q || activeDomain })}</p>}
-      </>}
+      {all.lessons.length > 0 && (() => {
+        const groups = new Map<string, Lesson[]>();
+        for (const l of shown) {
+          const g = l.topics[0] || t("wiser.generalFolder");
+          (groups.get(g) ?? groups.set(g, []).get(g)!).push(l);
+        }
+        const entries = [...groups.entries()].sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]));
+        return <>
+          <h3>📚 {t("wiser.yours")} ({shown.length})</h3>
+          {all.lessons.length > 3 && <input type="search" placeholder={t("wiser.search")} aria-label={t("wiser.search")} value={q} onInput={e => setQ((e.target as HTMLInputElement).value)} />}
+          {entries.length > 1 ? entries.map(([folder, items], idx) => (
+            <details key={folder} class="folder" open={idx < 2 || !!q || !!activeDomain}>
+              <summary><b>📁 {folder}</b> <span class="muted small">({items.length})</span></summary>
+              <ul class="lessons">{items.map(row)}</ul>
+            </details>
+          )) : <ul class="lessons">{shown.map(row)}</ul>}
+          {!shown.length && <p class="muted">{t("wiser.noMatch", { q: q || activeDomain })}</p>}
+        </>;
+      })()}
       {(!ai || !all.lessons.length) && all.starter.length > 0 && <>
         <h3>{t("wiser.starter")}</h3>
         <ul class="lessons">{all.starter.map(row)}</ul>

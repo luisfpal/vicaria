@@ -74,18 +74,21 @@ function bigEpub(mb) {
 
 const A = await device("A"), B = await device("B");
 // ---- 1. pair and swap marks ----
-await A.p.goto(BASE + "/"); await A.p.waitForFunction(() => localStorage.getItem("vic:classic") === "done", null, { timeout: 30000 });
-const classic = await A.p.evaluate(() => localStorage.getItem("vic:classic-id"));
+await A.p.goto(BASE + "/");
+await A.p.locator('.lib-tools input[type="file"]').setInputFiles("public/classics/meditations.epub");
+await A.p.waitForURL(/\/book\/[0-9a-f]{16}/, { timeout: 30000 });
+const classic = A.p.url().match(/\/book\/([0-9a-f]{16})/)?.[1];
 await A.p.goto(BASE + "/settings"); await A.p.locator(".devices .btn", { hasText: "Pair a device" }).click();
-const link = await A.p.locator('.devices input[aria-label="Pairing link"]').inputValue();
-if (!/#pair=EXC1\.cp-[a-z0-9]+\.[A-Za-z0-9_-]{43}$/.test(link)) fail("pairing link looks wrong: " + link);
-await B.p.goto(link); await B.p.locator(".devices .btn", { hasText: "Join" }).click();
+const link = await A.p.locator('.devices .pair input[aria-label="Pairing code"]').inputValue();
+if (!/^EXC1\.cp-[a-z0-9]+\.[A-Za-z0-9_-]{43}$/.test(link)) fail("pairing code looks wrong: " + link);
+await B.p.goto(BASE + "/settings");
+await B.p.locator('.devices input[aria-label="Pairing code"]').fill(link);
+await B.p.locator(".devices .btn", { hasText: "Join" }).click();
 await B.p.locator(".devices", { hasText: "Connected to 1 device" }).waitFor({ timeout: 30000 }).catch(() => fail("B did not connect to A"));
 log("paired and connected");
 await openBook(A.p, classic);
 const blk = await A.p.evaluate(() => +[...document.querySelectorAll(".prose [data-b]")].find(e => (e.textContent || "").length > 120).dataset.b);
 await select(A.p, blk, 5, 30); await A.p.locator(".seltools .sw.green").click();
-await B.p.waitForFunction(() => localStorage.getItem("vic:classic") === "done", null, { timeout: 30000 });
 let r = await until(() => same(A, B), 20000, "the highlight made on A did not reach B");
 log("highlight synced", r?.a.ops.length, "ops");
 await openBook(B.p, classic);
@@ -174,9 +177,9 @@ log("0.x -> 1.0: ops identical, book linked");
 await openBook(A.p, classic);
 await A.p.waitForFunction(() => (window.__vicPainted?.() || []).some(m => /grandfather Verus/.test(m.text)), null, { timeout: 15000 }).catch(() => fail("the 0.x highlight is not drawn on 1.0"));
 // 1.0 -> 0.x: removing and restoring the book on 1.0 writes shelf ops under the 0.x key, which 0.x stores unchanged
-await A.p.goto(BASE + "/settings");
-await A.p.locator(".manage li", { hasText: "Meditations" }).locator("button.link", { hasText: "Remove" }).click();
-await A.p.locator(".manage li", { hasText: "Meditations" }).locator("button.btn.danger").click();
+await A.p.goto(BASE + "/");
+await A.p.locator(".book-card-wrap", { hasText: "Meditations" }).locator(".card-more").click();
+await A.p.locator(".lookup-sheet button", { hasText: "Remove" }).click();
 const shelfOp = await until(async () => (await state(A.p)).ops.find(o => o.includes('"k":"shelf"') && o.includes(`"book":"${oldBook}"`) && o.includes('"trash"')), 10000, "1.0 did not write a shelf op under the 0.x key");
 await until(() => zeroOps().includes(shelfOp), 40000, "0.x did not store 1.0's shelf op unchanged");
 log("1.0 -> 0.x: shelf op identical in 0.x");

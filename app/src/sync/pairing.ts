@@ -16,8 +16,15 @@ export function newPairing(lib?: string): Pairing {
   return { lib: lib && /^cp-[a-z0-9]{1,36}$/.test(lib) ? lib : `cp-${hex}`, key: b64.to(crypto.getRandomValues(new Uint8Array(32))), relays: [] };
 }
 export const codeOf = (p: Pairing) => `EXC1.${p.lib}.${p.key}`;
-export const linkOf = (p: Pairing, base: string) => `${location.origin}${base}/#pair=${codeOf(p)}`;
+// Native desktop/mobile shells run on local origins (tauri://localhost, http://tauri.localhost) that another device
+// cannot open, so always share the raw portable pairing code there.
+export const linkOf = (p: Pairing, base: string) => {
+  const orig = typeof location !== "undefined" ? location.origin : "";
+  if (!orig || /^(tauri:|capacitor:|file:|https?:\/\/tauri\.localhost)/i.test(orig)) return codeOf(p);
+  return `${orig}${base}/#pair=${codeOf(p)}`;
+};
 export function parseCode(text: string): Pairing | null {
-  const m = String(text).trim().replace(/^.*#pair=/, "").match(/^EXC1\.(cp-[a-z0-9]{1,36})\.([A-Za-z0-9_-]{43})$/);
+  const cleaned = String(text).trim().replace(/^.*#pair=/, "").replace(/^vicaria:\/\/pair\//i, "");
+  const m = cleaned.match(/^EXC1\.(cp-[a-z0-9]{1,36})\.([A-Za-z0-9_-]{43})$/);
   return m ? { lib: m[1], key: m[2], relays: [] } : null;
 }

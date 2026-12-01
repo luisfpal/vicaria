@@ -26,10 +26,43 @@ export function bookStats(marks: Mark[]): Record<string, BookStat> {
   return out;
 }
 
+// Lightweight, deterministic mental-model domain classifier so the Ideas lattice connects books from day 1
+// (even before the reader has tagged highlights), while still scaling cleanly to 1,000+ books in < 10 ms.
+const DOMAINS: [string, RegExp][] = [
+  ["Philosophy", /\b(meditations|stoic|seneca|epictetus|plato|aristotle|nietzsche|ethics|wisdom|philosophy|tao|zen|virtue|mind|soul|meaning|existential)\b/],
+  ["Strategy", /\b(war|strategy|power|prince|machiavelli|art of war|negotiation|influence|game theory|geopolit|leadership|diplomacy)\b/],
+  ["Science", /\b(physics|quantum|cosmos|universe|relativity|evolution|biology|genetics|neuroscience|chemistry|science|asteroid|comet|planet|space|mars|starship|entropy|thermodynamics)\b/],
+  ["Technology", /\b(ai|artificial intelligence|software|computer|code|algorithm|internet|startup|engineering|silicon|elon|musk|tesla|spacex|machine learning|crypto|digital|cyber)\b/],
+  ["Business", /\b(business|startup|founder|company|market|scale|venture|capital|management|product|growth|monopoly|zero to one|innovation|entrepreneur)\b/],
+  ["Economics", /\b(economics|money|wealth|finance|invest|investor|munger|buffett|inflation|trade|capitalism|macro|compound|risk|pricing)\b/],
+  ["Psychology", /\b(psychology|habit|thinking|bias|cognitive|behavior|decision|emotion|memory|attention|focus|sleep|motivation|brain|mental model)\b/],
+  ["History", /\b(history|empire|civilization|rome|roman|greece|greek|century|revolution|biography|memoir|world war|ancient|chronicle)\b/],
+  ["Literature", /\b(novel|odyssey|iliad|pride|prejudice|frankenstein|siddhartha|gadsby|karenina|poetry|stories|fables|fiction|essay|essays)\b/],
+];
+
+export function inferredConcepts(title: string, author: string): string[] {
+  const hay = fold(`${title} ${author}`);
+  const out: string[] = [];
+  for (const [name, re] of DOMAINS) if (re.test(hay)) out.push(name);
+  return out.slice(0, 3);
+}
+
 export function ideaBooks(lib: LibraryBook[], stats: Record<string, BookStat>): IdeaBook[] {
   return lib.map(b => {
     const s = stats[b.id];
-    return { id: b.id, title: b.title, author: b.author, words: b.words, marks: s?.n ?? 0, tags: s?.tags ?? [], topic: s?.tags[0] ?? NO_TOPIC, key: fold(`${b.title} ${b.author} ${(s?.tags ?? []).join(" ")}`) };
+    const userTags = s?.tags ?? [];
+    const auto = userTags.length ? [] : inferredConcepts(b.title, b.author);
+    const allTags = userTags.length ? userTags : auto;
+    return {
+      id: b.id,
+      title: b.title,
+      author: b.author,
+      words: b.words,
+      marks: s?.n ?? 0,
+      tags: allTags,
+      topic: userTags[0] ?? auto[0] ?? NO_TOPIC,
+      key: fold(`${b.title} ${b.author} ${allTags.join(" ")}`),
+    };
   });
 }
 

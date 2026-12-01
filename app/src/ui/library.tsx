@@ -1,17 +1,65 @@
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
-import { library, lastOpened, progress, use, go, fold, mark, BASE } from "./state";
+import { library, lastOpened, progress, use, go, fold, mark, BASE, books, setLibrary, toast } from "./state";
 import { Cover } from "./covers";
 import { shown } from "../core/progress";
 import { prefetchBook } from "./bookcache";
 import { SetupCard } from "./setupcard";
 import { dayOf } from "../wiser/budget";
 import type { FunctionComponent } from "preact";
-import { importFiles, ensureClassic, CLASSIC } from "./importer";
+import { importFiles } from "./importer";
+import type { LibraryBook } from "../core/read";
 import { t, tparts } from "../core/i18n";
 
 // Today's thought: due once a day, on the first open. The card is its own file, fetched only then (and never when the
 // reader turned it off), so the library's first paint does not wait for it.
 const thoughtDue = () => { try { return localStorage.getItem("vic:wiser:seen") !== dayOf() && localStorage.getItem("vic:wiser:off") !== "1"; } catch { return false; } };
+
+interface ShelfState { names: string[]; map: Record<string, string[]> }
+const SHELVES_KEY = "vic:shelves:v1";
+function loadShelves(): ShelfState {
+  try {
+    const raw = JSON.parse(localStorage.getItem(SHELVES_KEY) || "null");
+    if (raw && Array.isArray(raw.names) && raw.map && typeof raw.map === "object") return raw;
+  } catch { /* ignore */ }
+  return { names: [], map: {} };
+}
+function saveShelves(s: ShelfState) {
+  try { localStorage.setItem(SHELVES_KEY, JSON.stringify(s)); } catch { /* ignore */ }
+}
+
+async function exportAnnotatedBook(b: LibraryBook) {
+  try {
+    const [{ head, section }, { bookOps, anchorsMap, resolver }, { foldMarks }, { annotatedHtmlFor }] = await Promise.all([
+      import("../core/read"),
+      import("../core/ops"),
+      import("../core/marks"),
+      import("../core/export"),
+    ]);
+    const h = await head(b.id);
+    if (!h) throw new Error("Book data unavailable.");
+    const sections = [];
+    for (const si of h.sectionInfo) {
+      const s = await section(b.id, si.idx);
+      if (s) sections.push({ idx: s.idx, title: s.title, blocks: s.blocks });
+    }
+    const [ops, anchors] = await Promise.all([bookOps(b.id), anchorsMap()]);
+    const marks = foldMarks(ops, b.id, resolver(ops, anchors));
+    const html = annotatedHtmlFor(
+      { id: b.id, title: b.title, author: b.author, sha256: b.sha256, toc: h.toc },
+      sections,
+      marks,
+    );
+    const blob = new Blob([html], { type: "text/html;charset=utf-8" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `${b.title.replace(/[\\/:*?"<>|]+/g, " ").trim().slice(0, 80) || "book"}-annotated.html`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    toast(t("library.exportedAnnotated"));
+  } catch (e) {
+    toast((e as Error).message || t("library.exportFailed"));
+  }
+}
 
 export function Library() {
   const [Card, setCard] = useState<FunctionComponent | null>(null);
@@ -24,44 +72,120 @@ export function Library() {
   const opened = use(lastOpened), prog = use(progress);
   const [q, setQ] = useState("");
   const [sort, setSort] = useState<"recent" | "title" | "author" | "added">((localStorage.getItem("vic:sort") as never) || "recent");
+  const [shelves, setShelves] = useState<ShelfState>(loadShelves);
+  const [activeShelf, setActiveShelf] = useState<string>("");
+  const [addingShelf, setAddingShelf] = useState(false);
+  const [newShelf, setNewShelf] = useState("");
+  const [menuBook, setMenuBook] = useState<LibraryBook | null>(null);
   const file = useRef<HTMLInputElement>(null);
+
+  const updateShelves = (next: ShelfState) => { setShelves(next); saveShelves(next); };
+  const addShelf = () => {
+    const n = newShelf.trim().slice(0, 36);
+    if (!n || shelves.names.includes(n)) { setNewShelf(""); setAddingShelf(false); return; }
+    updateShelves({ ...shelves, names: [...shelves.names, n] });
+    setNewShelf(""); setAddingShelf(false);
+  };
+  const toggleBookShelf = (bookId: string, name: string) => {
+    const cur = shelves.map[bookId] || [];
+    const next = cur.includes(name) ? cur.filter(x => x !== name) : [...cur, name];
+    updateShelves({ ...shelves, map: { ...shelves.map, [bookId]: next } });
+  };
+  const removeBook = async (b: LibraryBook) => {
+    setMenuBook(null);
+    setLibrary(await books.call<LibraryBook[]>("trash", [b.id]));
+    toast(t("settings.removed", { title: b.title }), {
+      action: { label: t("settings.undo"), run: async () => { const r = await books.call<{ books: LibraryBook[] }>("restoreBook", [b.id]); setLibrary(r.books); } },
+      ms: 8000,
+    });
+  };
+
   const list = useMemo(() => {
     const f = fold(q.trim());
-    const xs = f ? bs.filter(b => fold(b.title + " " + b.author).includes(f)) : bs.slice();
+    let xs = activeShelf ? bs.filter(b => (shelves.map[b.id] || []).includes(activeShelf)) : bs.slice();
+    if (f) xs = xs.filter(b => fold(b.title + " " + b.author).includes(f));
     const key = { recent: (b: typeof bs[0]) => -(opened[b.id] || b.addedAt), title: (b: typeof bs[0]) => fold(b.title).replace(/^(the|a|an) /, ""), author: (b: typeof bs[0]) => fold(b.author.split(" ").pop() || ""), added: (b: typeof bs[0]) => -b.addedAt }[sort];
     return xs.sort((a, b) => { const x = key(a), y = key(b); return x < y ? -1 : x > y ? 1 : 0; });
-  }, [bs, q, sort, opened]);
+  }, [bs, q, sort, opened, activeShelf, shelves]);
   useEffect(() => { mark("vic:library"); }, []);
   const hint = tparts("library.hint", "discover");
-  const empty = !bs.length && localStorage.getItem("vic:classic") !== "done";
 
   return (
     <section class="page library">
       <div class="lib-tools">
-        {bs.length > 6 && <input type="search" placeholder={t("library.search", { n: bs.length })} aria-label={t("library.searchLabel")} value={q} onInput={e => setQ((e.target as HTMLInputElement).value)} />}
+        {bs.length > 4 && <input type="search" placeholder={t("library.search", { n: bs.length })} aria-label={t("library.searchLabel")} value={q} onInput={e => setQ((e.target as HTMLInputElement).value)} />}
         {bs.length > 1 && <select aria-label={t("library.sort")} value={sort} onChange={e => { const v = (e.target as HTMLSelectElement).value as typeof sort; setSort(v); localStorage.setItem("vic:sort", v); }}>
           <option value="recent">{t("library.sortRecent")}</option><option value="title">{t("library.sortTitle")}</option><option value="author">{t("library.sortAuthor")}</option><option value="added">{t("library.sortAdded")}</option>
         </select>}
         <button class="btn" onClick={() => file.current?.click()}>{t("library.add")}</button>
         <input ref={file} type="file" accept=".epub,application/epub+zip,.pdf,application/pdf" multiple hidden onChange={e => { const fs = [...((e.target as HTMLInputElement).files || [])]; if (fs.length) importFiles(fs); (e.target as HTMLInputElement).value = ""; }} />
       </div>
+      {bs.length > 0 && (
+        <div class="row shelf-bar" role="group" aria-label={t("library.shelves")}>
+          <button type="button" class={`chip small ${!activeShelf ? "on" : ""}`} onClick={() => setActiveShelf("")}>{t("library.allBooks")} ({bs.length})</button>
+          {shelves.names.map(name => (
+            <button key={name} type="button" class={`chip small ${activeShelf === name ? "on" : ""}`} onClick={() => setActiveShelf(activeShelf === name ? "" : name)}>
+              {name} ({bs.filter(b => (shelves.map[b.id] || []).includes(name)).length})
+            </button>
+          ))}
+          {addingShelf ? (
+            <form class="row" onSubmit={e => { e.preventDefault(); addShelf(); }}>
+              <input class="tagin" value={newShelf} maxLength={36} placeholder={t("library.shelfName")} aria-label={t("library.shelfName")} onInput={e => setNewShelf((e.target as HTMLInputElement).value)} autoFocus />
+              <button type="submit" class="btn ghost small">{t("discover.add")}</button>
+              <button type="button" class="link small" onClick={() => setAddingShelf(false)}>×</button>
+            </form>
+          ) : (
+            <button type="button" class="link small" onClick={() => setAddingShelf(true)}>+ {t("library.newShelf")}</button>
+          )}
+        </div>
+      )}
       <SetupCard />
       {Card && <Card />}
-      <div class="shelf" data-count={list.length}>
-        {empty && (
-          <a class="book-card" href={BASE + "/"} onClick={async e => { e.preventDefault(); const b = await ensureClassic(); const id = b?.id || localStorage.getItem("vic:classic-id"); if (id) go(`/book/${id}`); }}>
-            <Cover title={CLASSIC.title} author={CLASSIC.author} />
-            <span class="t">{CLASSIC.title}</span><span class="a">{CLASSIC.author}</span>
-          </a>
-        )}
-        {list.map(b => (
-          <a class="book-card" key={b.id} href={`${BASE}/book/${b.id}`} onPointerEnter={() => prefetchBook(b.id, b.start)} onPointerDown={() => prefetchBook(b.id, b.start)} onFocus={() => prefetchBook(b.id, b.start)} onClick={e => { e.preventDefault(); prefetchBook(b.id, b.start); go(`/book/${b.id}`); }}>
-            <Cover id={b.id} cover={b.cover} title={b.title} author={b.author} />
-            <span class="t">{b.title}</span><span class="a">{b.author}</span>
-            {shown(prog[b.id]) > 0 && <span class="prog" role="img" aria-label={t("library.progress", { n: Math.round(shown(prog[b.id]) * 100) })}><i style={{ width: `${shown(prog[b.id]) * 100}%` }} /></span>}
-          </a>
-        ))}
-      </div>
+      {!bs.length ? (
+        <div class="empty-lib">
+          <h2>{t("library.emptyTitle")}</h2>
+          <p class="muted">{t("library.emptyBody")}</p>
+          <div class="row">
+            <button class="btn" onClick={() => file.current?.click()}>{t("library.add")}</button>
+            <button class="btn ghost" onClick={() => go("/discover")}>{t("library.browseDiscover")}</button>
+          </div>
+        </div>
+      ) : (
+        <div class="shelf" data-count={list.length}>
+          {list.map(b => (
+            <div class="book-card-wrap" key={b.id}>
+              <a class="book-card" href={`${BASE}/book/${b.id}`} onPointerEnter={() => prefetchBook(b.id, b.start)} onPointerDown={() => prefetchBook(b.id, b.start)} onFocus={() => prefetchBook(b.id, b.start)} onClick={e => { e.preventDefault(); prefetchBook(b.id, b.start); go(`/book/${b.id}`); }}>
+                <Cover id={b.id} cover={b.cover} title={b.title} author={b.author} />
+                <span class="t">{b.title}</span><span class="a">{b.author}</span>
+                {shown(prog[b.id]) > 0 && <span class="prog" role="img" aria-label={t("library.progress", { n: Math.round(shown(prog[b.id]) * 100) })}><i style={{ width: `${shown(prog[b.id]) * 100}%` }} /></span>}
+              </a>
+              <button type="button" class="card-more" aria-label={t("library.bookActions", { title: b.title })} onClick={e => { e.stopPropagation(); setMenuBook(b); }}>⋯</button>
+            </div>
+          ))}
+        </div>
+      )}
+      {menuBook && (
+        <div class="lookup-sheet" role="dialog" aria-label={menuBook.title}>
+          <div class="row" style="justify-content:space-between">
+            <b>{menuBook.title}</b>
+            <button type="button" class="icon" aria-label={t("reader.close")} onClick={() => setMenuBook(null)}>×</button>
+          </div>
+          <p class="muted small" style="margin:0">{menuBook.author} · {menuBook.size < 1024 * 1024 ? `${Math.max(1, Math.round(menuBook.size / 1024))} KB` : `${(menuBook.size / 1024 / 1024).toFixed(1)} MB`}</p>
+          {shelves.names.length > 0 && (
+            <div class="row">
+              <span class="muted small">{t("library.shelves")}:</span>
+              {shelves.names.map(name => {
+                const on = (shelves.map[menuBook.id] || []).includes(name);
+                return <button key={name} type="button" class={`chip small ${on ? "on" : ""}`} onClick={() => toggleBookShelf(menuBook.id, name)}>{on ? "✓ " : ""}{name}</button>;
+              })}
+            </div>
+          )}
+          <div class="row" style="margin-top:6px">
+            <button type="button" class="btn ghost small" onClick={() => { const b = menuBook; setMenuBook(null); void exportAnnotatedBook(b); }}>{t("library.exportAnnotated")}</button>
+            <button type="button" class="link danger" onClick={() => void removeBook(menuBook)}>{t("settings.remove")}</button>
+          </div>
+        </div>
+      )}
       {!list.length && q && <p class="muted">{t("library.noMatch", { q })}</p>}
       <p class="muted hint">{hint[0]}<a href={BASE + "/discover"} onClick={e => { e.preventDefault(); go("/discover"); }}>{t("library.discover")}</a>{hint[1]}{" "}<a href={BASE + "/wiser"} onClick={e => { e.preventDefault(); go("/wiser"); }}>{t("wiser.link")}</a>.</p>
     </section>

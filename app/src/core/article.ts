@@ -284,3 +284,78 @@ export function buildArticleEpub(article: ExtractedArticle): Uint8Array {
     "OEBPS/article.xhtml": strToU8(xhtml),
   }, { level: 6 });
 }
+
+// ---- YouTube video transcript & X/Twitter post helpers ----
+export function youtubeIdFromUrl(url: string): string | null {
+  try {
+    const u = new URL(url);
+    if (/^(www\.|m\.)?youtube\.com$/i.test(u.hostname)) {
+      if (u.pathname === "/watch") return u.searchParams.get("v");
+      const m = u.pathname.match(/^\/(?:shorts|live|embed)\/([A-Za-z0-9_-]{11})/);
+      return m ? m[1] : null;
+    }
+    if (/^youtu\.be$/i.test(u.hostname)) {
+      const m = u.pathname.match(/^\/([A-Za-z0-9_-]{11})/);
+      return m ? m[1] : null;
+    }
+  } catch { /* ignore */ }
+  return null;
+}
+
+export function xStatusFromUrl(url: string): { user: string; id: string } | null {
+  try {
+    const u = new URL(url);
+    if (!/^(www\.|mobile\.)?(x\.com|twitter\.com)$/i.test(u.hostname)) return null;
+    const m = u.pathname.match(/^\/([A-Za-z0-9_]+)\/status\/(\d+)/);
+    return m ? { user: m[1], id: m[2] } : null;
+  } catch { return null; }
+}
+
+export function parseYoutubeCaptionTrack(watchHtml: string): { title: string; author: string; captionUrl: string; lang: string } | null {
+  const titleMatch = watchHtml.match(/"title"\s*:\s*"((?:\\.|[^"\\])*)"/);
+  const authorMatch = watchHtml.match(/"author"\s*:\s*"((?:\\.|[^"\\])*)"/);
+  const capMatch = watchHtml.match(/"captionTracks"\s*:\s*(\[[\s\S]*?\])/);
+  if (!capMatch) return null;
+  try {
+    const tracks = JSON.parse(capMatch[1]) as { baseUrl?: string; languageCode?: string; kind?: string }[];
+    const pick = tracks.find(tr => tr.languageCode?.startsWith("en") && tr.kind !== "asr")
+      || tracks.find(tr => tr.languageCode?.startsWith("en"))
+      || tracks.find(tr => tr.languageCode?.startsWith("es"))
+      || tracks[0];
+    if (!pick?.baseUrl) return null;
+    const unesc = (s: string) => { try { return JSON.parse(`"${s}"`); } catch { return s; } };
+    return {
+      title: titleMatch ? unesc(titleMatch[1]) : "YouTube Talk",
+      author: authorMatch ? unesc(authorMatch[1]) : "YouTube",
+      captionUrl: pick.baseUrl,
+      lang: (pick.languageCode || "en").slice(0, 2),
+    };
+  } catch { return null; }
+}
+
+export function youtubeXmlToArticle(xml: string, meta: { title: string; author: string; lang: string; sourceUrl: string }): ExtractedArticle {
+  const doc = parseDocument(xml, { xmlMode: true });
+  const nodes = DomUtils.findAll(n => isEl(n) && n.name === "text", doc.children);
+  const paras: string[] = [];
+  let buf: string[] = [];
+  let bucketStart = -1;
+  const fmtTime = (sec: number) => `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, "0")}`;
+
+  for (const node of nodes) {
+    const start = Number((node as Element).attribs.start || 0);
+    const txt = DomUtils.textContent(node).replace(/\s+/g, " ").trim();
+    if (!txt) continue;
+    if (bucketStart < 0) bucketStart = start;
+    if (start - bucketStart >= 45 && buf.length) {
+      paras.push(`[${fmtTime(bucketStart)}] ${buf.join(" ")}`);
+      buf = [];
+      bucketStart = start;
+    }
+    buf.push(txt);
+  }
+  if (buf.length) paras.push(`[${fmtTime(Math.max(0, bucketStart))}] ${buf.join(" ")}`);
+  if (!paras.length) throw new Error("No captions were found for this video.");
+  const bodyHtml = paras.map(p => `<p>${esc(p)}</p>`).join("\n");
+  const wordCount = paras.join(" ").split(/\s+/).filter(Boolean).length;
+  return { title: meta.title, author: meta.author, lang: meta.lang, sourceUrl: meta.sourceUrl, bodyHtml, wordCount };
+}

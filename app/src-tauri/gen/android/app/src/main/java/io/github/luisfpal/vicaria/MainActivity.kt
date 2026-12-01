@@ -10,21 +10,50 @@ import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import androidx.activity.enableEdgeToEdge
 import androidx.core.content.FileProvider
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
+import kotlin.math.ceil
 
 class MainActivity : TauriActivity() {
   private var appWebView: WebView? = null
   @Volatile private var pendingUpdateApk: File? = null
   @Volatile private var downloadingUpdate: Boolean = false
+  @Volatile private var insetTopPx: Int = 0
+  @Volatile private var insetBottomPx: Int = 0
+  @Volatile private var insetLeftPx: Int = 0
+  @Volatile private var insetRightPx: Int = 0
 
   override fun onCreate(savedInstanceState: Bundle?) {
     // Remote WebView debugging (chrome://inspect) only in debug builds; a release build never exposes the page.
     WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
+    ViewCompat.setOnApplyWindowInsetsListener(window.decorView) { view, insets ->
+      val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+      val density = resources.displayMetrics.density.coerceAtLeast(1f)
+      insetTopPx = ceil(bars.top / density).toInt()
+      insetBottomPx = ceil(bars.bottom / density).toInt()
+      insetLeftPx = ceil(bars.left / density).toInt()
+      insetRightPx = ceil(bars.right / density).toInt()
+      pushInsetsToWebView()
+      ViewCompat.onApplyWindowInsets(view, insets)
+    }
     stashIncomingIntent(intent)
+  }
+
+  private fun pushInsetsToWebView() {
+    val js = "try{var s=document.documentElement.style;" +
+      "s.setProperty('--vic-sat','${insetTopPx}px');" +
+      "s.setProperty('--vic-sab','${insetBottomPx}px');" +
+      "s.setProperty('--vic-sal','${insetLeftPx}px');" +
+      "s.setProperty('--vic-sar','${insetRightPx}px');" +
+      "}catch(e){}"
+    runOnUiThread {
+      appWebView?.evaluateJavascript(js, null)
+    }
   }
 
   override fun onWebViewCreate(webView: WebView) {
@@ -32,6 +61,10 @@ class MainActivity : TauriActivity() {
     appWebView = webView
     webView.addJavascriptInterface(MediaBridge(), "VicariaMedia")
     webView.addJavascriptInterface(UpdateBridge(), "VicariaUpdater")
+    webView.addJavascriptInterface(InsetsBridge(), "VicariaInsets")
+    ViewCompat.requestApplyInsets(window.decorView)
+    webView.postDelayed({ pushInsetsToWebView() }, 250)
+    webView.postDelayed({ pushInsetsToWebView() }, 1000)
     MediaPlaybackService.onCommand = { cmd ->
       // Strictly allowlist playback commands forwarded from the notification/lock-screen receiver.
       val allowed = setOf("play", "pause", "toggle", "next", "prev", "back", "forward")
@@ -43,8 +76,14 @@ class MainActivity : TauriActivity() {
     }
   }
 
+  inner class InsetsBridge {
+    @JavascriptInterface
+    fun get(): String = "$insetTopPx,$insetBottomPx,$insetLeftPx,$insetRightPx"
+  }
+
   override fun onResume() {
     super.onResume()
+    pushInsetsToWebView()
     val apk = pendingUpdateApk
     if (apk != null && apk.exists()) {
       if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || packageManager.canRequestPackageInstalls()) {
@@ -249,66 +288,109 @@ class MainActivity : TauriActivity() {
     stashIncomingIntent(intent)
   }
 
-  // Copy an opened/shared EPUB or PDF content URI into filesDir/incoming/ so the app imports it automatically.
-  // Enforces a 150 MB hard cap and verifies EPUB (PK\x03\x04) or PDF (%PDF-) magic bytes before keeping the file.
+  // Copy opened/shared EPUB or PDF content URIs into filesDir/incoming/ so the app imports them automatically.
+  // Enforces a 150 MB hard cap and verifies EPUB (PK\x03\x04) or PDF (%PDF-) magic bytes before keeping each file.
   private fun stashIncomingIntent(intent: Intent?) {
     if (intent == null) return
-    val uri: Uri? = when (intent.action) {
-      Intent.ACTION_VIEW -> intent.data
-      Intent.ACTION_SEND -> intent.getParcelableExtra(Intent.EXTRA_STREAM)
-      else -> null
-    }
-    if (uri == null) return
-    Thread {
-      var dst: File? = null
-      try {
-        var name = resolveName(uri) ?: "book"
-        val mime = contentResolver.getType(uri) ?: intent.type ?: ""
-        if (!name.endsWith(".epub", ignoreCase = true) && !name.endsWith(".pdf", ignoreCase = true)) {
-          name += if (mime.contains("pdf", ignoreCase = true)) ".pdf" else ".epub"
+    val uris = mutableListOf<Uri>()
+    when (intent.action) {
+      Intent.ACTION_VIEW -> intent.data?.let { uris.add(it) }
+      Intent.ACTION_SEND -> {
+        val single: Uri? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+          intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+        } else {
+          @Suppress("DEPRECATION")
+          intent.getParcelableExtra(Intent.EXTRA_STREAM)
         }
-        val safe = name.replace(Regex("[^A-Za-z0-9._ -]"), "_").take(120)
-        val dir = File(filesDir, "incoming")
-        dir.mkdirs()
-        val tmp = File(dir, ".tmp_${System.currentTimeMillis()}_$safe")
-        dst = tmp
-        val maxBytes = 150L * 1024L * 1024L
-        var total = 0L
-        var validHeader = false
-        contentResolver.openInputStream(uri)?.use { input ->
-          tmp.outputStream().use { output ->
-            val buf = ByteArray(64 * 1024)
-            var checked = false
-            while (true) {
-              val n = input.read(buf)
-              if (n <= 0) break
-              if (!checked && n >= 4) {
-                checked = true
-                val isZip = buf[0] == 0x50.toByte() && buf[1] == 0x4B.toByte() && buf[2] == 0x03.toByte() && buf[3] == 0x04.toByte()
-                val isPdf = buf[0] == 0x25.toByte() && buf[1] == 0x50.toByte() && buf[2] == 0x44.toByte() && buf[3] == 0x46.toByte()
-                validHeader = isZip || isPdf
-                if (!validHeader) break
+        if (single != null) uris.add(single)
+        else intent.clipData?.let { cd ->
+          for (i in 0 until cd.itemCount) cd.getItemAt(i).uri?.let { uris.add(it) }
+        }
+      }
+      Intent.ACTION_SEND_MULTIPLE -> {
+        val list: ArrayList<Uri>? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+          intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java)
+        } else {
+          @Suppress("DEPRECATION")
+          intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM)
+        }
+        if (list != null) uris.addAll(list)
+        else intent.clipData?.let { cd ->
+          for (i in 0 until cd.itemCount) cd.getItemAt(i).uri?.let { uris.add(it) }
+        }
+      }
+      else -> return
+    }
+    if (uris.isEmpty()) return
+    Thread {
+      var stagedAny = false
+      for (uri in uris) {
+        var dst: File? = null
+        try {
+          var name = resolveName(uri) ?: "book"
+          val mime = contentResolver.getType(uri) ?: intent.type ?: ""
+          val safeBase = name.replace(Regex("[^A-Za-z0-9._ -]"), "_").take(110)
+          val dir = File(filesDir, "incoming")
+          dir.mkdirs()
+          val stamp = System.currentTimeMillis()
+          val tmp = File(dir, ".tmp_${stamp}_$safeBase")
+          dst = tmp
+          val maxBytes = 150L * 1024L * 1024L
+          var total = 0L
+          var validHeader = false
+          var detectedPdf = false
+          val header = ByteArray(4)
+          var headerLen = 0
+          contentResolver.openInputStream(uri)?.use { input ->
+            tmp.outputStream().use { output ->
+              val buf = ByteArray(64 * 1024)
+              while (true) {
+                val n = input.read(buf)
+                if (n <= 0) break
+                if (headerLen < 4) {
+                  val take = minOf(4 - headerLen, n)
+                  System.arraycopy(buf, 0, header, headerLen, take)
+                  headerLen += take
+                  if (headerLen == 4) {
+                    val isZip = header[0] == 0x50.toByte() && header[1] == 0x4B.toByte() && header[2] == 0x03.toByte() && header[3] == 0x04.toByte()
+                    val isPdf = header[0] == 0x25.toByte() && header[1] == 0x50.toByte() && header[2] == 0x44.toByte() && header[3] == 0x46.toByte()
+                    detectedPdf = isPdf
+                    validHeader = isZip || isPdf
+                    if (!validHeader) break
+                  }
+                }
+                total += n
+                if (total > maxBytes) {
+                  validHeader = false
+                  break
+                }
+                output.write(buf, 0, n)
               }
-              total += n
-              if (total > maxBytes) {
-                validHeader = false
-                break
-              }
-              output.write(buf, 0, n)
             }
           }
-        }
-        if (validHeader && total > 0) {
-          val finalFile = File(dir, safe)
-          if (!tmp.renameTo(finalFile)) {
-            tmp.copyTo(finalFile, overwrite = true)
+          if (validHeader && total > 0) {
+            var finalName = safeBase
+            if (!finalName.endsWith(".epub", ignoreCase = true) && !finalName.endsWith(".pdf", ignoreCase = true)) {
+              finalName += if (detectedPdf || mime.contains("pdf", ignoreCase = true)) ".pdf" else ".epub"
+            }
+            var finalFile = File(dir, finalName)
+            if (finalFile.exists()) finalFile = File(dir, "${stamp}_$finalName")
+            if (!tmp.renameTo(finalFile)) {
+              tmp.copyTo(finalFile, overwrite = true)
+              tmp.delete()
+            }
+            stagedAny = true
+          } else {
             tmp.delete()
           }
-        } else {
-          tmp.delete()
+        } catch (_: Exception) {
+          dst?.delete()
         }
-      } catch (_: Exception) {
-        dst?.delete()
+      }
+      if (stagedAny) {
+        runOnUiThread {
+          appWebView?.evaluateJavascript("window.__vicIncomingReady && window.__vicIncomingReady()", null)
+        }
       }
     }.start()
   }

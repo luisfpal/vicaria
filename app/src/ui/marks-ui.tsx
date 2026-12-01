@@ -39,18 +39,36 @@ export function useOnScreen(ref: { current: HTMLElement | null }, deps: unknown[
     if (r.top < 8) el.style.top = `${parseFloat(el.style.top) + 8 - r.top}px`;
   }, deps);
 }
-export function SelectionBar(p: { x: number; y: number; onColor: (c: Color) => void; onNote: () => void; onSticky: () => void; onBookmark: () => void; onCopy: () => void; onAsk?: () => void }) {
+export function SelectionBar(p: {
+  x: number;
+  y: number;
+  onColor: (c: Color) => void;
+  onUnderline?: () => void;
+  onNote: () => void;
+  onSticky: () => void;
+  onBookmark: () => void;
+  onDefine?: () => void;
+  onTranslate?: () => void;
+  onCopy: () => void;
+  onShare?: () => void;
+  onAsk?: () => void;
+}) {
   const ref = useRef<HTMLDivElement>(null);
-  useOnScreen(ref, [p.x, p.y]);
+  const docked = typeof window !== "undefined" && (window.matchMedia("(pointer: coarse)").matches || window.innerWidth <= 760);
+  useOnScreen(ref, docked ? [] : [p.x, p.y]);
   return (
-    <div ref={ref} class="popover seltools" dir="ltr" role="toolbar" aria-label={t("marks.selection")} style={{ left: p.x + "px", top: p.y + "px" }} onMouseDown={e => e.preventDefault()}>
-      <Swatches onPick={p.onColor} />
-      <span class="sep" />
-      <button onClick={p.onNote}>{t("marks.note")}</button>
-      <button onClick={p.onSticky}>{t("marks.sticky")}</button>
-      <button onClick={p.onBookmark} aria-label={t("marks.bookmarkHere")}>{t("marks.bookmark")}</button>
-      <button onClick={p.onCopy}>{t("marks.copy")}</button>
-      {p.onAsk && <button onClick={p.onAsk}>{t("marks.ask")}</button>}
+    <div ref={ref} class={`popover seltools ${docked ? "dock" : ""}`} dir="ltr" role="toolbar" aria-label={t("marks.selection")} style={docked ? undefined : { left: p.x + "px", top: p.y + "px" }} onMouseDown={e => e.preventDefault()}>
+      <div class="sel-row swatches"><Swatches onPick={p.onColor} />{p.onUnderline && <button class="st underline" title={t("marks.underline")} aria-label={t("marks.underline")} onClick={p.onUnderline}>U</button>}</div>
+      <div class="sel-row actions">
+        {p.onDefine && <button onClick={p.onDefine}>{t("lookup.define")}</button>}
+        {p.onTranslate && <button onClick={p.onTranslate}>{t("lookup.translate")}</button>}
+        {p.onAsk && <button onClick={p.onAsk}>{t("marks.ask")}</button>}
+        <button onClick={p.onNote}>{t("marks.note")}</button>
+        <button onClick={p.onSticky}>{t("marks.sticky")}</button>
+        <button onClick={p.onBookmark} aria-label={t("marks.bookmarkHere")}>{t("marks.bookmark")}</button>
+        <button onClick={p.onCopy}>{t("marks.copy")}</button>
+        {p.onShare && <button onClick={p.onShare}>{t("share.button")}</button>}
+      </div>
     </div>
   );
 }

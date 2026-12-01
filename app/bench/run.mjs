@@ -36,7 +36,11 @@ for (let i = 0; i < cfg.runs; i++) {
   const fcp = await page.waitForFunction(() => performance.getEntriesByName("first-contentful-paint")[0]?.startTime, null, { polling: 16 }).then(h => h.jsonValue());
   add("shell_first_paint_cold", fcp);
   add("library_interactive_cold", await markTime(page, "vic:library"));
-  await page.waitForSelector("a.book-card", { timeout: 30000 }); // the classic imports in the background
+  // Fresh install starts with 0 books: add the fixture book to benchmark opening and warm library reloads.
+  await page.locator('.lib-tools input[type="file"]').setInputFiles(new URL("../public/classics/meditations.epub", import.meta.url).pathname);
+  await page.waitForURL(/\/book\/[0-9a-f]{16}/, { timeout: 30000 });
+  await page.goto(URL0);
+  await page.waitForSelector("a.book-card", { timeout: 30000 });
   await page.waitForFunction(() => navigator.serviceWorker?.controller || navigator.serviceWorker?.ready.then(() => true), null, { timeout: 15000 }).catch(() => {});
   // warm visit: app from the service worker, library from storage
   await page.reload();
@@ -74,7 +78,7 @@ for (let i = 0; i < cfg.runs; i++) {
 {
   const { ctx, page } = await context();
   await page.goto(URL0);
-  await page.waitForSelector("a.book-card", { timeout: 30000 });
+  await markTime(page, "vic:library");
   await page.evaluate(() => new Promise((ok, bad) => {
     const r = indexedDB.open("vicaria");
     r.onsuccess = () => {
@@ -110,7 +114,7 @@ for (let i = 0; i < cfg.runs; i++) {
 {
   const { ctx, page } = await context();
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto(URL0); await page.waitForFunction(() => localStorage.getItem("vic:classic") === "done", null, { timeout: 60000 });
+  await page.goto(URL0); await markTime(page, "vic:library");
   await seedLibrary(page, 1000);
   await page.evaluate(() => localStorage.removeItem("vic:lib1"));
   for (let i = 0; i < cfg.runs; i++) {
@@ -158,8 +162,8 @@ for (let i = 0; i < cfg.runs; i++) {
 {
   const { ctx, page } = await context();
   await page.goto(URL0);
-  await page.waitForSelector("a.book-card", { timeout: 30000 });
-  await page.locator("a.book-card").first().click();
+  await page.locator('.lib-tools input[type="file"]').setInputFiles(new URL("../public/classics/meditations.epub", import.meta.url).pathname);
+  await page.waitForURL(/\/book\/[0-9a-f]{16}/, { timeout: 30000 });
   await page.waitForSelector(".prose [data-b]");
   const info = await page.evaluate(() => {
     const id = location.pathname.match(/book\/([0-9a-f]{16})/)[1];

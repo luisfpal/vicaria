@@ -141,10 +141,24 @@ export function stopSpeaking(): void {
   notify();
 }
 
-function getRate(): number {
-  try { return Math.max(0.7, Math.min(2, Number(localStorage.getItem("vicaria.rate")) || 1)); }
-  catch { return 1; }
+export const SPEAK_RATES = [0.8, 0.9, 1.0, 1.15, 1.25, 1.5] as const;
+
+export function getSpeakRate(): number {
+  try {
+    const raw = localStorage.getItem("vicaria.rate");
+    if (raw === null) return 0.95; // calm, natural default pace (Android WebView TTS tends to rush at >= 1.0)
+    const n = Number(raw);
+    return Number.isFinite(n) && n >= 0.7 && n <= 2 ? n : 0.95;
+  } catch { return 0.95; }
 }
+
+export function setSpeakRate(rate: number): number {
+  const clamped = Math.max(0.7, Math.min(2, Math.round(rate * 100) / 100));
+  try { localStorage.setItem("vicaria.rate", String(clamped)); } catch { /* ignore */ }
+  return clamped;
+}
+
+function getRate(): number { return getSpeakRate(); }
 
 function canUseStudio(): boolean {
   return isNativeTts() && nativeTtsProgress().status === "done";
