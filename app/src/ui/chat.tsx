@@ -32,30 +32,7 @@ export interface AskProps {
   onHighlightQuote?: (quote: string, note: string) => Promise<boolean>;
 }
 
-// Resolve whether a section sits inside a nested subchapter (depth > 0) and collect all sections of its parent chapter.
-function parentChapterGroup(toc: TocItem[] | undefined, section: number): { title: string; sections: number[] } | null {
-  if (!toc || !toc.length) return null;
-  let curIdx = -1;
-  for (let i = 0; i < toc.length; i++) {
-    if (toc[i].section <= section) curIdx = i;
-    else break;
-  }
-  if (curIdx < 0 || toc[curIdx].depth <= 0) return null;
-  let pIdx = curIdx;
-  while (pIdx > 0 && toc[pIdx].depth > 0) pIdx--;
-  if (toc[pIdx].depth > 0) return null;
-  const startSec = toc[pIdx].section;
-  let endSec = Infinity;
-  for (let j = pIdx + 1; j < toc.length; j++) {
-    if (toc[j].depth === 0 && toc[j].section > startSec) { endSec = toc[j].section; break; }
-  }
-  const sections: number[] = [];
-  for (let j = pIdx; j < toc.length; j++) {
-    if (toc[j].section >= endSec) break;
-    if (!sections.includes(toc[j].section)) sections.push(toc[j].section);
-  }
-  return sections.length > 1 ? { title: toc[pIdx].title, sections } : null;
-}
+import { resolveChapterScope, type ResolvedChapter } from "../core/chapter-scope";
 
 function nextRate(cur: number): number {
   const idx = SPEAK_RATES.findIndex(r => r > cur + 0.01);
@@ -140,12 +117,11 @@ async function picture(f: Blob): Promise<Part & { type: "image" }> {
   return { type: "image", mime: "image/jpeg", data: btoa(s) };
 }
 
-// The card for the chapter on screen: made on request from the chapter's text, kept and synced as an op
-function ChapterCard(p: { book: BookInfo; toc?: TocItem[]; section: number; chapter: string; label: (id: string) => string; onCite: (id: string) => void; onHighlightQuote?: (quote: string, note: string) => Promise<boolean> }) {
-  const parent = parentChapterGroup(p.toc, p.section);
-  const [useParent, setUseParent] = useState(!!parent);
-  const targetSection = parent && useParent ? parent.sections[0] : p.section;
-  const targetTitle = parent && useParent ? parent.title : p.chapter;
+// The card for the chapter on screen: resolves the full enclosing parent chapter (including all its subchapters)
+// using exact (section, block) TOC hierarchy, with an optional toggle for just the current subchapter when nested.
+function ChapterCard(p: { book: BookInfo; toc?: TocItem[]; section: number; block: number; chapter: string; label: (id: string) => string; onCite: (id: string) => void; onHighlightQuote?: (quote: string, note: string) => Promise<boolean> }) {
+  const [resolved, setResolved] = useState<ResolvedChapter | null>(null);
+  const [subOnly, setSubOnly] = useState(false);
   const [card, setCard] = useState<import("../ai/cards").Card | null | undefined>(undefined);
   const [state, setState] = useState<string>("");
   const [doneQuotes, setDoneQuotes] = useState<Record<number, boolean>>({});
@@ -153,17 +129,41 @@ function ChapterCard(p: { book: BookInfo; toc?: TocItem[]; section: number; chap
   const [rate, setRate] = useState(() => getSpeakRate());
   const r = activeRoute();
   useEffect(() => onSpeakChange(() => { if (!isSpeaking()) setPlaying(false); }), []);
-  useEffect(() => { let on = true; setCard(undefined); import("../ai/cards").then(m => m.savedCard(p.book.id, targetSection)).then(c => on && setCard(c)); return () => { on = false; }; }, [p.book.id, targetSection]);
+
+  useEffect(() => {
+    let alive = true;
+    setSubOnly(false);
+    import("../core/read").then(m => m.passages(p.book.id)).then(all => {
+      if (!alive) return;
+      setResolved(resolveChapterScope(p.toc, all ?? [], p.section, p.block));
+    }).catch(() => { if (alive) setResolved({ chapter: null, subchapter: null }); });
+    return () => { alive = false; };
+  }, [p.book.id, p.section, p.block, p.toc]);
+
+  const activeScope = subOnly && resolved?.subchapter ? resolved.subchapter : resolved?.chapter;
+  const targetSection = activeScope ? activeScope.start.section : p.section;
+  const targetTitle = activeScope ? activeScope.title : p.chapter;
+
+  useEffect(() => {
+    let on = true;
+    setCard(undefined);
+    import("../ai/cards").then(m => m.savedCard(p.book.id, targetSection)).then(c => on && setCard(c));
+    return () => { on = false; };
+  }, [p.book.id, targetSection]);
+
   const make = async () => {
     if (!r) return; const done = busy("card"); setState(t("chat.readingChapter"));
     try {
       const [m, { passages }] = await Promise.all([import("../ai/cards"), import("../core/read")]);
       const all = (await passages(p.book.id)) ?? [];
-      const wanted = parent && useParent ? new Set(parent.sections) : new Set([p.section]);
-      const text = all.filter(x => wanted.has(x.section)).map(x => x.text).join("\n\n");
+      const fresh = resolveChapterScope(p.toc, all, p.section, p.block);
+      const chosen = subOnly && fresh.subchapter ? fresh.subchapter : fresh.chapter;
+      const text = chosen?.text.trim()
+        ? chosen.text
+        : all.filter(x => x.section === p.section).map(x => x.text).join("\n\n");
       if (!text.trim()) { setState(t("chat.noChapterText")); return; }
-      const c = await m.makeCard(r.route, r.key, p.book, targetTitle, text);
-      await m.saveCard(p.book.id, targetSection, c); setCard(c); setState("");
+      const c = await m.makeCard(r.route, r.key, p.book, chosen?.title || p.chapter, text);
+      await m.saveCard(p.book.id, chosen ? chosen.start.section : p.section, c); setCard(c); setState("");
     } catch (e) { setState(e instanceof AiError ? e.message : (e as Error).message || t("chat.cardFailed")); }
     finally { done(); }
   };
@@ -171,10 +171,12 @@ function ChapterCard(p: { book: BookInfo; toc?: TocItem[]; section: number; chap
   useEffect(() => { if (card) import("../ai/cards").then(m => setMd(m.cardMarkdown(card))); }, [card]);
   return (
     <div class="cardview">
-      {parent && (
+      {resolved?.chapter && (
         <div class="row" style="margin-bottom:10px">
-          <button type="button" class={`chip small ${useParent ? "on" : ""}`} onClick={() => setUseParent(true)}>{t("chat.fullChapter")}: {parent.title}</button>
-          <button type="button" class={`chip small ${!useParent ? "on" : ""}`} onClick={() => setUseParent(false)}>{t("chat.thisSubchapter")}: {p.chapter}</button>
+          <button type="button" class={`chip small ${!subOnly ? "on" : ""}`} onClick={() => setSubOnly(false)}>{t("chat.fullChapter")}: {resolved.chapter.title}</button>
+          {resolved.subchapter && (
+            <button type="button" class={`chip small ${subOnly ? "on" : ""}`} onClick={() => setSubOnly(true)}>{t("chat.thisSubchapter")}: {resolved.subchapter.title}</button>
+          )}
         </div>
       )}
       {card === undefined ? <p class="muted">{t("chat.loading")}</p> : card ? <>
@@ -228,8 +230,9 @@ function ChapterCard(p: { book: BookInfo; toc?: TocItem[]; section: number; chap
   );
 }
 
-function PodcastView(p: { book: BookInfo; section: number; chapter: string }) {
-  const [scope, setScope] = useState<"chapter" | "book">("chapter");
+// Book-level podcast generator: strictly covers the entire book (never a single chapter or subchapter).
+function BookPodcastView(p: { book: BookInfo }) {
+  const [style, setStyle] = useState<"solo" | "duo">("solo");
   const [ep, setEp] = useState<import("../ai/podcast").PodcastEpisode | null>(null);
   const [busyState, setBusyState] = useState("");
   const [activeTurn, setActiveTurn] = useState<number | null>(null);
@@ -245,10 +248,9 @@ function PodcastView(p: { book: BookInfo; section: number; chapter: string }) {
     try {
       const [pm, { passages }] = await Promise.all([import("../ai/podcast"), import("../core/read")]);
       const all = (await passages(p.book.id)) ?? [];
-      const chosen = scope === "chapter" ? all.filter(x => x.section === p.section) : all;
-      const text = chosen.map(x => x.text).join("\n\n");
+      const text = pm.sampleBookText(all);
       if (!text.trim()) { setBusyState(t("chat.noChapterText")); return; }
-      const out = await pm.generatePodcast(r.route, r.key, p.book, scope === "chapter" ? p.chapter : p.book.title, text, navigator.language || "en");
+      const out = await pm.generateBookPodcast(r.route, r.key, p.book, text, style, navigator.language || "en");
       setEp(out);
       setBusyState("");
     } catch (e) {
@@ -266,10 +268,11 @@ function PodcastView(p: { book: BookInfo; section: number; chapter: string }) {
 
   return (
     <div class="cardview">
-      <p class="muted small">{t("podcast.intro")}</p>
-      <div class="row" style="margin:8px 0 12px">
-        <button type="button" class={`chip small ${scope === "chapter" ? "on" : ""}`} onClick={() => setScope("chapter")}>{t("chat.thisChapter")}</button>
-        <button type="button" class={`chip small ${scope === "book" ? "on" : ""}`} onClick={() => setScope("book")}>{t("podcast.wholeBook")}</button>
+      <p class="small" style="margin:0 0 4px"><b>{p.book.title}</b> <span class="muted">· {t("podcast.wholeBook")}</span></p>
+      <p class="muted small" style="margin:0 0 10px">{t("podcast.intro")}</p>
+      <div class="row" style="margin:0 0 12px">
+        <button type="button" class={`chip small ${style === "solo" ? "on" : ""}`} onClick={() => setStyle("solo")}>{t("podcast.styleSolo")}</button>
+        <button type="button" class={`chip small ${style === "duo" ? "on" : ""}`} onClick={() => setStyle("duo")}>{t("podcast.styleDuo")}</button>
         <button type="button" class="btn small" disabled={busyState.endsWith("…")} onClick={() => void make()}>{ep ? t("podcast.regenerate") : `🎙️ ${t("podcast.generate")}`}</button>
       </div>
       {busyState && <p class={busyState.endsWith("…") ? "muted thinking" : "err"} role="status">{busyState}</p>}
@@ -288,7 +291,8 @@ function PodcastView(p: { book: BookInfo; section: number; chapter: string }) {
           <div class="pod-turns">
             {ep.turns.map((tr, i) => (
               <div key={i} class={`pod-turn ${activeTurn === i ? "on" : ""}`} onClick={() => void togglePlay(i)}>
-                <b class={tr.speaker === "Alex" ? "spk-a" : "spk-b"}>{tr.speaker}:</b> <span>{tr.text}</span>
+                {ep.style === "duo" && <><b class={tr.speaker === "Alex" ? "spk-a" : "spk-b"}>{tr.speaker}:</b> </>}
+                <span>{tr.text}</span>
               </div>
             ))}
           </div>
@@ -446,10 +450,12 @@ export function AskPanel(p: AskProps) {
   return (
     <div class="ask">
       <div class="askscope" role="radiogroup" aria-label={t("chat.askAbout")}>
-        <button role="radio" aria-checked={mode === "chapter"} class={`chip ${mode === "chapter" ? "on" : ""}`} onClick={() => setMode("chapter")}>{t("chat.thisChapter")}</button>
-        <button role="radio" aria-checked={mode === "book"} class={`chip ${mode === "book" ? "on" : ""}`} onClick={() => setMode("book")}>{t("chat.bookSoFar")}</button>
-        <button role="radio" aria-checked={mode === "card"} class={`chip ${mode === "card" ? "on" : ""}`} onClick={() => setMode("card")}>{t("chat.chapterCard")}</button>
-        <button role="radio" aria-checked={mode === "podcast"} class={`chip ${mode === "podcast" ? "on" : ""}`} onClick={() => setMode("podcast")}>🎙️ {t("podcast.tab")}</button>
+        <div class="scope-chips">
+          <button role="radio" aria-checked={mode === "chapter"} class={`chip ${mode === "chapter" ? "on" : ""}`} onClick={() => setMode("chapter")}>{t("chat.thisChapter")}</button>
+          <button role="radio" aria-checked={mode === "book"} class={`chip ${mode === "book" ? "on" : ""}`} onClick={() => setMode("book")}>{t("chat.bookSoFar")}</button>
+          <button role="radio" aria-checked={mode === "card"} class={`chip ${mode === "card" ? "on" : ""}`} onClick={() => setMode("card")}>{t("chat.chapterCard")}</button>
+          <button role="radio" aria-checked={mode === "podcast"} class={`chip ${mode === "podcast" ? "on" : ""}`} onClick={() => setMode("podcast")}>🎙️ {t("podcast.tab")}</button>
+        </div>
         {mode !== "card" && mode !== "podcast" && (
           <div class="row whole">
             <label><input type="checkbox" checked={whole} onChange={e => setWhole((e.target as HTMLInputElement).checked)} /> {t("chat.includeUnread")}</label>
@@ -458,8 +464,8 @@ export function AskPanel(p: AskProps) {
         )}
       </div>
       {reading && reading.done < reading.total && mode !== "card" && mode !== "podcast" && <p class="muted small" style="padding:6px 14px 0;margin:0" data-embed={`${reading.done}/${reading.total}`} role="status">{t("chat.readingForMeaning", { pct: Math.floor(100 * reading.done / reading.total) })}</p>}
-      {mode === "card" && <ChapterCard book={p.book} toc={p.toc} section={p.place().section} chapter={p.chapterOf(p.place().section)} label={label} onCite={cite} onHighlightQuote={p.onHighlightQuote} />}
-      {mode === "podcast" && <PodcastView book={p.book} section={p.place().section} chapter={p.chapterOf(p.place().section)} />}
+      {mode === "card" && <ChapterCard book={p.book} toc={p.toc} section={p.place().section} block={p.place().block} chapter={p.chapterOf(p.place().section)} label={label} onCite={cite} onHighlightQuote={p.onHighlightQuote} />}
+      {mode === "podcast" && <BookPodcastView book={p.book} />}
       {mode !== "card" && mode !== "podcast" && <>
       <div class="turns" ref={list} aria-live="polite">
         {!turns.length && !live && (

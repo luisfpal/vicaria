@@ -61,6 +61,7 @@ export function Reader({ id }: { id: string }) {
   const [trLang, setTrLang] = useState<string | null>(null);
   const [trBlocks, setTrBlocks] = useState<string[] | null>(null);
   const [trBusy, setTrBusy] = useState(false);
+  const [trMenu, setTrMenu] = useState(false);
   // reading aloud: loaded on the first tap of Listen; it carries on into the next section by itself
   const [Listen, setListen] = useState<typeof import("./listen") | null>(null);
   const listenNext = useRef(false);
@@ -332,17 +333,17 @@ export function Reader({ id }: { id: string }) {
     }
   }, [trBlocks, trLang, sec]);
 
-  const toggleChapterTranslate = async () => {
+  const translateChapterTo = async (code: string | null) => {
+    setTrMenu(false);
+    if (!code) { setTrLang(null); setTrBlocks(null); return; }
     if (!sec || !h || trBusy) return;
-    if (trLang) { setTrLang(null); setTrBlocks(null); return; }
     setTrBusy(true);
     try {
-      const [{ savedTargetLang, TRANSLATE_LANGS }, trMod] = await Promise.all([import("./lookup"), import("../ai/translate")]);
-      let target = savedTargetLang();
-      if (h.meta.language?.toLowerCase().startsWith(target)) target = target === "es" ? "en" : "es";
-      const langName = TRANSLATE_LANGS.find(l => l.code === target)?.name || target;
-      const res = await trMod.translateSection(id, sec.idx, sec.blocks, target, langName, h.meta.title);
-      setTrLang(target);
+      const [{ TRANSLATE_LANGS, setTargetLang }, trMod] = await Promise.all([import("./lookup"), import("../ai/translate")]);
+      setTargetLang(code);
+      const langName = TRANSLATE_LANGS.find(l => l.code === code)?.name || code;
+      const res = await trMod.translateSection(id, sec.idx, sec.blocks, code, langName, h.meta.title);
+      setTrLang(code);
       setTrBlocks(res.blocks);
       toast(t("reader.translatedTo", { lang: langName }));
     } catch (e) {
@@ -350,6 +351,13 @@ export function Reader({ id }: { id: string }) {
     } finally {
       setTrBusy(false);
     }
+  };
+
+  // Show Define only for individual words or 2-word terms (not full sentences or paragraphs).
+  const isWordSel = (text: string) => {
+    const clean = text.trim();
+    if (!clean || clean.length > 32 || /[.!?;:\n]/.test(clean)) return false;
+    return clean.split(/\s+/).length <= 2;
   };
 
   useEffect(() => {
@@ -415,7 +423,9 @@ export function Reader({ id }: { id: string }) {
         <button class="icon" aria-label={t("reader.bookmarkPage")} onClick={e => { const a = topAnchor(); const r = (e.currentTarget as HTMLElement).getBoundingClientRect(); if (a) bookmark(a, r.left, r.bottom + 8); }}><svg width="16" height="18" viewBox="0 0 16 18" aria-hidden="true"><path d="M3 1.5h10v15l-5-3.6-5 3.6z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" /></svg></button>
         <button class="icon" aria-label={t("reader.marks")} onClick={() => setPanel(panel === "marks" ? null : "marks")}><svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M12.5 3.2l2.3 2.3-8.3 8.3-3 .7.7-3z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" /></svg></button>
         <button class="icon" aria-label={t("reader.listen")} onClick={startListen}><svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M3 7h3l4-3.5v11L6 11H3z" fill="currentColor" /><path d="M12.5 6.2a4 4 0 0 1 0 5.6M14.6 4.1a7 7 0 0 1 0 9.8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" /></svg></button>
-        <button class={`icon ${trLang ? "on" : ""}`} aria-label={trLang ? t("reader.showOriginal") : t("reader.translateChapter")} title={trLang ? t("reader.showOriginal") : t("reader.translateChapter")} disabled={trBusy} onClick={() => void toggleChapterTranslate()}>{trBusy ? "…" : trLang ? trLang.toUpperCase() : "🌐"}</button>
+        <button class={`icon trbtn ${trLang ? "on" : ""}`} aria-label={trLang ? t("reader.showOriginal") : t("reader.translateChapter")} aria-expanded={trMenu} title={t("reader.translateChapter")} disabled={trBusy} onClick={() => setTrMenu(!trMenu)}>
+          {trBusy ? "…" : trLang ? trLang.toUpperCase() : "Aa↔"}
+        </button>
         <button class="icon ask" aria-label={t("reader.askAbout")} onClick={() => { setAskSel(null); setAskPic(null); setPanel(panel === "ask" ? null : "ask"); }}>{t("reader.ask")}</button>
         <button class="icon" aria-label={t("reader.textSettings")} onClick={() => setPanel(panel === "type" ? null : "type")}>Aa</button>
       </header>
@@ -441,9 +451,23 @@ export function Reader({ id }: { id: string }) {
       {Listen && <Listen.ListenBar lang={h?.meta.language || "en"} />}
       {back.length > 0 && <button class="backchip" dir="ltr" onClick={goBack}>← {t("reader.back")}</button>}
       {note && <NotePopover {...note} book={id} onClose={() => setNote(null)} onGo={() => open({ section: note.n.section, block: note.n.block, frag: note.n.id.replace(/^s\d+-/, ""), flash: true })} />}
+      {trMenu && (
+        <div class="popover trmenu" dir="ltr" role="menu" aria-label={t("reader.translateChapter")}>
+          <div class="row" style="justify-content:space-between;margin-bottom:6px">
+            <b class="small">{t("reader.translateChapter")}</b>
+            <button type="button" class="icon" aria-label={t("reader.close")} onClick={() => setTrMenu(false)}>×</button>
+          </div>
+          <div class="trgrid">
+            <button type="button" class={`chip small ${!trLang ? "on" : ""}`} onClick={() => void translateChapterTo(null)}>{t("reader.originalLang")}</button>
+            {([["es", "Español"], ["en", "English"], ["fr", "Français"], ["de", "Deutsch"], ["pt", "Português"], ["it", "Italiano"], ["ja", "日本語"], ["zh", "中文"], ["ko", "한국어"], ["ar", "العربية"]] as const).map(([code, label]) => (
+              <button key={code} type="button" class={`chip small ${trLang === code ? "on" : ""}`} onClick={() => void translateChapterTo(code)}>{label}</button>
+            ))}
+          </div>
+        </div>
+      )}
       {sel && !panel && <SelectionBar x={sel.x} y={sel.y} onColor={highlight}
         onUnderline={async () => { if (!sel) return; const a = sel.a; clearSel(); await createMark(id, { at: a, color: "yellow", style: "underline" }).catch(failed); }}
-        onDefine={() => { if (!sel) return; const a = sel.a; const ctx = sec?.blocks[a.block] || a.exact; clearSel(); setLookupReq({ mode: "define", text: a.exact, context: ctx, a }); }}
+        onDefine={isWordSel(sel.a.exact) ? () => { if (!sel) return; const a = sel.a; const ctx = sec?.blocks[a.block] || a.exact; clearSel(); setLookupReq({ mode: "define", text: a.exact, context: ctx, a }); } : undefined}
         onTranslate={() => { if (!sel) return; const a = sel.a; const ctx = sec?.blocks[a.block] || a.exact; clearSel(); setLookupReq({ mode: "translate", text: a.exact, context: ctx, a }); }}
         onNote={() => { setDraft({ a: sel.a, x: sel.x, y: sel.y + 12, sticky: false }); clearSel(); }}
         onSticky={() => { setDraft({ a: sel.a, x: sel.x, y: sel.y + 12, sticky: true }); clearSel(); }}

@@ -45,13 +45,22 @@ export function Settings() {
           {persisted === true ? t("settings.kept") : persisted === false ? t("settings.mayClear") : ""}</p>
         {persisted === false && <button class="btn ghost" onClick={async () => setPersisted(await navigator.storage.persist())}>{t("settings.askKeep")}</button>}
       </div>
-      <div class="setcard"><AiKey /></div>
-      <div class="setcard"><OnDevice /></div>
       <div class="setcard"><Devices /></div>
-      <div class="setcard"><WiserSettings /></div>
-      <div class="setcard" id="skills"><SkillsSettings /></div>
-      <div class="setcard" id="appearance">
-        <h2>{t("settings.appearanceHeading")}</h2>
+      <div class="setcard"><AiKey /></div>
+      <details class="setcard fold" id="skills" open={location.hash === "#skills"}>
+        <summary><h2>{t("skills.heading")}</h2></summary>
+        <SkillsSettings />
+      </details>
+      <details class="setcard fold" open={location.hash === "#models"}>
+        <summary><h2>{t("settings.onDeviceHeading")}</h2></summary>
+        <OnDevice />
+      </details>
+      <details class="setcard fold" id="wiser" open={location.hash === "#wiser"}>
+        <summary><h2>{t("wiser.set.heading")}</h2></summary>
+        <WiserSettings />
+      </details>
+      <details class="setcard fold" id="appearance" open={location.hash === "#appearance"}>
+        <summary><h2>{t("settings.appearanceHeading")}</h2></summary>
         <p class="muted small">{t("settings.appearanceBody")}</p>
         <div class="row" style="margin-bottom:12px">
           {(["auto", "light", "sepia", "dark"] as const).map(th => (
@@ -61,9 +70,9 @@ export function Settings() {
           ))}
         </div>
         <BgPicker />
-      </div>
-      <div class="setcard">
-        <h2>{t("settings.backupHeading")}</h2>
+      </details>
+      <details class="setcard fold" id="backup" open>
+        <summary><h2>{t("settings.backupHeading")}</h2></summary>
         <p class="muted">{t("settings.backupBody")}</p>
         <div class="row">
           <button class="btn" onClick={async () => { try { save(await books.call<Blob>("backup"), `vicaria-backup-${day}.zip`); } catch (e) { toast(t("settings.backupFailed", { error: (e as Error).message })); } finally { progressStore.set(null); } }}>{t("settings.saveBackup")}</button>
@@ -76,7 +85,7 @@ export function Settings() {
         </div>
         <Previous />
         <Removed />
-      </div>
+      </details>
       <div class="setcard">
         <h2>{t("settings.aboutHeading")}</h2>
         <p class="muted">{t("settings.about", { version: VERSION })}</p>

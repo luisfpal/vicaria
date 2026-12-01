@@ -8,7 +8,7 @@ import { dayOf } from "../wiser/budget";
 import type { FunctionComponent } from "preact";
 import { importFiles } from "./importer";
 import type { LibraryBook } from "../core/read";
-import { t, tparts } from "../core/i18n";
+import { t } from "../core/i18n";
 
 // Today's thought: due once a day, on the first open. The card is its own file, fetched only then (and never when the
 // reader turned it off), so the library's first paint does not wait for it.
@@ -108,10 +108,23 @@ export function Library() {
     return xs.sort((a, b) => { const x = key(a), y = key(b); return x < y ? -1 : x > y ? 1 : 0; });
   }, [bs, q, sort, opened, activeShelf, shelves]);
   useEffect(() => { mark("vic:library"); }, []);
-  const hint = tparts("library.hint", "discover");
 
   return (
     <section class="page library">
+      <nav class="lib-quick" aria-label={t("library.quickNav")}>
+        <a class="qnav" href={BASE + "/wiser"} onClick={e => { e.preventDefault(); go("/wiser"); }}>
+          <svg width="16" height="16" viewBox="0 0 18 18" aria-hidden="true"><path d="M9 2.2a5 5 0 0 0-3 9v1.8h6v-1.8a5 5 0 0 0-3-9zM6.8 15h4.4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg>
+          <span>{t("library.navThoughts")}</span>
+        </a>
+        <a class="qnav" href={BASE + "/wiser#lessons"} onClick={e => { e.preventDefault(); go("/wiser"); }}>
+          <svg width="16" height="16" viewBox="0 0 18 18" aria-hidden="true"><path d="M3 4.5h5a2 2 0 0 1 2 2v8a1.5 1.5 0 0 0-1.5-1.5H3V4.5zm12 0h-5a2 2 0 0 0-2 2v8a1.5 1.5 0 0 1 1.5-1.5H15V4.5z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" /></svg>
+          <span>{t("library.navLessons")}</span>
+        </a>
+        <a class="qnav" href={BASE + "/discover"} onClick={e => { e.preventDefault(); go("/discover"); }}>
+          <svg width="16" height="16" viewBox="0 0 18 18" aria-hidden="true"><circle cx="9" cy="9" r="6.5" fill="none" stroke="currentColor" stroke-width="1.5" /><path d="M11.6 6.4l-1.5 4.1-4.1 1.5 1.5-4.1z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" /></svg>
+          <span>{t("library.discover")}</span>
+        </a>
+      </nav>
       <div class="lib-tools">
         {bs.length > 4 && <input type="search" placeholder={t("library.search", { n: bs.length })} aria-label={t("library.searchLabel")} value={q} onInput={e => setQ((e.target as HTMLInputElement).value)} />}
         {bs.length > 1 && <select aria-label={t("library.sort")} value={sort} onChange={e => { const v = (e.target as HTMLSelectElement).value as typeof sort; setSort(v); localStorage.setItem("vic:sort", v); }}>
@@ -187,7 +200,6 @@ export function Library() {
         </div>
       )}
       {!list.length && q && <p class="muted">{t("library.noMatch", { q })}</p>}
-      <p class="muted hint">{hint[0]}<a href={BASE + "/discover"} onClick={e => { e.preventDefault(); go("/discover"); }}>{t("library.discover")}</a>{hint[1]}{" "}<a href={BASE + "/wiser"} onClick={e => { e.preventDefault(); go("/wiser"); }}>{t("wiser.link")}</a>.</p>
     </section>
   );
 }

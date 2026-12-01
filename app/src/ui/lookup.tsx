@@ -13,6 +13,8 @@ export const TRANSLATE_LANGS = [
   { code: "it", name: "Italiano" },
   { code: "ja", name: "日本語" },
   { code: "zh", name: "中文" },
+  { code: "ko", name: "한국어" },
+  { code: "ar", name: "العربية" },
 ] as const;
 
 const LANG_KEY = "vic:translate:lang";

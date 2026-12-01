@@ -70,14 +70,33 @@ describe("v1.2.4 real-device overhaul regressions", () => {
     expect(art.bodyHtml).toContain("[0:50] Second paragraph here.");
   });
 
-  it("podcast parser builds two-host Alex and Maya episodes", () => {
-    const ep = parsePodcastJson(
+  it("podcast parser validates both solo and two-host book episodes strictly", () => {
+    const duo = parsePodcastJson(
       `{"title":"Comets & Risk","turns":[{"speaker":"Alex","text":"Why care about comets?"},{"speaker":"Maya","text":"Because one impact ends everything."}]}`,
       "Fallback",
       "en",
+      "duo",
     );
-    expect(ep?.turns.length).toBe(2);
-    expect(podcastTranscript(ep!)).toContain("**Alex:** Why care about comets?");
-    expect(podcastTranscript(ep!)).toContain("**Maya:** Because one impact ends everything.");
+    expect(duo?.turns.length).toBe(2);
+    expect(podcastTranscript(duo!)).toContain("**Alex:** Why care about comets?");
+    expect(podcastTranscript(duo!)).toContain("**Maya:** Because one impact ends everything.");
+
+    const solo = parsePodcastJson(
+      `{"title":"Founders Deep Dive","turns":[{"speaker":"Host","text":"Start with the constraint."},{"speaker":"Host","text":"Then follow the decision."}]}`,
+      "Fallback",
+      "en",
+      "solo",
+    );
+    expect(solo?.turns.length).toBe(2);
+    expect(podcastTranscript(solo!)).toContain("Start with the constraint.");
+
+    // Strict validation: unknown speaker in duo mode is rejected rather than silently patched
+    const bad = parsePodcastJson(
+      `{"title":"Bad","turns":[{"speaker":"Unknown","text":"Hello"},{"speaker":"Maya","text":"Hi"}]}`,
+      "Fallback",
+      "en",
+      "duo",
+    );
+    expect(bad).toBeNull();
   });
 });

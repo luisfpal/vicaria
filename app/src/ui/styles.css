@@ -43,6 +43,20 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .page h1 { font-family: var(--serif); font-weight: 600; letter-spacing: -.015em; margin: 6px 0 12px; }
 .page h2 { font-size: 12.5px; letter-spacing: .07em; text-transform: uppercase; color: var(--muted); margin: 24px 0 8px; }
 
+.lib-quick { display: flex; gap: 8px; margin-bottom: 14px; overflow-x: auto; scrollbar-width: none; }
+.lib-quick::-webkit-scrollbar { display: none; }
+.lib-quick .qnav { display: inline-flex; align-items: center; gap: 7px; padding: 8px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface, var(--paper)); color: var(--ink); text-decoration: none; font-size: 14px; font-weight: 500; white-space: nowrap; transition: border-color .14s ease, background .14s ease; }
+.lib-quick .qnav:hover { border-color: color-mix(in srgb, var(--ink) 32%, transparent); }
+.lib-quick .qnav svg { opacity: .85; flex: none; }
+.trbtn { font: 600 12.5px var(--sans); width: auto; padding: 0 7px; }
+.popover.trmenu { position: fixed; top: calc(52px + var(--sat)); right: 12px; left: auto; transform: none; width: min(310px, calc(100vw - 24px)); padding: 12px; z-index: 46; }
+.trgrid { display: flex; flex-wrap: wrap; gap: 6px; }
+.settings details.fold > summary { cursor: pointer; list-style: none; display: flex; align-items: center; justify-content: space-between; }
+.settings details.fold > summary::-webkit-details-marker { display: none; }
+.settings details.fold > summary::after { content: "▸"; color: var(--muted); font-size: 14px; transition: transform .15s ease; }
+.settings details.fold[open] > summary::after { transform: rotate(90deg); }
+.settings details.fold > summary h2 { margin: 2px 0; }
+.settings details.fold > :not(summary) h2:first-of-type { display: none; }
 .lib-tools { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 16px; }
 .lib-tools input { flex: 1 1 160px; min-width: 0; } @media (max-width: 520px) { .lib-tools input[type=search] { flex-basis: 100%; } }
 .lib-tools .btn { margin-left: auto; white-space: nowrap; }
@@ -273,10 +287,11 @@ html.hasbg body { background: transparent; }
 .panel > .ask { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; padding: 0; }
 .ask.empty { padding: 16px 16px 40px; display: block; }
 /* the three chips stay on one row at any width or font: a chip that cannot fit shortens with an ellipsis */
-.askscope { display: grid; grid-template-columns: repeat(4, minmax(0, max-content)); gap: 6px; align-items: center; padding: 10px 14px; border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: none; }
-.askscope::-webkit-scrollbar { display: none; }
-.askscope .whole { font-size: 13px; color: var(--muted); display: flex; gap: 6px; align-items: center; grid-column: 1 / -1; }
-.askscope .chip { font-size: 14px; padding: 4px 11px; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.askscope { display: flex; flex-direction: column; gap: 6px; padding: 10px 14px; border-bottom: 1px solid var(--line); }
+.askscope .scope-chips { display: flex; flex-wrap: nowrap; gap: 6px; align-items: center; overflow-x: auto; scrollbar-width: none; }
+.askscope .scope-chips::-webkit-scrollbar { display: none; }
+.askscope .whole { font-size: 13px; color: var(--muted); display: flex; gap: 6px; align-items: center; }
+.askscope .chip { font-size: 13.5px; padding: 4px 10px; flex: none; white-space: nowrap; }
 .turns { flex: 1; overflow: auto; padding: 14px 16px 20px; display: flex; flex-direction: column; gap: 14px; }
 .ask-empty { display: flex; flex-direction: column; gap: 10px; }
 .quickprompts { gap: 6px; }

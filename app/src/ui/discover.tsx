@@ -10,15 +10,22 @@ const OL = "https://openlibrary.org/search.json";
 
 const isNative = () => typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
-const CLASSICS: [string, string, string][] = [
-  ["marcus-aurelius/meditations/george-long", "Meditations", "Marcus Aurelius"],
-  ["seneca/moral-letters-to-lucilius/richard-m-gummere", "Moral Letters to Lucilius", "Seneca"],
-  ["laozi/tao-te-ching/james-legge", "Tao Te Ching", "Laozi"],
-  ["sun-tzu/the-art-of-war/lionel-giles", "The Art of War", "Sun Tzu"],
-  ["hermann-hesse/siddhartha/various-translators", "Siddhartha", "Hermann Hesse"],
-  ["jane-austen/pride-and-prejudice", "Pride and Prejudice", "Jane Austen"],
-  ["mary-shelley/frankenstein", "Frankenstein", "Mary Shelley"],
-  ["homer/the-odyssey/william-cullen-bryant", "The Odyssey", "Homer"],
+const CLASSICS: Item[] = [
+  { src: "se", key: "marcus-aurelius/meditations/george-long", title: "Meditations", author: "Marcus Aurelius", img: `${SE}/ebooks/marcus-aurelius/meditations/george-long/downloads/cover-thumbnail.jpg` },
+  { src: "se", key: "seneca/moral-letters-to-lucilius/richard-m-gummere", title: "Moral Letters to Lucilius", author: "Seneca", img: `${SE}/ebooks/seneca/moral-letters-to-lucilius/richard-m-gummere/downloads/cover-thumbnail.jpg` },
+  { src: "se", key: "epictetus/discourses/george-long", title: "Discourses", author: "Epictetus", img: `${SE}/ebooks/epictetus/discourses/george-long/downloads/cover-thumbnail.jpg` },
+  { src: "se", key: "niccolo-machiavelli/the-prince/w-k-marriott", title: "The Prince", author: "Niccolò Machiavelli", img: `${SE}/ebooks/niccolo-machiavelli/the-prince/w-k-marriott/downloads/cover-thumbnail.jpg` },
+  { src: "se", key: "adam-smith/the-wealth-of-nations", title: "The Wealth of Nations", author: "Adam Smith", img: `${SE}/ebooks/adam-smith/the-wealth-of-nations/downloads/cover-thumbnail.jpg` },
+  { src: "pg", key: "67363", title: "The Theory of Moral Sentiments", author: "Adam Smith", img: null },
+  { src: "se", key: "laozi/tao-te-ching/james-legge", title: "Tao Te Ching", author: "Laozi", img: `${SE}/ebooks/laozi/tao-te-ching/james-legge/downloads/cover-thumbnail.jpg` },
+  { src: "se", key: "sun-tzu/the-art-of-war/lionel-giles", title: "The Art of War", author: "Sun Tzu", img: `${SE}/ebooks/sun-tzu/the-art-of-war/lionel-giles/downloads/cover-thumbnail.jpg` },
+  { src: "pg", key: "3330", title: "The Analects", author: "Confucius", img: null },
+  { src: "pg", key: "2017", title: "The Dhammapada", author: "Buddhist Canon", img: null },
+  { src: "pg", key: "10", title: "The King James Bible", author: "Various", img: null },
+  { src: "se", key: "hermann-hesse/siddhartha/various-translators", title: "Siddhartha", author: "Hermann Hesse", img: `${SE}/ebooks/hermann-hesse/siddhartha/various-translators/downloads/cover-thumbnail.jpg` },
+  { src: "se", key: "homer/the-odyssey/william-cullen-bryant", title: "The Odyssey", author: "Homer", img: `${SE}/ebooks/homer/the-odyssey/william-cullen-bryant/downloads/cover-thumbnail.jpg` },
+  { src: "se", key: "jane-austen/pride-and-prejudice", title: "Pride and Prejudice", author: "Jane Austen", img: `${SE}/ebooks/jane-austen/pride-and-prejudice/downloads/cover-thumbnail.jpg` },
+  { src: "se", key: "mary-shelley/frankenstein", title: "Frankenstein", author: "Mary Shelley", img: `${SE}/ebooks/mary-shelley/frankenstein/downloads/cover-thumbnail.jpg` },
 ];
 type Item = { src: "se" | "pg" | "ol"; key: string; title: string; author: string; img: string | null };
 
@@ -320,7 +327,7 @@ export function Discover() {
       <LocalBookCard />
       <ArticleCard />
       {se === null ? (
-        <><p class="muted">{t("discover.startWithClassic")}</p><div class="dgrid">{CLASSICS.map(([p, title, a]) => <Card key={p} x={{ src: "se", key: p, title, author: a, img: `${SE}/ebooks/${p}/downloads/cover-thumbnail.jpg` }} />)}</div></>
+        <><p class="muted">{t("discover.startWithClassic")}</p><div class="dgrid">{CLASSICS.map(item => <Card key={`${item.src}:${item.key}`} x={item} />)}</div></>
       ) : (
         <>
           {se === "loading" ? <p class="muted">{t("discover.searchingSE")}</p> : se === "error" ? <p class="muted">{t("discover.seError")}</p> : se.length ? <><h3 class="src">{t("discover.sourceSE")}</h3><div class="dgrid">{se.map(x => <Card key={x.key} x={x} />)}</div></> : <p class="muted">{t("discover.noneSE")}</p>}
