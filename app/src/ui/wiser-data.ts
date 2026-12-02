@@ -27,4 +27,4 @@ export function getAnotherThought(recentText?: string): Promise<Today> {
     fresh: true,
   }));
 }
-export const openLessons = () => go("/wiser");
+export const openLessons = () => go("/wiser/lessons");

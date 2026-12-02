@@ -47,6 +47,7 @@ for (const [label, viewport] of [["desktop", { width: 1280, height: 860 }], ["ph
   if (!await waitDrawn(p, x => x.s === "underline")) fail(`${label}: underline style not drawn`);
   // note + tag + loved on it
   await p.locator(".popover.sheet textarea").fill("A long note.\n".repeat(40));
+  await p.locator(".popover.sheet .tagchips button").last().click();
   await p.locator(".popover.sheet .tagin").fill("stoic"); await p.locator(".popover.sheet .tagin").press("Enter");
   await p.locator(".popover.sheet .chip", { hasText: "Loved" }).click();
   await p.locator(".popover.sheet .btn", { hasText: "Done" }).click();
@@ -72,10 +73,10 @@ for (const [label, viewport] of [["desktop", { width: 1280, height: 860 }], ["ph
   if (SHOTS) { mkdirSync(SHOTS, { recursive: true }); await p.evaluate(b => document.querySelector(`.prose [data-b="${b}"]`).scrollIntoView({ block: "start" }), blocks[0]); await p.evaluate(() => scrollBy(0, -80)); await p.waitForTimeout(200); await p.screenshot({ path: `${SHOTS}/marks_${label}_page.png` }); }
   // panel: counts and filters
   await p.locator('button[aria-label="Marks"]').click();
-  await p.locator(".marks .fchips").waitFor();
-  const chipText = await p.locator(".marks .fchips").innerText();
+  await p.locator(".marks .fchips[role='tablist']").waitFor();
+  const chipText = await p.locator(".marks .fchips[role='tablist']").innerText();
   for (const want of ["All", "Highlight", "Idea", "Quote", "Question", "Word", "Important", "Notes", "Sticky", "Bookmarks", "Loved"]) if (!chipText.includes(want)) fail(`${label}: filter "${want}" missing in "${chipText.replace(/\n/g, " ")}"`);
-  await p.locator(".marks .fchips .chip", { hasText: "Bookmarks" }).click();
+  await p.locator(".marks .fchips[role='tablist'] .chip", { hasText: "Bookmarks" }).click();
   const bms = await p.locator(".marks .hits li").count();
   if (bms !== 2) fail(`${label}: ${bms} bookmarks listed, want 2`);
   if (SHOTS) await p.screenshot({ path: `${SHOTS}/marks_${label}_panel.png` });

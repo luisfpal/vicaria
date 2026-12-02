@@ -2,6 +2,7 @@
 import { addOp } from "./ops";
 import { invariantProblem, validMarkV, validNote, validSet, NOTE_MAX, type Mark, type MarkSet, type MarkOpV } from "./marks";
 import { PARSER_VERSION, type Op } from "./types";
+import { hasTag, tagKey, normTag } from "./tags";
 
 export class MarkError extends Error {}
 const write = (v: MarkOpV | ((id: string) => MarkOpV)) => addOp("mark", (id: string) => {
@@ -36,5 +37,11 @@ export async function setNote(m: Mark, text: string, resolveConflicts = false) {
 export const dismissConflicts = (m: Mark) => write({ id: m.id, book: m.book, resolves: m.conflicts.map(c => c.op), note: m.note ?? "", base: m.noteOp ?? null });
 export async function addTag(m: Pick<Mark, "id" | "book">, tag: string) { return write({ id: m.id, book: m.book, tag: tag.trim().slice(0, 64) }); }
 export async function removeTag(m: Mark, tag: string) { const ids = m.tagOps[tag]; if (ids?.length) return write({ id: m.id, book: m.book, untag: ids }); return null; }
+// One tap on a tag chip: off when the mark has it (in any case), on when it does not. Same tag/untag ops as ever.
+export async function toggleTag(m: Mark, tag: string) {
+  const k = tagKey(tag); if (!k) return null;
+  if (hasTag(m.tags, tag)) { const have = m.tags.find(x => tagKey(x) === k)!; return removeTag(m, have); }
+  return addTag(m, normTag(tag));
+}
 export const removeMark = (m: Mark) => write({ id: m.id, book: m.book, set: { gone: true } });
 export const restoreMark = (m: Mark) => write({ id: m.id, book: m.book, set: { gone: false } });

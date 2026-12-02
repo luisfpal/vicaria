@@ -2,6 +2,15 @@
 
 Notable changes for readers and contributors. Newest first. Versions follow `app/package.json`.
 
+## 1.4.1 (2026-12-02)
+
+- **Separate Thoughts and Lessons navigation.** Routed Thoughts to `/wiser/thoughts` and Lessons to `/wiser/lessons` (with legacy hash redirect and clean Back navigation from individual lessons) so the Library quick buttons open their respective views directly.
+- **Accurate multi-source Article vs Book categorization.** Upgraded `epub.ts` (`PARSER_VERSION = 5`) and `article.ts` to persist and infer `article` kind and `sourceUrl` across new and legacy (`urn:vicaria:article:`, `dc:type`, `dc:source`, web-domain authors, and `Open original` headers) imports so essays like Paul Graham's *How to Do Great Work* classify as Articles in both Library and Ideas.
+- **Unified Tags across Reader, Marks, Places, and Wiser.** Built `core/tags.ts` and `ui/tagbar.tsx` on top of existing synced CRDT mark tags and additive `Thought.tags` (zero DB migration): pick or create tags (`Wisdom`, `Psychology`, `Business`, etc.) directly from the highlight `SelectionBar` and bookmark `MarkSheet`, filter by tag in Marks, Places (new `Tagged` tab), and Wiser, and automatically close `MarkSheet` when opening a reader side panel.
+- **Expanded Influential Essays in Discover.** Added 10 verified, directly-fetchable HTTPS essays (Emerson, Paul Graham, Tim Urban, Charlie Munger, Kevin Kelly, Richard Feynman, Vannevar Bush, Edsger Dijkstra, George Orwell) to Discover (16 total).
+- **Dynamic, structured, rotatable Knowledge Graph.** Added smooth camera rotation (`↺`, `↻`, compass angle reset, one-finger `Rotate` drag mode, `[`/`]`/`0` shortcuts, and native right-drag/two-finger twist), damped spring neighbor physics when dragging nodes, and cleaner radial sector layout with `linLogMode` and crisp label snapping.
+- **Bulletproof narration & automatic voice-model language switching.** Split long sentences (>240 chars) at clause boundaries inside native Rust Supertonic TTS (`tts.rs`) with 55ms breaths and URL stripping; skipped `.src` URL lines in `player.ts`; gated Studio Voice on Supertonic's 31 supported languages (`supportsNativeLang`); auto-restarted narration in the target language when translating (and back to English when switching back); and added `detectTextLang` so Wiser lessons and summaries speak in the text's actual language.
+
 ## 1.4.0 (2026-12-02)
 
 - **Unified reliable audio engine across Books, Lessons, Summaries, and Podcasts.** Automatically initializes on-device Studio Voices before playback, prefetches upcoming segments with WebAudio fallback and playback watchdogs to prevent mid-chapter or mid-lesson stalls, avoids permanent Studio Voice lockouts after a single transient error, cleans footnote numbers (`[1]`, `[20]`) for natural speech without altering highlight ranges, starts reliably from the top or visible block, reads translated chapters in the target language, connects Lessons and Podcasts to Android `MediaPlaybackService` and `MediaSession` for screen-lock playback, and harmonizes calm voices and natural pauses across the whole app.

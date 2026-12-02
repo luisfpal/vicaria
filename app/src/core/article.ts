@@ -330,6 +330,8 @@ export function buildArticleEpub(article: ExtractedArticle): Uint8Array {
     <dc:title>${safeTitle}</dc:title>
     <dc:creator>${safeAuthor}</dc:creator>
     <dc:language>${safeLang}</dc:language>
+    <dc:type>${esc(kind)}</dc:type>
+    ${cleanUrl ? `<dc:source>${esc(cleanUrl)}</dc:source>` : ""}
     <meta property="dcterms:modified">${new Date().toISOString().replace(/\.\d{3}Z$/, "Z")}</meta>
     <meta property="vicaria:kind">${esc(kind)}</meta>
     ${cleanUrl ? `<meta property="vicaria:source">${esc(cleanUrl)}</meta>` : ""}

@@ -4,10 +4,11 @@
 // and forwards them (docs/MIGRATIONS.md), so no database step is needed. Everything here is pure except the writers.
 import type { Op } from "../core/types";
 import { newer } from "../core/ops";
+import { cleanTags } from "../core/tags";
 
 export type ThoughtSrc = "ai" | "mine" | "ideas" | "bundled";
 export type NuggetKind = "book" | "article" | "note" | "video";
-export interface Thought { id: string; text: string; act?: string; by?: string; from?: string; book?: string; domain?: string; kind?: NuggetKind; src: ThoughtSrc; day: string; made: number; gone?: boolean }
+export interface Thought { id: string; text: string; act?: string; by?: string; from?: string; book?: string; domain?: string; tags?: string[]; kind?: NuggetKind; src: ThoughtSrc; day: string; made: number; gone?: boolean }
 export interface Lesson { id: string; title: string; body: string; people: string[]; models: string[]; summary: string; topics: string[]; lang: string; src: "ai" | "bundled"; made: number; fav?: boolean; gone?: boolean }
 export const TONES = ["plain", "warm", "blunt"] as const;
 export const LENGTHS = ["short", "medium", "long"] as const;
@@ -27,10 +28,12 @@ const KIND_T = ["book", "article", "note", "video"];
 export function cleanThought(v: Record<string, unknown>, t = 0): Thought | null {
   const id = str(v.id, 80), text = str(v.text, 1200);
   if (!id || !text) return null;
-  const domain = str(v.domain, 40).trim();
+  // tags (up to 8) replace the single domain; domain stays the first tag so an older device still reads it
+  const tags = cleanTags(v.tags && Array.isArray(v.tags) ? v.tags : str(v.domain, 64).trim() ? [str(v.domain, 64)] : []);
+  const domain = (tags[0] ?? str(v.domain, 40)).slice(0, 40).trim();
   const book = str(v.book, 32).trim();
   return { id, text, ...(v.act ? { act: str(v.act, 400) } : {}), ...(v.by ? { by: str(v.by, 120) } : {}), ...(v.from ? { from: str(v.from, 300) } : {}),
-    ...(book ? { book } : {}), ...(domain ? { domain } : {}), ...(KIND_T.includes(v.kind as string) ? { kind: v.kind as NuggetKind } : {}),
+    ...(book ? { book } : {}), ...(domain ? { domain } : {}), ...(tags.length ? { tags } : {}), ...(KIND_T.includes(v.kind as string) ? { kind: v.kind as NuggetKind } : {}),
     src: SRC_T.includes(v.src as string) ? v.src as ThoughtSrc : "mine", day: str(v.day, 10), made: num(v.made, t), ...(v.gone === true ? { gone: true } : {}) };
 }
 export function cleanLesson(v: Record<string, unknown>, t = 0): Lesson | null {

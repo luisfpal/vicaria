@@ -19,6 +19,7 @@ import {
   getStudioVoice,
   setStudioVoice,
   isStudioWanted,
+  supportsNativeLang,
 } from "../models/native-tts";
 import { toast } from "./state";
 import { t } from "../core/i18n";
@@ -76,29 +77,39 @@ if (isNativeTts()) {
   });
 }
 
-// What the voice says for a piece of text: stray note numbers like [1] or [20] and runs of spaces are dropped, so the
-// voice never reads "bracket twenty". The on-screen text, and so every highlight range, is left as it is.
+// What the voice says for a piece of text: stray note numbers like [1] or [20], raw URLs, arrows, and runs of spaces
+// are dropped so the voice reads clean prose. The on-screen text, and so every highlight range, is left as it is.
 export function speechText(text: string): string {
   return text
+    .replace(/https?:\/\/\S+/gi, " ")
+    .replace(/[↗→←]/g, " ")
     .replace(/\[\s*\d{1,3}(?:\s*[,\u2013-]\s*\d{1,3})*\s*\]/g, " ")
     .replace(/\s+/g, " ")
     .replace(/\s+([,.;:!?])/g, "$1")
     .trim();
 }
 
-// the readable text of each block from a starting block, skipping note numbers, split into sentences
+const SKIP_SPEECH_BLOCK = /^(?:https?:\/\/\S+|[^.\n]{1,60}\s*·\s*Open original\s*↗?)$/i;
+
+// the readable text of each block from a starting block, skipping note numbers and raw URL source lines, split into sentences
 export function utterances(el: HTMLElement, fromBlock: number, lang: string): Utt[] {
   const out: Utt[] = [];
   for (const b of el.querySelectorAll<HTMLElement>("[data-b]")) {
     const block = +b.dataset.b!; if (block < fromBlock || b.parentElement?.closest("[data-b]")) continue;
+    if (b.classList?.contains("src")) continue;
     const nodes: { node: Text; at: number }[] = []; let text = "";
     const w = document.createTreeWalker(b, NodeFilter.SHOW_TEXT);
     for (let n = w.nextNode() as Text | null; n; n = w.nextNode() as Text | null) {
       const p = n.parentElement; if (p?.closest("a.nref, sup.nref, .katex-mathml, script, style, rt")) continue;
       nodes.push({ node: n, at: text.length }); text += n.data;
     }
+    if (SKIP_SPEECH_BLOCK.test(text.trim())) continue;
     const heading = /^H[1-6]$/.test(b.tagName);
-    for (const s of sentences(text, lang)) out.push({ block, text: s.text, speech: speechText(s.text), nodes, start: s.start, end: s.end, heading });
+    for (const s of sentences(text, lang)) {
+      const spoken = speechText(s.text);
+      if (!spoken || !/[\p{L}\p{N}]/u.test(spoken)) continue;
+      out.push({ block, text: s.text, speech: spoken, nodes, start: s.start, end: s.end, heading });
+    }
   }
   return out;
 }
@@ -109,10 +120,10 @@ function rangeOf(u: Utt): Range | null {
 }
 
 const base = (lang: string) => lang.toLowerCase().slice(0, 2);
-export const neuralFor = (lang: string) => isNativeTts() ? "studio" : (VOICES[base(lang)] ? `voice-${base(lang)}` : null);
+export const neuralFor = (lang: string) => isNativeTts() ? (supportsNativeLang(lang) ? "studio" : null) : (VOICES[base(lang)] ? `voice-${base(lang)}` : null);
 const neuralReady = (lang: string) => {
   if (broken) return false;
-  if (isNativeTts()) return nativeTtsProgress().status === "done";
+  if (isNativeTts()) return supportsNativeLang(lang) && nativeTtsProgress().status === "done";
   const id = neuralFor(lang);
   return !!id && progressOf(id)?.status === "done";
 };

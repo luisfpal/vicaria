@@ -649,10 +649,42 @@ export function parseEpubSync(bytes: Uint8Array, hash: string, addedAt: number):
   const rawKind = metaTags.find(m => m.attribs.property === "vicaria:kind");
   const kindVal = rawKind ? text(rawKind).toLowerCase() : "";
   const validKinds = new Set(["book", "pdf", "article", "video", "podcast", "post"]);
-  const kind = validKinds.has(kindVal) ? (kindVal as BookMeta["kind"]) : undefined;
+  let kind: BookMeta["kind"] = validKinds.has(kindVal) ? (kindVal as BookMeta["kind"]) : undefined;
   const rawSource = metaTags.find(m => m.attribs.property === "vicaria:source");
-  const sourceVal = rawSource ? text(rawSource).trim() : "";
-  const sourceUrl = /^https?:\/\//i.test(sourceVal) ? sourceVal.slice(0, 500) : undefined;
+  const dcSource = dc("source")[0] || "";
+  const sourceVal = (rawSource ? text(rawSource).trim() : "") || dcSource.trim();
+  let sourceUrl = /^https?:\/\//i.test(sourceVal) ? sourceVal.slice(0, 500) : undefined;
+
+  // Recover sourceUrl and content kind for older imported articles (pre-v1.3.0) and external web-article EPUBs.
+  const identifiers = dc("identifier").map(x => x.toLowerCase());
+  const dcTypes = dc("type").map(x => x.toLowerCase());
+  const dcPubs = dc("publisher").map(x => x.toLowerCase());
+  const joinedAuthor = (authors[0] ? authors.join(", ") : "").trim();
+  if (!sourceUrl && sections.length <= 2) {
+    const headText = sections[0]?.blocks.slice(0, 4).join(" ") || "";
+    const urlMatch = headText.match(/https?:\/\/[^\s<>"')]+/i) || sections[0]?.html.slice(0, 1200).match(/href="(https?:\/\/[^"]+)"/i);
+    if (urlMatch) sourceUrl = (urlMatch[1] || urlMatch[0]).slice(0, 500);
+  }
+  if (!kind) {
+    const hostFromUrl = (() => {
+      if (!sourceUrl) return "";
+      try { return new URL(sourceUrl).hostname.replace(/^www\./, "").toLowerCase(); } catch { return ""; }
+    })();
+    const isVicArticle = identifiers.some(x => x.startsWith("urn:vicaria:article:"));
+    const isArticleType = dcTypes.some(x => /\b(article|essay|blog|post|newsletter|web)\b/.test(x));
+    const isPodcastType = dcTypes.some(x => /\bpodcast\b/.test(x));
+    const isVideoType = dcTypes.some(x => /\bvideo\b/.test(x));
+    const isWebPub = dcPubs.some(x => /\b(substack|medium|instapaper|pocket|readwise|omnivore|fivefilters|wallabag|paulgraham|stratechery|waitbutwhy|fs\.blog)\b/.test(x));
+    const domainAuthor = /^(?:[a-z0-9-]+\.)+(?:com|org|net|io|co|blog|substack\.com|edu|gov)$/i.test(joinedAuthor) || /^(saved article|web article)$/i.test(joinedAuthor);
+    const hasOpenOriginal = sections.length <= 2 && /Open original|class="src"/i.test(sections[0]?.html.slice(0, 1500) || "");
+
+    if (isPodcastType || /spotify\.com$|podcasts\.apple\.com$|overcast\.fm$|pocketcasts\.com$/.test(hostFromUrl)) kind = "podcast";
+    else if (isVideoType || /^(m\.)?youtube\.com$|^youtu\.be$/.test(hostFromUrl)) kind = "video";
+    else if (/^(mobile\.)?(x\.com|twitter\.com)$/.test(hostFromUrl)) kind = "post";
+    else if (isVicArticle || isArticleType || isWebPub || hasOpenOriginal || (sections.length === 1 && (domainAuthor || (!!sourceUrl && stats.words < 25000)))) {
+      kind = "article";
+    }
+  }
 
   const meta: BookMeta = {
     id: hash.slice(0, 16), sha256: hash, title: title.slice(0, 300), author: (authors[0] ? authors.join(", ") : "").slice(0, 300),

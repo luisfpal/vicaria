@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { sentences, rankVoices } from "../src/core/speech";
+import { sentences, rankVoices, detectTextLang } from "../src/core/speech";
 
 describe("sentences", () => {
   it("splits on sentence ends and keeps offsets into the text", () => {
@@ -32,5 +32,14 @@ describe("rankVoices", () => {
     expect(rankVoices(voices, "en-GB").map(x => x.name)[0]).toBe("Google UK English Female");
     expect(rankVoices(voices, "es").map(x => x.name)).toEqual(["Paulina"]);
     expect(rankVoices(voices, "en").at(-1)!.name).toBe("eSpeak English");
+  });
+});
+
+describe("detectTextLang", () => {
+  it("detects Spanish text even when the UI fallback is English, and switches back to English cleanly", () => {
+    expect(detectTextLang("Caso concreto: Tienes 20.000 euros y una idea de negocio. La regla falla cuando la oportunidad tambien es unica.", "en")).toBe("es");
+    expect(detectTextLang("The best way to do great work is to find something you are genuinely interested in and work on it steadily.", "es")).toBe("en");
+    expect(detectTextLang("Dans la vie, les grandes decouvertes viennent avec la curiosite et pour cette raison nous continuons.", "en")).toBe("fr");
+    expect(detectTextLang("Short", "en")).toBe("en");
   });
 });

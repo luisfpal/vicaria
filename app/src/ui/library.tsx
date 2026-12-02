@@ -122,11 +122,11 @@ export function Library() {
   return (
     <section class="page library">
       <nav class="lib-quick" aria-label={t("library.quickNav")}>
-        <a class="qnav" href={BASE + "/wiser"} onClick={e => { e.preventDefault(); go("/wiser"); }}>
+        <a class="qnav" href={BASE + "/wiser/thoughts"} onClick={e => { e.preventDefault(); go("/wiser/thoughts"); }}>
           <svg width="16" height="16" viewBox="0 0 18 18" aria-hidden="true"><path d="M9 2.2a5 5 0 0 0-3 9v1.8h6v-1.8a5 5 0 0 0-3-9zM6.8 15h4.4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg>
           <span>{t("library.navThoughts")}</span>
         </a>
-        <a class="qnav" href={BASE + "/wiser#lessons"} onClick={e => { e.preventDefault(); go("/wiser"); }}>
+        <a class="qnav" href={BASE + "/wiser/lessons"} onClick={e => { e.preventDefault(); go("/wiser/lessons"); }}>
           <svg width="16" height="16" viewBox="0 0 18 18" aria-hidden="true"><path d="M3 4.5h5a2 2 0 0 1 2 2v8a1.5 1.5 0 0 0-1.5-1.5H3V4.5zm12 0h-5a2 2 0 0 0-2 2v8a1.5 1.5 0 0 1 1.5-1.5H15V4.5z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" /></svg>
           <span>{t("library.navLessons")}</span>
         </a>

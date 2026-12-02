@@ -1,10 +1,12 @@
 // The reader's tools for marks: the selection bar, the sheet that edits one mark, and the marks panel.
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { COLORS, NOTE_MAX, kindOf, type Color, type Mark, type Style } from "../core/marks";
-import { updateMark, setNote, addTag, removeTag, removeMark, restoreMark, dismissConflicts, MarkError } from "../core/marks-io";
+import { updateMark, setNote, toggleTag, removeMark, restoreMark, dismissConflicts, MarkError } from "../core/marks-io";
 import { store, use, toast } from "./state";
 import { busy } from "../core/busy";
 import { t } from "../core/i18n";
+import { buildVocab, tagKey, type TagCount } from "../core/tags";
+import { TagChips, TagFilter } from "./tagbar";
 
 // an unsaved note keeps an update from reloading the page
 function useBusyWhile(on: boolean, why: string) { useEffect(() => (on ? busy(why) : undefined), [on, why]); }
@@ -43,6 +45,8 @@ export function SelectionBar(p: {
   x: number;
   y: number;
   onColor: (c: Color) => void;
+  tags?: string[];
+  onTag?: (tag: string) => void;
   onUnderline?: () => void;
   onNote: () => void;
   onSticky: () => void;
@@ -59,6 +63,9 @@ export function SelectionBar(p: {
   return (
     <div ref={ref} class={`popover seltools ${docked ? "dock" : ""}`} dir="ltr" role="toolbar" aria-label={t("marks.selection")} style={docked ? undefined : { left: p.x + "px", top: p.y + "px" }} onMouseDown={e => e.preventDefault()}>
       <div class="sel-row swatches"><Swatches onPick={p.onColor} />{p.onUnderline && <button class="st underline" title={t("marks.underline")} aria-label={t("marks.underline")} onClick={p.onUnderline}>U</button>}</div>
+      {p.tags && p.tags.length > 0 && p.onTag && <div class="sel-row tagrow" role="group" aria-label={t("tags.label")} style="display:flex;justify-content:flex-start;gap:6px;overflow-x:auto;flex-wrap:nowrap;white-space:nowrap;max-width:100%;padding:0 2px">
+        {p.tags.slice(0, 6).map(tg => <button key={tg} type="button" class="chip tag small" aria-label={t("tags.tag", { tag: tg })} onClick={() => p.onTag!(tg)}>{tg}</button>)}
+      </div>}
       <div class="sel-row actions">
         {p.onDefine && <button onClick={p.onDefine}>{t("lookup.define")}</button>}
         {p.onTranslate && <button onClick={p.onTranslate}>{t("lookup.translate")}</button>}
@@ -74,10 +81,9 @@ export function SelectionBar(p: {
 }
 
 // Edit one mark. Every control writes at once (no Save for colors and toggles); the note saves on blur and Done.
-export function MarkSheet(p: { m: Mark; x: number; y: number; focusNote?: boolean; bookTitle?: string; bookAuthor?: string; onAsk?: () => void; onSaveThought?: (noteText: string) => void; onClose: () => void }) {
+export function MarkSheet(p: { m: Mark; x: number; y: number; focusNote?: boolean; bookTitle?: string; bookAuthor?: string; tags?: readonly (string | TagCount)[]; onAsk?: () => void; onSaveThought?: (noteText: string) => void; onClose: () => void }) {
   const { m } = p;
   const [text, setText] = useState(m.note || "");
-  const [tag, setTag] = useState("");
   const [name, setName] = useState(m.bookmark?.name || "");
   const ref = useRef<HTMLDivElement>(null);
   const ta = useRef<HTMLTextAreaElement>(null);
@@ -126,11 +132,7 @@ export function MarkSheet(p: { m: Mark; x: number; y: number; focusNote?: boolea
         {p.onSaveThought && !m.bookmark && m.at?.exact && <button type="button" class="chip" onClick={() => { void saveNote(); p.onSaveThought!(text.trim()); p.onClose(); }}>{t("marks.saveThought")}</button>}
         {!m.bookmark && m.at?.exact && <button type="button" class="chip" onClick={() => { void saveNote(); p.onClose(); void import("./share").then(s => s.openShare({ text: m.at!.exact, note: text.trim() || undefined, author: p.bookAuthor, source: p.bookTitle, domain: m.tags[0] })); }}>{t("share.button")}</button>}
       </div>
-      <div class="row tags">
-        {m.tags.map(tg => <button key={tg} class="chip tag" aria-label={t("marks.removeTag", { tag: tg })} onClick={() => removeTag(m, tg).catch(fail)}>#{tg} ×</button>)}
-        <input class="tagin" placeholder={t("marks.addTag")} value={tag} maxLength={64} onInput={e => setTag((e.target as HTMLInputElement).value)}
-          onKeyDown={e => { if (e.key === "Enter" && tag.trim()) { addTag(m, tag).catch(fail); setTag(""); } }} />
-      </div>
+      <TagChips all={[...m.tags, ...(p.tags ?? [])]} on={m.tags} onToggle={tg => { toggleTag(m, tg).catch(fail); }} />
       <div class="row end">
         <button class="link danger" onClick={async () => { await removeMark(m).catch(fail); p.onClose(); toast(t("marks.removed", { kind: t(k === "bookmark" ? "marks.kindBookmark" : k === "highlight" ? "marks.kindHighlight" : "marks.kindNote") }), { action: { label: t("marks.undo"), run: () => { restoreMark(m).catch(fail); } } }); }}>{t("marks.remove")}</button>
         <button class="btn" onClick={async () => { await saveNote(m.conflicts.length > 0 && text !== saved.current); p.onClose(); }}>{t("marks.done")}</button>
@@ -148,6 +150,7 @@ export function MarksPanel(p: { book: string; marks: Mark[]; chapterOf: (s: numb
   const [f, setF] = useState<Filter>(saved.f || "all");
   const [n, setN] = useState(saved.n || PAGE);
   const [q, setQ] = useState("");
+  const [tagF, setTagF] = useState("");
   const list = useRef<HTMLUListElement>(null);
   const live = p.marks.filter(m => !m.gone);
   const counts: Partial<Record<Filter, number>> = { all: live.filter(m => m.at).length };
@@ -160,8 +163,9 @@ export function MarksPanel(p: { book: string; marks: Mark[]; chapterOf: (s: numb
     if (m.loved) counts.loved = (counts.loved || 0) + 1;
   }
   const ql = q.trim().toLowerCase();
-  const shown = live.filter(m => f === "unplaced" ? !m.at : !!m.at && (f === "all" || (f === "notes" ? !!m.note : f === "sticky" ? !!m.sticky : f === "bookmarks" ? !!m.bookmark : f === "loved" ? !!m.loved : m.color === f && !m.bookmark)))
-    .filter(m => !ql || ((m.at ?? m.lost)?.exact || "").toLowerCase().includes(ql) || (m.note || "").toLowerCase().includes(ql) || (m.bookmark?.name || "").toLowerCase().includes(ql) || m.tags.some(t => t.includes(ql)));
+  const tagList = buildVocab(live.filter(m => m.at).map(m => m.tags));
+  const shown = live.filter(m => !tagF || m.tags.some(x => tagKey(x) === tagKey(tagF))).filter(m => f === "unplaced" ? !m.at : !!m.at && (f === "all" || (f === "notes" ? !!m.note : f === "sticky" ? !!m.sticky : f === "bookmarks" ? !!m.bookmark : f === "loved" ? !!m.loved : m.color === f && !m.bookmark)))
+    .filter(m => !ql || ((m.at ?? m.lost)?.exact || "").toLowerCase().includes(ql) || (m.note || "").toLowerCase().includes(ql) || (m.bookmark?.name || "").toLowerCase().includes(ql) || m.tags.some(t => t.toLowerCase().includes(ql)));
   // keep the filter, how far the list was loaded and where it was scrolled, so returning to it lands in place
   useLayoutEffect(() => { const sc = list.current?.parentElement; if (sc && saved.y) sc.scrollTop = saved.y; }, []);
   useEffect(() => () => { const sc = list.current?.parentElement; sessionStorage.setItem(key, JSON.stringify({ f, n, y: sc?.scrollTop || 0 })); });
@@ -174,6 +178,7 @@ export function MarksPanel(p: { book: string; marks: Mark[]; chapterOf: (s: numb
   return (
     <div class="marks">
       <div class="fchips" role="tablist">{chips.filter(([k]) => k === "all" || counts[k]).map(([k, label]) => <button key={k} role="tab" aria-selected={f === k} class={`chip ${f === k ? "on" : ""} ${(COLORS as readonly string[]).includes(k) ? "c-" + k : ""}`} onClick={() => { setF(k); setN(PAGE); }}>{label} <small>{counts[k] || 0}</small></button>)}</div>
+      <TagFilter tags={tagList} active={tagF} onPick={x => { setTagF(x); setN(PAGE); }} />
       {live.length > 8 && <input type="search" class="mq" placeholder={t("marks.filterMarks")} aria-label={t("marks.filterMarks")} value={q} onInput={e => setQ((e.target as HTMLInputElement).value)} />}
       {!live.length && <p class="muted">{t("marks.emptyList")}</p>}
       {f === "unplaced" && <p class="muted">{t("marks.unplacedHelp")}</p>}

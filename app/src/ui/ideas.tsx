@@ -123,6 +123,8 @@ function GraphView({ all, found, q, onQuery }: { all: IdeaBook[]; found: IdeaBoo
   const [cl, setCl] = useState<number | null>(null);
   const [links, setLinks] = useState<SemanticLink[]>(() => loadSemanticLinks());
   const [aiBusy, setAiBusy] = useState(false);
+  const [angle, setAngle] = useState(0);
+  const [rotateOn, setRotateOn] = useState(false);
   const [density, setDensity] = useState<Density>(() => { const v = sessionStorage.getItem("vic:graphdensity"); return DENSITIES.includes(v as Density) ? v as Density : "all"; });
 
   useEffect(() => sessionStorage.setItem("vic:graphmode", mode), [mode]);
@@ -149,10 +151,27 @@ function GraphView({ all, found, q, onQuery }: { all: IdeaBook[]; found: IdeaBoo
         : m.drawGraph(el.current!, cur.current.all, cur.current.bookData, { pick: setPick }, dark()),
     ).then(x => {
       if (dead) { x.destroy(); return; }
-      h.current = x; el.current!.dataset.layoutMs = String(Math.round(x.ms.layout)); setState("ready"); mark("vic:graph");
+      h.current = x; x.setRotateMode(rotateOnRef.current); setAngle(0); unAngle.current = x.onAngle(setAngle); el.current!.dataset.layoutMs = String(Math.round(x.ms.layout)); setState("ready"); mark("vic:graph");
     }).catch(e => { console.warn("graph", e); if (!dead) setState("failed"); });
-    return () => { dead = true; h.current?.destroy(); h.current = null; };
+    return () => { dead = true; unAngle.current?.(); unAngle.current = null; h.current?.destroy(); h.current = null; };
   }, [sig]);
+
+  // Rotate mode and keys: [ and ] turn the graph, 0 resets the view. Ignored while typing.
+  const unAngle = useRef<(() => void) | null>(null);
+  const rotateOnRef = useRef(false);
+  rotateOnRef.current = rotateOn;
+  useEffect(() => { h.current?.setRotateMode(rotateOn); }, [rotateOn, state]);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const tg = e.target as HTMLElement | null;
+      if (e.metaKey || e.ctrlKey || e.altKey || (tg && (tg.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(tg.tagName)))) return;
+      if (e.key === "[") h.current?.rotate(-Math.PI / 12);
+      else if (e.key === "]") h.current?.rotate(Math.PI / 12);
+      else if (e.key === "0") h.current?.resetView();
+    };
+    addEventListener("keydown", onKey);
+    return () => removeEventListener("keydown", onKey);
+  }, []);
 
   // Resize WebGL canvas cleanly when toggling expanded full-screen mode, lock body scroll,
   // and let hardware/browser Back or Escape exit full-screen without leaving Ideas.
@@ -326,6 +345,10 @@ function GraphView({ all, found, q, onQuery }: { all: IdeaBook[]; found: IdeaBoo
           <button type="button" class="gctl" title={t("ideas.zoomIn")} aria-label={t("ideas.zoomIn")} onClick={() => h.current?.zoomIn()}>+</button>
           <button type="button" class="gctl" title={t("ideas.zoomOut")} aria-label={t("ideas.zoomOut")} onClick={() => h.current?.zoomOut()}>−</button>
           <button type="button" class="gctl" title={t("ideas.resetView")} aria-label={t("ideas.resetView")} onClick={() => h.current?.resetView()}>⌖</button>
+          <button type="button" class="gctl" title="Rotate left ([)" aria-label="Rotate left" onClick={() => h.current?.rotate(-Math.PI / 12)}>↺</button>
+          <button type="button" class="gctl" title="Rotate right (])" aria-label="Rotate right" onClick={() => h.current?.rotate(Math.PI / 12)}>↻</button>
+          <button type="button" class={`gctl ${rotateOn ? "on" : ""}`} aria-pressed={rotateOn} title="Rotate mode: drag the background to turn the graph" aria-label="Rotate mode" onClick={() => setRotateOn(v => !v)}>Rotate</button>
+          <button type="button" class="gctl" title="Reset angle" aria-label="Reset angle" onClick={() => h.current?.resetAngle()}>🧭{Math.abs(angle) > 0.01 ? ` ${Math.round(((angle * 180 / Math.PI) % 360 + 360) % 360)}°` : ""}</button>
           {!expanded && <button type="button" class="gctl" title={t("ideas.expandGraph")} aria-label={t("ideas.expandGraph")} onClick={() => setExpanded(true)}>⤢</button>}
         </div>
 

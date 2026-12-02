@@ -4,6 +4,7 @@ import { importBytes, listBooks, reparseIfStale, section, head, readOriginal } f
 import { allOps, mergeOps, anchorsMap, resolver, clean, compact } from "../core/ops";
 import { foldMarks } from "../core/marks";
 import { bookStats } from "../core/ideas";
+import { buildVocab } from "../core/tags";
 import { sourceOf } from "../wiser/source";
 import { shelfStates, shelfPlan, trashBook, restoreBook, deleteForever, trashList, purgeTrash, recordAdded } from "../core/shelf";
 import { exportFiles, type ExportBook, type Labels } from "../core/export";
@@ -39,10 +40,15 @@ serve({
   // Marks across the library for the Places page: bookmarks, loved places and notes, newest first.
   async marksAcross() {
     const ops = await allOps();
-    const ms = foldMarks(ops, undefined, resolver(ops, await anchorsMap())).filter(m => !m.gone && m.at && (m.bookmark || m.loved || m.note));
+    const ms = foldMarks(ops, undefined, resolver(ops, await anchorsMap())).filter(m => !m.gone && m.at && (m.bookmark || m.loved || m.note || m.tags.length > 0));
     const titles = new Map((await listBooks()).map(b => [b.id, b.title]));
     return ms.filter(m => titles.has(m.book)).map(m => ({ id: m.id, book: m.book, title: titles.get(m.book)!, at: { section: m.at!.section, block: m.at!.block }, exact: (m.at!.exact || "").slice(0, 300), note: (m.note || "").slice(0, 600), name: m.bookmark?.name, color: m.color, loved: !!m.loved, bookmark: !!m.bookmark, tags: m.tags, edited: m.edited }))
       .sort((a, b) => b.edited - a.edited);
+  },
+  // Every tag on a live mark in the library with how many marks carry it, most used first.
+  async tagCounts() {
+    const ops = await allOps();
+    return buildVocab(foldMarks(ops, undefined, resolver(ops, await anchorsMap())).filter(m => !m.gone).map(m => m.tags));
   },
   // Marks and tags per book for the Ideas page.
   async ideas() {

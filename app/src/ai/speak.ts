@@ -3,8 +3,8 @@
 // native Supertonic 3 studio voice (or system voice fallback) as LLM tokens arrive, and provides
 // low-latency VAD recording for real-time voice conversations with a book.
 import { encodeWav } from "../core/wav";
-import { rankVoices } from "../core/speech";
-import { isNativeTts, initNativeTts, nativeTtsProgress, speakNativeTts, getStudioVoice } from "../models/native-tts";
+import { rankVoices, detectTextLang } from "../core/speech";
+import { isNativeTts, initNativeTts, nativeTtsProgress, speakNativeTts, getStudioVoice, supportsNativeLang } from "../models/native-tts";
 
 interface NativeMediaBridge { update(title: string, chapter: string, playing: boolean): void; stop(): void }
 const androidMedia = (): NativeMediaBridge | undefined =>
@@ -326,7 +326,7 @@ async function playPcm(pcm: Float32Array, sampleRate: number, myToken: number): 
 }
 
 async function runSegmentsFrom(startIdx: number, lang: string, my: number): Promise<void> {
-  const studio = await ensureStudioReady();
+  const studio = supportsNativeLang(lang) && await ensureStudioReady();
   if (my !== activeToken) return;
   if (!studio && typeof speechSynthesis === "undefined") {
     curError = "Download Studio Voices in Settings > On-Device Models to listen on this device.";
@@ -403,14 +403,14 @@ export function setSpeakRate(rate: number): number {
 
 function getRate(): number { return getSpeakRate(); }
 
-function canUseStudio(): boolean {
-  return isNativeTts() && nativeTtsProgress().status === "done";
+function canUseStudio(lang: string): boolean {
+  return isNativeTts() && supportsNativeLang(lang) && nativeTtsProgress().status === "done";
 }
 
 function playOneSentence(sentence: string, lang: string, myToken: number): Promise<void> {
   if (myToken !== activeToken || !sentence.trim()) return Promise.resolve();
   const baseLang = (lang || "en").toLowerCase().slice(0, 2);
-  if (canUseStudio()) {
+  if (canUseStudio(baseLang)) {
     return speakNativeTts(sentence, baseLang, getRate(), getStudioVoice()).then(({ pcm, sampleRate }) => {
       if (myToken !== activeToken || !pcm.length) return;
       return new Promise<void>(resolve => {
@@ -510,7 +510,7 @@ export function speakMarkdown(md: string, lang: string, opts?: { title?: string;
   paused = false;
   curSegments = segs;
   curIndex = 0;
-  curLang = lang || "en";
+  curLang = detectTextLang(segs.map(s => s.text).join(" "), lang || "en");
   curTitle = (opts?.title || "Vicaria").slice(0, 120);
   curSourceId = opts?.sourceId || "";
   curError = "";

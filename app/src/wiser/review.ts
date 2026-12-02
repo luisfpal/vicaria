@@ -2,6 +2,7 @@
 // Everything is local-first in localStorage so it needs no database migration and costs zero bytes on first paint.
 import type { Source } from "./pick";
 import type { Thought } from "./data";
+import { hasTag } from "../core/tags";
 
 export type ReviewGrade = "soon" | "keep" | "mastered";
 
@@ -23,7 +24,8 @@ export interface ReviewItem {
   note?: string;
   by?: string;
   from?: string;
-  domain?: string;
+  domain?: string; // the first tag, kept for older callers
+  tags: string[];
   book?: string;
   made: number;
 }
@@ -88,6 +90,7 @@ export function buildReviewQueue(
       by: c.author || undefined,
       from: c.title || undefined,
       domain: c.tags[0] || undefined,
+      tags: c.tags,
       book: c.book,
       made: c.made,
     });
@@ -104,14 +107,14 @@ export function buildReviewQueue(
       note: th.act || undefined,
       by: th.by || undefined,
       from: th.from || undefined,
-      domain: th.domain || undefined,
+      domain: (th.tags?.[0] ?? th.domain) || undefined,
+      tags: th.tags ?? (th.domain ? [th.domain] : []),
       made: th.made,
     });
   }
 
-  const domLow = domain?.trim().toLowerCase();
   const due = pool.filter(item => {
-    if (domLow && (item.domain || "").toLowerCase() !== domLow) return false;
+    if (domain?.trim() && !hasTag(item.tags, domain)) return false; // any of its tags
     const e = state[item.id];
     if (!e) return true;
     if (e.mastered) return false;

@@ -57,3 +57,48 @@ export function rankVoices<V extends VoiceInfo>(voices: V[], lang: string): V[] 
   const score = (v: V) => (v.lang.toLowerCase().replace("_", "-") === want ? 3 : 0) + (GOOD.test(v.name) ? 4 : 0) - (BAD.test(v.name) ? 6 : 0) + (v.localService ? 2 : 0) + (v.default ? 0.5 : 0);
   return fit.map(v => [score(v), v] as const).sort((a, b) => b[0] - a[0]).map(([, v]) => v);
 }
+
+const LANG_STOPWORDS: Record<string, Set<string>> = {
+  en: new Set(["the", "and", "that", "with", "this", "from", "have", "they", "would", "there", "which", "their", "about", "what", "when", "your", "into", "more", "of", "to", "in", "is", "it", "for", "on", "are", "was", "be", "you", "not"]),
+  es: new Set(["que", "los", "las", "para", "con", "una", "por", "como", "pero", "sus", "este", "esta", "cuando", "todo", "donde", "entre", "desde", "tiene", "puede", "solo", "el", "la", "de", "del", "es", "en", "un", "al", "sin", "mas", "muy", "tambien"]),
+  fr: new Set(["les", "des", "une", "que", "pour", "dans", "avec", "sur", "pas", "plus", "vous", "nous", "mais", "cette", "comme", "tout", "sont", "leur", "etre", "le", "la", "de", "du", "et", "est", "au", "ne", "qui", "par"]),
+  de: new Set(["der", "die", "das", "und", "den", "von", "mit", "sich", "des", "auf", "fur", "ist", "nicht", "ein", "eine", "auch", "als", "werden", "oder", "aber", "zu", "im", "am", "er", "sie", "wir", "aus", "dem", "bei"]),
+  pt: new Set(["que", "com", "uma", "para", "por", "mais", "como", "mas", "dos", "das", "isso", "este", "esta", "voce", "quando", "muito", "sobre", "tambem", "entre", "em", "um", "os", "as", "ao", "ou", "nao", "seu", "sua", "do", "da"]),
+  it: new Set(["che", "non", "per", "una", "con", "del", "della", "sono", "come", "anche", "piu", "questo", "questa", "tutto", "nella", "dalla", "essere", "suoi", "il", "lo", "la", "di", "da", "in", "su", "un", "gli", "nel", "dei"]),
+};
+
+// Lightweight language detector so narration speaks in the language the text is actually written in
+// (e.g. a Spanish lesson inside an English UI, or an English essay after switching back from Spanish).
+export function detectTextLang(text: string, fallback = "en"): string {
+  const baseFallback = (fallback || "en").toLowerCase().slice(0, 2) || "en";
+  const s = (text || "").trim();
+  if (s.length < 18) return baseFallback;
+  if (/[\u3040-\u30ff]/.test(s)) return "ja";
+  if (/[\uac00-\ud7af]/.test(s)) return "ko";
+  if (/[\u4e00-\u9fff]/.test(s)) return "zh";
+  if (/[\u0600-\u06ff]/.test(s)) return "ar";
+  if (/[\u0400-\u04ff]/.test(s)) return "ru";
+  if (/[\u0370-\u03ff]/.test(s)) return "el";
+  if (/[\u0900-\u097f]/.test(s)) return "hi";
+
+  const words = s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").match(/[a-z]{2,}/g) || [];
+  if (words.length < 5) return baseFallback;
+  const scores: Record<string, number> = { en: 0, es: 0, fr: 0, de: 0, pt: 0, it: 0 };
+  for (const w of words.slice(0, 120)) {
+    for (const code of Object.keys(LANG_STOPWORDS)) {
+      if (LANG_STOPWORDS[code].has(w)) scores[code]++;
+    }
+  }
+  // Unambiguous punctuation/diacritics boost
+  if (/[¿¡ñ]/i.test(s)) scores.es += 4;
+  if (/[ßäöü]/i.test(s)) scores.de += 4;
+  if (/[ãõç]/i.test(s)) scores.pt += 3;
+  if (/[œæ]/i.test(s)) scores.fr += 3;
+
+  let best = baseFallback;
+  let bestScore = scores[baseFallback] ?? 0;
+  for (const [code, sc] of Object.entries(scores)) {
+    if (sc > bestScore) { bestScore = sc; best = code; }
+  }
+  return bestScore >= 3 ? best : baseFallback;
+}

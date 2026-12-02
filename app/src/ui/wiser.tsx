@@ -16,6 +16,8 @@ import { buildReviewQueue, scheduleReview, nextIntervalDays, loadReviewState, sa
 import type { Source } from "../wiser/pick";
 import type { Today } from "../wiser/today";
 import { t, lang } from "../core/i18n";
+import { buildVocab, hasTag, toggled, cleanTags } from "../core/tags";
+import { TagChips, TagFilter } from "./tagbar";
 
 interface All { lessons: Lesson[]; thoughts: Thought[]; prefs: Prefs; starter: Lesson[] }
 async function load(): Promise<All> {
@@ -36,18 +38,28 @@ function useAll() {
   return all;
 }
 
+type Tab = "today" | "thoughts" | "lessons";
 export function Wiser() {
-  const r = use(route), id = r.match(/^\/wiser\/([\w-]+)/)?.[1];
+  const r = use(route);
+  // the tab names come first so "thoughts" and "lessons" are never read as a lesson id
+  const tab = r.match(/^\/wiser\/(today|thoughts|lessons)\/?$/)?.[1] as Tab | undefined;
+  const id = tab ? undefined : r.match(/^\/wiser\/([\w-]+)/)?.[1];
   const all = useAll();
+  // old links: /wiser#thoughts and /wiser#lessons
+  useEffect(() => {
+    if (!/^\/wiser\/?$/.test(r)) return;
+    const h = location.hash.replace(/^#/, "");
+    if (h === "thoughts" || h === "lessons") go(`/wiser/${h}`, true);
+  }, [r]);
   if (!all) return <section class="page wiser" />;
-  return id ? <LessonView id={id} all={all} /> : <Home all={all} />;
+  return id ? <LessonView id={id} all={all} /> : <Home all={all} tab={tab ?? "today"} />;
 }
 
-function Home({ all }: { all: All }) {
+function Home({ all, tab }: { all: All; tab: Tab }) {
   const ai = activeRoute();
   const [today, setToday] = useState<Today | null>(null);
   const [refreshing, setRefreshing] = useState(false);
-  const [tab, setTab] = useState<"today" | "thoughts" | "lessons">("today");
+  const setTab = (x: Tab) => go(`/wiser/${x}`, true); // replace, so Back leaves Wiser instead of walking its tabs
   const [thoughtQ, setThoughtQ] = useState("");
   const [thoughtLimit, setThoughtLimit] = useState(25);
   const [lessonLimit, setLessonLimit] = useState(25);
@@ -63,13 +75,16 @@ function Home({ all }: { all: All }) {
   const [addingNugget, setAddingNugget] = useState(false);
   const [nuggetText, setNuggetText] = useState("");
   const [nuggetBy, setNuggetBy] = useState("");
-  const [nuggetDomain, setNuggetDomain] = useState("");
+  const [nuggetTags, setNuggetTags] = useState<string[]>([]);
   const stop = useRef<AbortController | null>(null);
 
   useEffect(() => {
     getToday().then(setToday).catch(() => {});
     loadSource().then(setSource).catch(() => {});
   }, []);
+
+  // every tag in use (saved thoughts and highlights), plus your areas so they can be picked before anything uses them
+  const vocab = useMemo(() => buildVocab([...all.thoughts.map(th => th.tags ?? (th.domain ? [th.domain] : [])), ...(source?.items ?? []).map(i => i.tags)], domains), [all.thoughts, source, domains]);
 
   const normText = (s?: string) => (s || "").replace(/\s+/g, " ").trim().toLowerCase();
 
@@ -96,8 +111,7 @@ function Home({ all }: { all: All }) {
   const shownThoughts = useMemo(() => {
     let list = all.thoughts;
     if (activeDomain) {
-      const dl = activeDomain.toLowerCase();
-      list = list.filter(th => (th.domain || "").toLowerCase() === dl);
+      list = list.filter(th => hasTag(th.tags ?? (th.domain ? [th.domain] : []), activeDomain));
     }
     const needle = thoughtQ.trim().toLowerCase();
     if (needle) {
@@ -105,7 +119,7 @@ function Home({ all }: { all: All }) {
         th.text.toLowerCase().includes(needle)
         || (th.by || "").toLowerCase().includes(needle)
         || (th.from || "").toLowerCase().includes(needle)
-        || (th.domain || "").toLowerCase().includes(needle),
+        || (th.tags ?? [th.domain || ""]).some(x => x.toLowerCase().includes(needle)),
       );
     }
     return list;
@@ -141,13 +155,13 @@ function Home({ all }: { all: All }) {
       id: `nug-${now.toString(36)}${Math.floor(Math.random() * 1296).toString(36)}`,
       text,
       ...(nuggetBy.trim() ? { by: nuggetBy.trim() } : {}),
-      ...(nuggetDomain ? { domain: nuggetDomain } : {}),
+      ...(nuggetTags.length ? { tags: cleanTags(nuggetTags), domain: nuggetTags[0] } : {}),
       kind: "note",
       src: "mine",
       day: dayOf(now),
       made: now,
     });
-    setNuggetText(""); setNuggetBy(""); setNuggetDomain(activeDomain || ""); setAddingNugget(false);
+    setNuggetText(""); setNuggetBy(""); setNuggetTags(activeDomain ? [activeDomain] : []); setAddingNugget(false);
     toast(t("wiser.nuggetSaved"));
   }
 
@@ -201,7 +215,7 @@ function Home({ all }: { all: All }) {
               </div>
               {currentReview ? (
                 <article class="revcard">
-                  {currentReview.domain && <span class="revdom">{currentReview.domain}</span>}
+                  {currentReview.tags.map(x => <span key={x} class="revdom">{x}</span>)}
                   <blockquote class="wtext">{currentReview.text}</blockquote>
                   {currentReview.note && <p class="wact">{currentReview.note}</p>}
                   <p class="muted small">{[currentReview.by, currentReview.from].filter(Boolean).join(" · ")}</p>
@@ -227,12 +241,9 @@ function Home({ all }: { all: All }) {
         </>
       )}
 
-      {domains.length > 0 && (
-        <div class="dombar" role="group" aria-label={t("wiser.nuggetDomain")}>
-          <button type="button" class={`chip small ${!activeDomain ? "on" : ""}`} aria-pressed={!activeDomain} onClick={() => { setActiveDomain(""); setThoughtLimit(25); setLessonLimit(25); }}>{t("wiser.domainsAll")}</button>
-          {domains.map(d => (
-            <button key={d} type="button" class={`chip small ${activeDomain === d ? "on" : ""}`} aria-pressed={activeDomain === d} onClick={() => { setActiveDomain(activeDomain === d ? "" : d); setThoughtLimit(25); setLessonLimit(25); }}>{d}</button>
-          ))}
+      {(vocab.length > 0 || editDomains) && (
+        <div class="dombar">
+          <TagFilter tags={vocab} active={activeDomain} empty label={t("wiser.nuggetDomain")} onPick={x => { setActiveDomain(x); setThoughtLimit(25); setLessonLimit(25); }} />
           <button type="button" class="link small" onClick={() => setEditDomains(!editDomains)}>{t("wiser.domainsEdit")}</button>
         </div>
       )}
@@ -296,7 +307,7 @@ function Home({ all }: { all: All }) {
         <>
           <div class="row revhead">
             <h2>{t("wiser.savedThoughts")} ({shownThoughts.length})</h2>
-            <button type="button" class="btn ghost small" onClick={() => { setAddingNugget(!addingNugget); if (!nuggetDomain && activeDomain) setNuggetDomain(activeDomain); }}>+ {t("wiser.addNugget")}</button>
+            <button type="button" class="btn ghost small" onClick={() => { setAddingNugget(!addingNugget); if (!nuggetTags.length && activeDomain) setNuggetTags([activeDomain]); }}>+ {t("wiser.addNugget")}</button>
           </div>
           {all.thoughts.length > 3 && (
             <input type="search" placeholder={t("wiser.searchThoughts")} aria-label={t("wiser.searchThoughts")} value={thoughtQ} onInput={e => { setThoughtQ((e.target as HTMLInputElement).value); setThoughtLimit(25); }} style="margin-bottom:10px" />
@@ -306,12 +317,9 @@ function Home({ all }: { all: All }) {
               <textarea rows={3} maxLength={1200} placeholder={t("wiser.nuggetPlaceholder")} aria-label={t("wiser.nuggetPlaceholder")} value={nuggetText} onInput={e => setNuggetText((e.target as HTMLTextAreaElement).value)} />
               <div class="row">
                 <input type="text" class="grow" maxLength={120} placeholder={t("wiser.nuggetSource")} aria-label={t("wiser.nuggetSource")} value={nuggetBy} onInput={e => setNuggetBy((e.target as HTMLInputElement).value)} />
-                <select aria-label={t("wiser.nuggetDomain")} value={nuggetDomain} onChange={e => setNuggetDomain((e.target as HTMLSelectElement).value)}>
-                  <option value="">{t("wiser.nuggetNone")}</option>
-                  {domains.map(d => <option key={d} value={d}>{d}</option>)}
-                </select>
                 <button class="btn small" disabled={!nuggetText.trim()}>{t("wiser.nuggetSave")}</button>
               </div>
+              <TagChips all={vocab} on={nuggetTags} max={8} label={t("wiser.nuggetDomain")} onToggle={x => setNuggetTags(toggled(nuggetTags, x))} />
             </form>
           )}
           {shownThoughts.length ? (
@@ -319,7 +327,7 @@ function Home({ all }: { all: All }) {
               <ul class="saved">
                 {shownThoughts.slice(0, thoughtLimit).map(th => (
                   <li key={th.id}>
-                    {th.domain && <span class="revdom">{th.domain}</span>}
+                    {(th.tags ?? (th.domain ? [th.domain] : [])).map(x => <span key={x} class="revdom">{x}</span>)}
                     <blockquote class="wtext">{th.text}</blockquote>
                     <span class="muted small">{[th.by, th.from].filter(Boolean).join(" · ")}</span>{" "}
                     {th.book && <><button type="button" class="link small" onClick={() => go(`/book/${th.book}`)}>{t("wiser.reviewOpenBook")}</button>{" "}</>}
@@ -364,7 +372,7 @@ function LessonView({ id, all }: { id: string; all: All }) {
     return () => { off(); };
   }, [id]);
 
-  if (!l) return <section class="page wiser"><p class="muted">{t("wiser.none")}</p><button class="link" onClick={() => go("/wiser")}>{t("wiser.back")}</button></section>;
+  if (!l) return <section class="page wiser"><p class="muted">{t("wiser.none")}</p><button class="link" onClick={() => go("/wiser/lessons")}>{t("wiser.back")}</button></section>;
   const kept = all.lessons.some(x => x.id === l.id);
   const isThis = spk.active && spk.sourceId === sourceId;
 
@@ -393,7 +401,7 @@ function LessonView({ id, all }: { id: string; all: All }) {
 
   return (
     <section class="page wiser lesson">
-      <p><button class="link" onClick={() => go("/wiser")}>← {t("wiser.back")}</button></p>
+      <p><button class="link" onClick={() => go("/wiser/lessons")}>← {t("wiser.back")}</button></p>
       <h1>{l.title}</h1>
       <p class="muted small">{[l.people.length ? t("wiser.people", { list: l.people.join(", ") }) : "", l.models.length ? t("wiser.models", { list: l.models.join(", ") }) : ""].filter(Boolean).join(" · ")}</p>
 
@@ -419,7 +427,7 @@ function LessonView({ id, all }: { id: string; all: All }) {
         {kept ? <button class={`btn ghost ${l.fav ? "on" : ""}`} aria-pressed={!!l.fav} onClick={() => putLesson({ ...l, fav: !l.fav, made: l.made })}>♥ {l.fav ? t("wiser.unfav") : t("wiser.fav")}</button>
           : <button class="btn ghost" onClick={() => putLesson({ ...l, made: Date.now() })}>{t("wiser.keep")}</button>}
         <span class="grow" />
-        {kept && <button class="link danger" onClick={() => { putLesson({ ...l, gone: true }); go("/wiser", true); toast(t("wiser.deleted"), { action: { label: t("wiser.undo"), run: () => { putLesson(l); } } }); }}>{t("wiser.delete")}</button>}
+        {kept && <button class="link danger" onClick={() => { putLesson({ ...l, gone: true }); go("/wiser/lessons", true); toast(t("wiser.deleted"), { action: { label: t("wiser.undo"), run: () => { putLesson(l); } } }); }}>{t("wiser.delete")}</button>}
       </div>
       <LessonChat lesson={l} />
     </section>

@@ -154,6 +154,22 @@ describe("author roles", () => {
     expect(sec.blocks.some(b => b.includes("Derived from Linus Pauling"))).toBe(true);
     expect(sec.html).toMatch(/<p data-b="\d+">The first step is to decide/);
   });
+  it("classifies legacy urn:vicaria:article and web-domain essays as article while keeping normal books as book", async () => {
+    const legacyPg = makeEpub(
+      { "article.xhtml": `<h1>How to Do Great Work</h1><p><em>paulgraham.com</em></p><p class="src"><a href="https://paulgraham.com/greatwork.html">paulgraham.com · Open original ↗</a></p><hr/><p>If you collected lists of techniques for doing great work.</p>` },
+      { title: "How to Do Great Work" },
+    );
+    const { doc: pgDoc } = await parseEpub(legacyPg);
+    expect(pgDoc.meta.kind).toBe("article");
+    expect(pgDoc.meta.sourceUrl).toBe("https://paulgraham.com/greatwork.html");
+
+    const normalBook = makeEpub(
+      { "c1.xhtml": `<h1>Chapter 1</h1><p>Call me Ishmael.</p>`, "c2.xhtml": `<h1>Chapter 2</h1><p>The carpet-bag.</p>` },
+      { title: "Moby-Dick" },
+    );
+    const { doc: bookDoc } = await parseEpub(normalBook);
+    expect(bookDoc.meta.kind).toBeUndefined();
+  });
 });
 
 describe("fuzz", () => {

@@ -28,6 +28,16 @@ export interface NativeTtsProgress {
 const VOICE_KEY = "vicaria.studio.voice";
 const WANTED_KEY = "vicaria.studio.wanted";
 
+export const NATIVE_TTS_LANGS = new Set([
+  "en", "es", "fr", "de", "pt", "it", "ko", "ja", "ar", "bg", "cs", "da", "el", "et", "fi",
+  "hi", "hr", "hu", "id", "lt", "lv", "nl", "pl", "ro", "ru", "sk", "sl", "sv", "tr", "uk", "vi",
+]);
+
+export function supportsNativeLang(lang: string): boolean {
+  const base = (lang || "en").toLowerCase().split(/[-_]/)[0] || "en";
+  return NATIVE_TTS_LANGS.has(base);
+}
+
 let supported = true;
 export const isNativeTts = () => supported && typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 

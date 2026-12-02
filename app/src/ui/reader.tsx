@@ -4,11 +4,13 @@ import type { Head } from "../core/read";
 import { cachedHead as loadHead, cachedSection as loadSection, lastSpot } from "./bookcache";
 import type { Section, Note, Anchor } from "../core/types";
 import { addOp, bookOps, anchorsMap, resolver, position as readPosition, onOp, onAnchors } from "../core/ops";
-import { foldMarks, type Mark, type Color } from "../core/marks";
+import { foldMarks, COLORS, type Mark, type Color } from "../core/marks";
 import { createMark, removeMark, setNote as saveMarkNote, MarkError } from "../core/marks-io";
 import { BgLayer, BgPicker } from "./background";
 import { paintMarks, glyphsFor, markAt, canHighlight, type Glyph } from "./paint";
 import { SelectionBar, MarkSheet, MarksPanel, NoteDraft } from "./marks-ui";
+import { buildVocab, cleanTags } from "../core/tags";
+import { loadDomains } from "../wiser/review";
 import { fraction } from "../core/progress";
 import { go, books, markOpened, setProgress, mark, prefs, setPrefs, use, toast, BASE } from "./state";
 import { imageUrl } from "./covers";
@@ -53,6 +55,7 @@ export function Reader({ id }: { id: string }) {
   const [glyphs, setGlyphs] = useState<Glyph[]>([]);
   const [sel, setSel] = useState<{ a: Anchor; x: number; y: number } | null>(null);
   const [edit, setEdit] = useState<{ id: string; x: number; y: number; focusNote?: boolean } | null>(null);
+  useEffect(() => { if (panel) setEdit(null); }, [panel]);
   const [draft, setDraft] = useState<{ a: Anchor; x: number; y: number; sticky: boolean } | null>(null);
   const [askSel, setAskSel] = useState<{ section: number; block: number; text: string; markId?: string } | null>(null);
   const [pic, setPic] = useState<{ img: HTMLImageElement; block: number; x: number; y: number } | null>(null);
@@ -392,11 +395,28 @@ export function Reader({ id }: { id: string }) {
     }
   }, [trBlocks, trLang, sec]);
 
+  // set when the voice was reading as the chapter changed language; the effect below starts it again on the new text
+  const resumeListen = useRef<{ block: number; lang: string } | null>(null);
+  useEffect(() => {
+    const r = resumeListen.current, el = prose.current;
+    if (!r || !Listen || !el || !sec || !h) return;
+    resumeListen.current = null;
+    void Listen.player.start(el, r.block, { ...listenMeta(), lang: r.lang }, listenEnd());
+  }, [trBlocks, trLang]);
   const translateChapterTo = async (code: string | null) => {
     setTrMenu(false);
-    // the text under the voice is about to change language, so reading stops and starts again on the new text
-    const stopReading = () => { if (Listen?.player.listen.on) Listen.player.stop(); };
-    if (!code) { stopReading(); setTrLang(null); setTrBlocks(null); return; }
+    const wasListening = !!Listen?.player.listen.on && Listen.player.listen.playing;
+    const resumeBlock = Listen?.player.listen.block ?? currentBlock();
+    // the text under the voice is about to change language, so reading stops and starts again on the new text,
+    // in the new language (or back in the book's own)
+    const stopReading = () => {
+      const was = wasListening && !!Listen?.player.listen.on;
+      const block = Listen?.player.listen.block ?? resumeBlock;
+      if (Listen?.player.listen.on) Listen.player.stop();
+      return was ? block : null;
+    };
+    const after = (blk: number | null, lang: string) => { resumeListen.current = blk === null ? null : { block: blk, lang }; };
+    if (!code) { after(stopReading(), h?.meta.language || "en"); setTrLang(null); setTrBlocks(null); return; }
     if (!sec || !h || trBusy) return;
     setTrBusy(true);
     try {
@@ -404,7 +424,7 @@ export function Reader({ id }: { id: string }) {
       setTargetLang(code);
       const langName = TRANSLATE_LANGS.find(l => l.code === code)?.name || code;
       const res = await trMod.translateSection(id, sec.idx, sec.blocks, code, langName, h.meta.title);
-      stopReading();
+      after(stopReading(), code);
       setTrLang(code);
       setTrBlocks(res.blocks);
       toast(t("reader.translatedTo", { lang: langName }));
@@ -433,7 +453,13 @@ export function Reader({ id }: { id: string }) {
 
   const failed = (e: unknown) => toast(e instanceof MarkError ? e.message : t("reader.saveFailed"));
   const clearSel = () => { getSelection()?.removeAllRanges(); setSel(null); };
-  const highlight = async (color: Color) => { if (!sel) return; const a = sel.a; clearSel(); await createMark(id, { at: a, color }).catch(failed); };
+  // the color the reader used last, so a tag chip on the selection bar highlights in it
+  const lastColor = (): Color => { try { const c = localStorage.getItem("vic:lastColor"); return (COLORS as readonly string[]).includes(c || "") ? c as Color : "yellow"; } catch { return "yellow"; } };
+  const highlight = async (color: Color, tag?: string) => {
+    if (!sel) return; const a = sel.a; clearSel();
+    try { localStorage.setItem("vic:lastColor", color); } catch { /* private mode */ }
+    await createMark(id, { at: a, color }, tag ? { tags: [tag] } : undefined).catch(failed);
+  };
   const pointAt = (a: Anchor): Anchor => ({ section: a.section, block: a.block, offset: a.offset, endBlock: a.block, endOffset: a.offset, exact: a.exact.slice(0, 60), prefix: a.prefix, suffix: "" });
   // a named place: from a selection, or the top of the page from the ribbon button
   const bookmark = async (a: Anchor, x: number, y: number) => {
@@ -442,7 +468,8 @@ export function Reader({ id }: { id: string }) {
     // named by its first words (note numbers left out); the chapter is shown next to it anyway
     const words = plainText(prose.current?.querySelector(`[data-b="${a.block}"]`), a.offset).replace(/\s+/g, " ").trim();
     const name = (words.length > 56 ? words.slice(0, 56).replace(/\s+\S*$/, "") + "…" : words) || chapterOf(a.section);
-    try { const op = await createMark(id, { at: pointAt(a), bookmark: { name } }); toast(t("reader.bookmarked"), { action: { label: t("reader.nameIt"), run: () => setEdit({ id: String((op.v as { id: string }).id), x, y }) } }); } catch (e) { failed(e); }
+    // the sheet opens at once so the reader can name the bookmark and tag it
+    try { const op = await createMark(id, { at: pointAt(a), bookmark: { name } }); toast(t("reader.bookmarked")); setEdit({ id: String((op.v as { id: string }).id), x, y }); } catch (e) { failed(e); }
   };
   const topAnchor = (): Anchor | null => {
     const el = prose.current; if (!el || !sec) return null;
@@ -456,6 +483,8 @@ export function Reader({ id }: { id: string }) {
     return { section: sec?.idx ?? 0, block: last };
   };
   const editing = edit ? marks.find(m => m.id === edit.id) : undefined;
+  // tags to offer: the ones used in this book first, then the usual areas
+  const tagVocab = sel || edit ? buildVocab(marks.filter(m => !m.gone).map(m => m.tags), loadDomains()) : [];
 
   if (broken) return <ErrorScreen title={t("errors.bookTitle")} body={t("errors.bookBody")} problem={broken} reload />;
   if (missing) return <section class="page"><p>{t("reader.notHere")}</p><button class="btn" onClick={() => go("/")}>{t("reader.library")}</button></section>;
@@ -540,7 +569,7 @@ export function Reader({ id }: { id: string }) {
           </div>
         </div>
       )}
-      {sel && !panel && <SelectionBar x={sel.x} y={sel.y} onColor={highlight}
+      {sel && !panel && <SelectionBar x={sel.x} y={sel.y} onColor={c => void highlight(c)} tags={tagVocab.slice(0, 6).map(v => v.tag)} onTag={tg => void highlight(lastColor(), tg)}
         onUnderline={async () => { if (!sel) return; const a = sel.a; clearSel(); await createMark(id, { at: a, color: "yellow", style: "underline" }).catch(failed); }}
         onDefine={isWordSel(sel.a.exact) ? () => { if (!sel) return; const a = sel.a; const ctx = sec?.blocks[a.block] || a.exact; clearSel(); setLookupReq({ mode: "define", text: a.exact, context: ctx, a }); } : undefined}
         onTranslate={() => { if (!sel) return; const a = sel.a; const ctx = sec?.blocks[a.block] || a.exact; clearSel(); setLookupReq({ mode: "translate", text: a.exact, context: ctx, a }); }}
@@ -573,7 +602,7 @@ export function Reader({ id }: { id: string }) {
       </div>}
       {draft && <NoteDraft x={draft.x} y={draft.y} sticky={draft.sticky} onClose={() => setDraft(null)}
         onSave={text => createMark(id, draft.sticky ? { at: draft.a, sticky: { side: "r", tint: "yellow" } } : { at: draft.a }, { note: text })} />}
-      {edit && editing && <MarkSheet m={editing} x={edit.x} y={edit.y} focusNote={edit.focusNote} bookTitle={h?.meta.title} bookAuthor={h?.meta.author}
+      {edit && editing && <MarkSheet m={editing} x={edit.x} y={edit.y} focusNote={edit.focusNote} tags={tagVocab} bookTitle={h?.meta.title} bookAuthor={h?.meta.author}
         onAsk={editing.at?.exact ? () => {
           setAskSel({ section: editing.at!.section, block: editing.at!.block, text: editing.at!.exact, markId: editing.id });
           setAskPic(null);
@@ -589,7 +618,7 @@ export function Reader({ id }: { id: string }) {
               ...(noteText ? { act: noteText } : {}),
               ...(h?.meta.author ? { by: h.meta.author } : {}),
               ...(h?.meta.title ? { from: h.meta.title } : {}),
-              ...(editing.tags[0] ? { domain: editing.tags[0] } : {}),
+              ...(editing.tags.length ? { tags: cleanTags(editing.tags), domain: editing.tags[0] } : {}),
               book: id,
               kind: "note",
               src: "mine",

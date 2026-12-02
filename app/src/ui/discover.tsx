@@ -157,13 +157,23 @@ function LocalBookCard() {
   );
 }
 
-const ESSAY_PICKS: [string, string, string][] = [
+export const ESSAY_PICKS: [string, string, string][] = [
   ["https://paulgraham.com/greatwork.html", "How to Do Great Work", "Paul Graham"],
   ["https://blog.samaltman.com/how-to-be-successful", "How To Be Successful", "Sam Altman"],
   ["https://fs.blog/mental-models/", "Mental Models", "Shane Parrish"],
   ["https://www.cs.virginia.edu/~robins/YouAndYourResearch.html", "You and Your Research", "Richard Hamming"],
   ["https://nav.al/rich", "How to Get Rich", "Naval Ravikant"],
   ["https://andymatuschak.org/books/", "Why Books Don't Work", "Andy Matuschak"],
+  ["https://emersoncentral.com/texts/essays-first-series/self-reliance/", "Self-Reliance", "Ralph Waldo Emerson"],
+  ["https://paulgraham.com/love.html", "How to Do What You Love", "Paul Graham"],
+  ["https://waitbutwhy.com/2015/12/the-tail-end.html", "The Tail End", "Tim Urban"],
+  ["https://fs.blog/great-talks/psychology-human-misjudgment/", "Psychology of Human Misjudgment", "Charlie Munger"],
+  ["https://paulgraham.com/wealth.html", "How to Make Wealth", "Paul Graham"],
+  ["https://kk.org/thetechnium/1000-true-fans/", "1,000 True Fans", "Kevin Kelly"],
+  ["https://calteches.library.caltech.edu/51/2/CargoCult.htm", "Cargo Cult Science", "Richard Feynman"],
+  ["https://www.w3.org/History/1945/vbush/vbush-all.shtml", "As We May Think", "Vannevar Bush"],
+  ["https://www.cs.utexas.edu/~EWD/transcriptions/EWD03xx/EWD340.html", "The Humble Programmer", "Edsger Dijkstra"],
+  ["https://www.orwellfoundation.com/the-orwell-foundation/orwell/essays-and-other-works/politics-and-the-english-language/", "Politics and the English Language", "George Orwell"],
 ];
 
 function ArticleCard() {

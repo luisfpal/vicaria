@@ -72,10 +72,12 @@ for (const label of ["desktop", "phone"]) {
     await resetDay(p); await reload(p); await waitCard(p, `${label} same day kept`);
     if ((await card(p).locator(".wtext").innerText()) !== text) fail(`${label}: a second open of the same day gave another thought`);
     await card(p).getByRole("button", { name: "Want a lesson?" }).click();
-    await p.waitForURL(/\/wiser$/); await p.getByRole("heading", { name: "Starter lessons" }).waitFor();
+    await p.waitForURL(/\/wiser$/); await p.goto(BASE + "/wiser/lessons"); await p.getByRole("heading", { name: "Starter lessons" }).waitFor();
     if (!(await p.getByText("need an AI key").count())) fail(`${label}: no explanation that AI makes lessons personal`);
     if (await p.getByRole("button", { name: "Write a lesson" }).count()) fail(`${label}: Write a lesson offered without a key`);
+    await p.goto(BASE + "/wiser/thoughts");
     if ((await p.locator(".saved .wtext").innerText()) !== text) fail(`${label}: saved thought missing on the Wiser screen`);
+    await p.goto(BASE + "/wiser/lessons"); await p.getByRole("heading", { name: "Starter lessons" }).waitFor();
     await shot(p, `home-${label}-light`);
     const n = await p.locator(".lessons a").count(); if (n !== 5) fail(`${label}: ${n} starter lessons, expected 5`);
     await p.locator(".lessons a").first().click(); await p.waitForURL(/\/wiser\/b-/);
@@ -83,7 +85,7 @@ for (const label of ["desktop", "phone"]) {
     await p.getByRole("button", { name: "Keep this lesson" }).click(); await p.getByRole("button", { name: /Favourite/ }).waitFor();
     if (!(await p.getByText("Add an AI key in Settings to talk about this lesson.").count())) fail(`${label}: no key note under a lesson`);
     await shot(p, `lesson-${label}-light`);
-    await reload(p).catch(() => {}); await p.goto(BASE + "/wiser"); await p.getByRole("heading", { name: "Your lessons" }).waitFor().catch(() => fail(`${label}: kept lesson missing after reload`));
+    await reload(p).catch(() => {}); await p.goto(BASE + "/wiser/lessons"); await p.getByRole("heading", { name: "Your lessons" }).waitFor().catch(() => fail(`${label}: kept lesson missing after reload`));
     if (errors.length) fail(`${label} cold: page errors ${errors.join(" | ")}`);
     await ctx.close();
   }
@@ -117,7 +119,7 @@ for (const label of ["desktop", "phone"]) {
     await resetDay(p); await reload(p); await waitCard(p, `${label} ai again`);
     if (calls.filter(c => /one short thought/.test(c.sys)).length !== 1) fail(`${label}: reopening on the same day called the model again`);
     // lesson
-    await p.goto(BASE + "/wiser"); await p.getByRole("button", { name: "Write a lesson" }).waitFor();
+    await p.goto(BASE + "/wiser/lessons"); await p.getByRole("button", { name: "Write a lesson" }).waitFor();
     await p.getByLabel("A topic, or leave it empty").fill("habits"); await p.getByRole("button", { name: "Write a lesson" }).click();
     await p.waitForURL(/\/wiser\/les-/, { timeout: 15000 }).catch(() => fail(`${label}: lesson not written`));
     await p.getByRole("heading", { name: "The ledger 1" }).waitFor({ timeout: 5000 }).catch(() => fail(`${label}: lesson title missing`));
@@ -132,10 +134,10 @@ for (const label of ["desktop", "phone"]) {
     if (!keys.includes(`chat:lesson:${id}`)) fail(`${label}: chat not stored under Ask's key`);
     await p.reload(); await p.getByText("Franklin kept it to one virtue a week").waitFor({ timeout: 10000 }).catch(() => fail(`${label}: chat lost after reload`));
     // memory: the second lesson sees the first
-    await p.goto(BASE + "/wiser"); await p.getByRole("button", { name: "Write a lesson" }).click(); await p.waitForURL(/\/wiser\/les-/);
+    await p.goto(BASE + "/wiser/lessons"); await p.getByRole("button", { name: "Write a lesson" }).click(); await p.waitForURL(/\/wiser\/les-/);
     const second = calls.filter(c => /Structure of the lesson/.test(c.sys))[1];
     if (!second?.sys.includes("The ledger 1") || !second.sys.includes("Counting closes the loop 1")) fail(`${label}: the second lesson was not given the first one's memory`);
-    await p.goto(BASE + "/wiser"); await p.locator(".lessons a").nth(1).waitFor({ timeout: 5000 }).catch(() => fail(`${label}: lessons not listed`));
+    await p.goto(BASE + "/wiser/lessons"); await p.locator(".lessons a").nth(1).waitFor({ timeout: 5000 }).catch(() => fail(`${label}: lessons not listed`));
     // customisation reaches the prompt
     await p.goto(BASE + "/settings#wiser"); await p.getByLabel("Add a person").fill("Ada Lovelace"); await p.getByRole("button", { name: "Add", exact: true }).click();
     await p.getByRole("button", { name: /^\+ / }).first().click();
@@ -145,7 +147,7 @@ for (const label of ["desktop", "phone"]) {
     await p.getByLabel("Prompt template (advanced)").fill("You teach with care. Voice: {tone}.\nPeople: {people}\nTopics: {topics}\nLength: {length}\n{avoid}\nFINDME"); await p.getByLabel("Prompt template (advanced)").blur();
     await p.waitForTimeout(600); // the save is an async write: let it land before the page is replaced
     await shot(p, `settings-${label}-light`);
-    await p.goto(BASE + "/wiser"); await p.getByRole("button", { name: "Write a lesson" }).click(); await p.waitForURL(/\/wiser\/les-/);
+    await p.goto(BASE + "/wiser/lessons"); await p.getByRole("button", { name: "Write a lesson" }).click(); await p.waitForURL(/\/wiser\/les-/);
     const third = calls.filter(c => /Structure of the lesson/.test(c.sys))[2];
     for (const needle of ["Ada Lovelace", "blunt", "250 to 300", "work, sleep", "FINDME", "Structure of the lesson"]) if (!third?.sys.includes(needle)) fail(`${label}: customised prompt lacks "${needle}"`);
     // a failing model: the card falls back and nothing is shown as an error
@@ -169,7 +171,7 @@ for (const label of ["desktop", "phone"]) {
     if (!t.includes("Un clásico para empezar") || /wiser\./.test(t)) fail(`${label}: Spanish card (${t.slice(0, 100)})`);
     if (!/[áéíóúñ¿]|Séneca|Epicteto|Marco Aurelio|Franklin|Montaigne/.test(t)) fail(`${label}: the bundled thought is not in Spanish`);
     await shot(p, `card-${label}-dark`);
-    await p.goto(BASE + "/wiser"); await p.getByRole("heading", { name: "Más sabio" }).waitFor().catch(() => fail(`${label}: Spanish title`));
+    await p.goto(BASE + "/wiser/lessons"); await p.getByRole("heading", { name: "Más sabio" }).waitFor().catch(() => fail(`${label}: Spanish title`));
     await p.getByRole("heading", { name: "Lecciones iniciales" }).waitFor().catch(() => fail(`${label}: Spanish starter lessons`));
     await shot(p, `home-${label}-dark`);
     await p.locator(".lessons a").first().click(); await p.waitForURL(/\/wiser\/b-/);

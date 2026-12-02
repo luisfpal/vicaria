@@ -405,15 +405,26 @@ fn load_engine(dir: &Path) -> Result<Engine, String> {
     })
 }
 
+fn strip_urls(raw: &str) -> String {
+    raw.split_whitespace()
+        .filter(|tok| {
+            let lower = tok.to_ascii_lowercase();
+            !lower.starts_with("http://") && !lower.starts_with("https://")
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 fn normalize_text(raw: &str) -> String {
-    let mut s = raw
+    let mut s = strip_urls(raw)
         .replace('\u{2014}', ", ")
         .replace('\u{2013}', ", ")
         .replace('\u{2018}', "'")
         .replace('\u{2019}', "'")
         .replace('\u{201c}', "\"")
         .replace('\u{201d}', "\"")
-        .replace('\u{2026}', "...");
+        .replace('\u{2026}', "...")
+        .replace('\u{2197}', " ");
     s = s.split_whitespace().collect::<Vec<_>>().join(" ");
     if !s.is_empty() && !matches!(s.chars().last(), Some('.' | '!' | '?' | ';' | ':' | '"' | '\'' | ')')) {
         s.push('.');
@@ -421,33 +432,51 @@ fn normalize_text(raw: &str) -> String {
     s
 }
 
-pub(crate) fn synth_sync(dir: &Path, text: &str, lang: &str, voice: &str, rate: f32) -> Result<(u32, Vec<f32>), String> {
-    let lock = ENGINE.get_or_init(|| Mutex::new(None));
-    let mut guard = lock.lock().map_err(|_| "engine lock poisoned".to_string())?;
-    if guard.is_none() {
-        *guard = Some(load_engine(dir)?);
+// Supertonic 3 stays crisp and well-paced on chunks up to ~240 characters. Splitting long sentences at natural
+// clause boundaries prevents rushed or garbled vocoder output on dense essays.
+fn split_for_synth(text: &str, max_chars: usize) -> Vec<String> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return Vec::new();
     }
-    let eng = guard.as_mut().unwrap();
+    if trimmed.chars().count() <= max_chars {
+        return vec![trimmed.to_string()];
+    }
+    let mut out = Vec::new();
+    let mut rest = trimmed;
+    while rest.chars().count() > max_chars {
+        let mut byte_limit = rest.len();
+        let mut count = 0usize;
+        for (idx, _) in rest.char_indices() {
+            if count == max_chars {
+                byte_limit = idx;
+                break;
+            }
+            count += 1;
+        }
+        let slice = &rest[..byte_limit];
+        let cut = slice
+            .rfind("; ")
+            .or_else(|| slice.rfind(": "))
+            .or_else(|| slice.rfind(", "))
+            .or_else(|| slice.rfind(' '))
+            .filter(|&pos| pos >= byte_limit / 3)
+            .map(|pos| pos + 1)
+            .unwrap_or(byte_limit);
+        let head = rest[..cut].trim();
+        if !head.is_empty() {
+            out.push(head.to_string());
+        }
+        rest = rest[cut..].trim_start();
+    }
+    if !rest.is_empty() {
+        out.push(rest.to_string());
+    }
+    out
+}
 
-    let clean = normalize_text(text);
-    if clean.is_empty() {
-        return Ok((eng.sample_rate as u32, Vec::new()));
-    }
-
-    let voice_key = match voice {
-        "F1" | "F2" | "F3" | "F4" | "F5" | "M1" | "M2" | "M5" => voice,
-        _ => "F5",
-    };
-    if !eng.styles.contains_key(voice_key) {
-        let st = load_style(&eng.dir, voice_key)?;
-        eng.styles.insert(voice_key.to_string(), st);
-    }
+fn synth_chunk(eng: &mut Engine, clean: &str, use_lang: &str, voice_key: &str, rate: f32) -> Result<Vec<f32>, String> {
     let style = eng.styles.get(voice_key).unwrap();
-
-    let lang_code = lang.to_lowercase();
-    let base_lang = lang_code.split(['-', '_']).next().unwrap_or("en");
-    let use_lang = if SUPPORTED_LANGS.contains(&base_lang) { base_lang } else { "en" };
-
     let tagged = format!("<{use_lang}>{}</{use_lang}>", clean.nfkd().collect::<String>());
     let ids: Vec<i64> = tagged
         .chars()
@@ -571,7 +600,51 @@ pub(crate) fn synth_sync(dir: &Path, text: &str, lang: &str, voice: &str, rate: 
         .map_err(|e| format!("wav extract: {e}"))?;
 
     let keep = wav_len.min(wav.len());
-    Ok((eng.sample_rate as u32, wav[..keep].to_vec()))
+    Ok(wav[..keep].to_vec())
+}
+
+pub(crate) fn synth_sync(dir: &Path, text: &str, lang: &str, voice: &str, rate: f32) -> Result<(u32, Vec<f32>), String> {
+    let lock = ENGINE.get_or_init(|| Mutex::new(None));
+    let mut guard = lock.lock().map_err(|_| "engine lock poisoned".to_string())?;
+    if guard.is_none() {
+        *guard = Some(load_engine(dir)?);
+    }
+    let eng = guard.as_mut().unwrap();
+
+    let clean = normalize_text(text);
+    if clean.is_empty() {
+        return Ok((eng.sample_rate as u32, Vec::new()));
+    }
+
+    let voice_key = match voice {
+        "F1" | "F2" | "F3" | "F4" | "F5" | "M1" | "M2" | "M5" => voice,
+        _ => "F5",
+    };
+    if !eng.styles.contains_key(voice_key) {
+        let st = load_style(&eng.dir, voice_key)?;
+        eng.styles.insert(voice_key.to_string(), st);
+    }
+
+    let lang_code = lang.to_lowercase();
+    let base_lang = lang_code.split(['-', '_']).next().unwrap_or("en");
+    let use_lang = if SUPPORTED_LANGS.contains(&base_lang) { base_lang } else { "en" };
+
+    let parts = split_for_synth(&clean, 240);
+    let sr = eng.sample_rate as u32;
+    if parts.len() == 1 {
+        let wav = synth_chunk(eng, &parts[0], use_lang, voice_key, rate)?;
+        return Ok((sr, wav));
+    }
+    let breath_samples = (sr as usize * 55) / 1000;
+    let mut combined = Vec::new();
+    for (idx, part) in parts.iter().enumerate() {
+        let mut wav = synth_chunk(eng, part, use_lang, voice_key, rate)?;
+        combined.append(&mut wav);
+        if idx + 1 < parts.len() {
+            combined.resize(combined.len() + breath_samples, 0.0);
+        }
+    }
+    Ok((sr, combined))
 }
 
 pub async fn warm(app: AppHandle) -> Result<(), String> {
@@ -625,7 +698,18 @@ mod tests {
     fn normalize_adds_ending_punctuation_and_cleans_dashes() {
         assert_eq!(normalize_text("Hello \u{2014}   world"), "Hello , world.");
         assert_eq!(normalize_text("Already done!"), "Already done!");
+        assert_eq!(normalize_text("Read https://paulgraham.com/greatwork.html now \u{2197}"), "Read now.");
         assert_eq!(normalize_text("   "), "");
+    }
+
+    #[test]
+    fn split_for_synth_breaks_long_sentences_cleanly() {
+        let long = "The best way to do great work is to find something you are genuinely interested in, and then work on it steadily over many years; along the way you will notice surprising connections between different fields, which leads to ideas nobody else had noticed yet.";
+        let parts = split_for_synth(long, 120);
+        assert!(parts.len() >= 2);
+        for p in &parts {
+            assert!(p.chars().count() <= 125);
+        }
     }
 
     #[test]
