@@ -4,6 +4,8 @@ import type { Mark } from "./marks";
 import { byPlace } from "./marks";
 import { PARSER_VERSION } from "./types";
 
+export { exportAnnotatedEpub, exportCollectionZip, type CollectionBook, type CollectionShelf } from "./epub-export";
+
 export interface ExportBook { id: string; title: string; author: string; sha256: string; toc: { title: string; section: number; block: number }[] }
 export type Labels = Partial<Record<string, string>>;
 const DEFAULT_LABELS: Labels = { yellow: "Highlight", green: "Idea", blue: "Quote", pink: "Question", purple: "Word", orange: "Important" };

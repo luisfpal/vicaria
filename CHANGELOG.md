@@ -2,6 +2,16 @@
 
 Notable changes for readers and contributors. Newest first. Versions follow `app/package.json`.
 
+## 1.4.0 (2026-12-02)
+
+- **Unified reliable audio engine across Books, Lessons, Summaries, and Podcasts.** Automatically initializes on-device Studio Voices before playback, prefetches upcoming segments with WebAudio fallback to prevent mid-lesson stalls, connects Lessons and Podcasts to Android `MediaPlaybackService` and `MediaSession` for screen-lock and background playback, preserves playback across navigation, and harmonizes calm voices and natural pauses across the whole app.
+- **Persistent multi-episode Book Podcasts.** Persisted generated podcasts in IndexedDB with an app-level background generation job manager that survives closing the Ask panel or navigating away, added measured audio duration tracking, upper-bound duration targets (`Up to 3 min`, `Up to 6 min`, `Up to 12 min`), multi-episode history with explicit Delete, and removed the redundant Settings > Book podcasts sub-view.
+- **Knowledge Graph fixes and scale controls.** Fixed the solid-color single-node canvas bug by removing Books/Articles splitting from Graph mode and guarding tiny bounding boxes, fixed Obsidian-style individual node dragging on mouse and touch without panning the whole graph, and added connection density controls (`All`, `Strong`, `Core`) that thin edges without losing underlying relationships.
+- **Text-first ingestion, Library classification, and Discover form fix.** Focused general ingestion on text articles, essays, EPUBs, and PDFs; stacked the Paste Article form vertically so placeholders never clip on Android; and added clear resource badges (`Article`, `PDF`) and filter pills in Library.
+- **Annotated EPUB & deduplicated collection export.** Added `exportAnnotatedEpub` (preserving original EPUB bytes plus a `Vicaria Notes & Highlights` chapter) and `exportCollectionZip` (deduplicating books across multiple shelves with `manifest.json` and `annotations.md`).
+- **Saved Prompts terminology & collapsible Deleted Books.** Renamed reusable prompt templates from "AI Skills" to "Saved prompts" in English and Spanish, and moved Deleted books into a clean collapsible section in Settings that appears only when deleted books exist.
+- **Architecture & distribution docs.** Documented the Library-Wide Persistent AI Chat architecture, YouTube video-understanding feasibility, and Flathub offline source-build submission guide.
+
 ## 1.3.0 (2026-12-01)
 
 - **Fixed Android sharing from Brave, YouTube, and Spotify.** Prioritized shared URLs in `EXTRA_TEXT` over attached browser preview thumbnails in `EXTRA_STREAM`, fixing the `Unsupported file: ...png` error when sharing YouTube videos or articles from Brave.

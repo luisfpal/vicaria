@@ -24,35 +24,73 @@ const hex = (h: number, s: number, l: number) => {
 };
 export const clusterColor = (i: number, dark: boolean) => hex((i * 137.508) % 360, 0.62, dark ? 0.62 : 0.45);
 
-// Obsidian-style interactive node dragging: drag any node directly on the canvas without panning the camera.
+// A graph of one or two nodes can have a bounding box with no width. Sigma 4 scales node sizes relative to graph
+// coordinate extent, so a tiny box blows a single node up to fill the entire viewport. Give sparse graphs a generous
+// padded box relative to the largest node size and refresh immediately so Sigma recomputes its normalization.
+function guardTinyBBox(sigma: Sigma, g: Graph) {
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity, maxSize = 4;
+  g.forEachNode((id, a) => {
+    const x = Number.isFinite(a.x) ? (a.x as number) : 0;
+    const y = Number.isFinite(a.y) ? (a.y as number) : 0;
+    const s = Number.isFinite(a.size) ? (a.size as number) : 4;
+    if (s > maxSize) maxSize = s;
+    if (!Number.isFinite(a.x) || !Number.isFinite(a.y)) {
+      g.setNodeAttribute(id, "x", x);
+      g.setNodeAttribute(id, "y", y);
+    }
+    if (g.order <= 5) g.setNodeAttribute(id, "forceLabel", true);
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
+    if (y < minY) minY = y;
+    if (y > maxY) maxY = y;
+  });
+  const span = Number.isFinite(minX) ? Math.max(maxX - minX, maxY - minY) : 0;
+  const minSpan = maxSize * 20;
+  if (g.order <= 3 || !Number.isFinite(minX) || span < minSpan) {
+    const cx = Number.isFinite(minX) ? (minX + maxX) / 2 : 0;
+    const cy = Number.isFinite(minY) ? (minY + maxY) / 2 : 0;
+    const pad = Math.max(minSpan / 2, span * 0.8);
+    sigma.setCustomBBox({ x: [cx - pad, cx + pad], y: [cy - pad, cy + pad] });
+    sigma.refresh();
+  }
+}
+
+// Obsidian-style node dragging: while a node is held the camera is switched off, so the node moves alone and the
+// graph never pans under the finger or the mouse. Mouse and touch share one path.
 function attachNodeDrag(sigma: Sigma, g: Graph, onClick: (node: string) => void) {
   let dragged: string | null = null;
   let didDrag = false;
-  sigma.on("downNode", ({ node }) => {
+  const cam = sigma.getCamera();
+  const start = (node: string) => {
     dragged = node;
     didDrag = false;
+    cam.enabled = false;
     g.setNodeAttribute(node, "highlighted", true);
-  });
-  sigma.getMouseCaptor().on("mousemovebody", e => {
+  };
+  const move = (p: { x: number; y: number }, e: { preventSigmaDefault(): void; original: Event }) => {
     if (!dragged) return;
     didDrag = true;
-    const pos = sigma.viewportToGraph(e);
+    const pos = sigma.viewportToGraph(p);
     g.setNodeAttribute(dragged, "x", pos.x);
     g.setNodeAttribute(dragged, "y", pos.y);
     e.preventSigmaDefault();
-    e.original.preventDefault();
+    if (e.original.cancelable) e.original.preventDefault();
     e.original.stopPropagation();
-  });
-  const endDrag = () => {
+  };
+  const end = () => {
+    cam.enabled = true;
     if (dragged) {
-      g.removeNodeAttribute(dragged, "highlighted");
+      if (g.hasNode(dragged)) g.removeNodeAttribute(dragged, "highlighted");
       dragged = null;
     }
   };
-  sigma.getMouseCaptor().on("mouseup", endDrag);
-  sigma.getMouseCaptor().on("mousedown", () => {
-    if (!sigma.getCustomBBox()) sigma.setCustomBBox(sigma.getBBox());
-  });
+  sigma.on("downNode", ({ node }) => start(node));
+  sigma.getMouseCaptor().on("mousemovebody", e => move(e, e));
+  sigma.getTouchCaptor().on("touchmove", e => { if (e.touches[0]) move(e.touches[0], e); });
+  sigma.getMouseCaptor().on("mouseup", end);
+  sigma.getTouchCaptor().on("touchup", end);
+  sigma.getMouseCaptor().on("mouseleave", end);
+  sigma.getMouseCaptor().on("mousedown", () => { if (!sigma.getCustomBBox()) sigma.setCustomBBox(sigma.getBBox()); });
   sigma.on("clickNode", ({ node }) => {
     if (didDrag) { didDrag = false; return; }
     onClick(node);
@@ -81,20 +119,23 @@ export async function drawGraph(parent: HTMLElement, books: IdeaBook[], data: Gr
     barnesHutTheta: n > 300 ? 1.0 : 0.5,
     slowDown: 1.5 + Math.log(n + 1) * 0.6,
   };
-  const total = n > 400 ? 64 : 180, slice = n > 400 ? 16 : 8;
-  await new Promise<void>(done => {
-    let it = 0;
-    const step = () => {
-      if (!el.isConnected) return done();
-      forceAtlas2.assign(g, { iterations: slice, settings });
-      it += slice;
-      if (it >= total) done(); else setTimeout(step, 0);
-    };
-    step();
-  });
+  if (g.order > 1) {
+    const total = n > 400 ? 64 : 180, slice = n > 400 ? 16 : 8;
+    await new Promise<void>(done => {
+      let it = 0;
+      const step = () => {
+        if (!el.isConnected) return done();
+        forceAtlas2.assign(g, { iterations: slice, settings });
+        it += slice;
+        if (it >= total) done(); else setTimeout(step, 0);
+      };
+      step();
+    });
+  }
   if (!el.isConnected) return { ms: { layout: performance.now() - t0 }, destroy() { el.remove(); }, show() {}, select() {}, zoomTo() {}, zoomIn() {}, zoomOut() {}, resetView() {}, resize() {} };
   const compact = parent.clientWidth > 0 && parent.clientWidth < 520;
   const sigma = new Sigma(g, el, { styles: { nodes: { color: { attribute: "color" }, size: { attribute: "size" }, label: { attribute: "label" }, labelColor: dark ? "#e8e2d6" : "#1d1a16", labelVisibility: { attribute: "forceLabel", then: "visible", else: "auto" } } }, settings: { labelDensity: compact ? 0.5 : 0.7, labelGridCellSize: compact ? 120 : 90, labelRenderedSizeThreshold: compact ? 5 : 6, hideEdgesOnMove: true, minCameraRatio: 0.03, maxCameraRatio: 8, enableEdgeEvents: false } });
+  guardTinyBBox(sigma, g);
   const layout = performance.now() - t0;
 
   let sel: string | null = null, shown: Set<string> | null = null;
@@ -177,17 +218,19 @@ export async function drawLatticeGraph(parent: HTMLElement, data: LatticeData, o
     gravity: n < 30 ? 0.3 : 1,
     slowDown: 1.5 + Math.log(n + 1) * 0.6,
   };
-  const total = n > 400 ? 64 : 160, slice = n > 400 ? 16 : 8;
-  await new Promise<void>(done => {
-    let it = 0;
-    const step = () => {
-      if (!el.isConnected) return done();
-      forceAtlas2.assign(g, { iterations: slice, settings });
-      it += slice;
-      if (it >= total) done(); else setTimeout(step, 0);
-    };
-    step();
-  });
+  if (g.order > 1) {
+    const total = n > 400 ? 64 : 160, slice = n > 400 ? 16 : 8;
+    await new Promise<void>(done => {
+      let it = 0;
+      const step = () => {
+        if (!el.isConnected) return done();
+        forceAtlas2.assign(g, { iterations: slice, settings });
+        it += slice;
+        if (it >= total) done(); else setTimeout(step, 0);
+      };
+      step();
+    });
+  }
 
   if (!el.isConnected) return { ms: { layout: performance.now() - t0 }, destroy() { el.remove(); }, show() {}, select() {}, zoomTo() {}, zoomIn() {}, zoomOut() {}, resetView() {}, resize() {} };
   const sigma = new Sigma(g, el, {
@@ -202,6 +245,7 @@ export async function drawLatticeGraph(parent: HTMLElement, data: LatticeData, o
     },
     settings: { labelDensity: compact ? 0.5 : 0.75, labelGridCellSize: compact ? 130 : 100, labelRenderedSizeThreshold: compact ? 4 : 5, hideEdgesOnMove: true, minCameraRatio: 0.03, maxCameraRatio: 8, enableEdgeEvents: false },
   });
+  guardTinyBBox(sigma, g);
   const layout = performance.now() - t0;
 
   let sel: string | null = null, shown: Set<string> | null = null;

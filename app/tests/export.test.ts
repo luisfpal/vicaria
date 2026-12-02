@@ -1,6 +1,8 @@
 import { describe, it, expect } from "vitest";
 import fc from "fast-check";
-import { exportFiles, markdownFor, webAnnotations, chapterAt, type ExportBook } from "../src/core/export";
+import { exportFiles, markdownFor, webAnnotations, chapterAt, exportAnnotatedEpub, exportCollectionZip, type ExportBook } from "../src/core/export";
+import { parseEpubSync } from "../src/core/epub";
+import { zipSync, unzipSync, strToU8, strFromU8 } from "fflate";
 import type { Mark } from "../src/core/marks";
 
 const book: ExportBook = { id: "b1", title: "Meditations", author: "Marcus Aurelius", sha256: "ab".repeat(32), toc: [{ title: "Book I", section: 0, block: 0 }, { title: "Book II", section: 1, block: 0 }] };
@@ -75,5 +77,49 @@ describe("export", () => {
       const w = JSON.parse(f["annotations.jsonld"]);
       expect(w.total).toBe(ms.filter(m => !m.gone).length);
     }), { numRuns: 300 });
+  });
+});
+
+describe("annotated EPUB and collection export", () => {
+  const png = new Uint8Array([137, 80, 78, 71, 1, 2, 3, 4]);
+  const css = strToU8("p{color:#111}");
+  const chapter = strToU8(`<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>One</title></head><body><h1>One</h1><p>The whole is more than the parts.</p><img src="img/a.png" alt="a"/></body></html>`);
+  const make = () => zipSync({
+    mimetype: [strToU8("application/epub+zip"), { level: 0 }],
+    "META-INF/container.xml": strToU8(`<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>`),
+    "OEBPS/content.opf": strToU8(`<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="id">x</dc:identifier><dc:title>Meditations</dc:title><dc:creator>Marcus Aurelius</dc:creator><dc:language>en</dc:language></metadata><manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/><item id="c1" href="c1.xhtml" media-type="application/xhtml+xml"/><item id="css" href="s.css" media-type="text/css"/><item id="img" href="img/a.png" media-type="image/png"/></manifest><spine><itemref idref="c1"/></spine></package>`),
+    "OEBPS/nav.xhtml": strToU8(`<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><body><nav epub:type="toc"><ol><li><a href="c1.xhtml">One</a></li></ol></nav></body></html>`),
+    "OEBPS/c1.xhtml": chapter, "OEBPS/s.css": css, "OEBPS/img/a.png": png,
+  });
+  const marks = [mark("h1", { at: at(0, 1, "The whole is more than the parts."), color: "yellow", note: "my margin note" }), mark("h2", { at: at(0, 0, "One"), color: "green", gone: true, note: "deleted note" })];
+
+  it("re-imports cleanly with the original chapters and images intact and every note kept", () => {
+    const out = exportAnnotatedEpub(make(), marks, { title: "Meditations", author: "Marcus Aurelius" });
+    const z = unzipSync(out);
+    expect(z["OEBPS/c1.xhtml"]).toEqual(chapter);
+    expect(z["OEBPS/s.css"]).toEqual(css);
+    expect(z["OEBPS/img/a.png"]).toEqual(png);
+    const app = strFromU8(z["OEBPS/vicaria-notes.xhtml"]);
+    expect(app).toContain("Vicaria Notes &amp; Highlights");
+    expect(app).toContain("The whole is more than the parts.");
+    expect(app).toContain("my margin note");
+    expect(app).not.toContain("deleted note");
+    expect(strFromU8(z["OEBPS/nav.xhtml"])).toContain("vicaria-notes.xhtml");
+    const p = parseEpubSync(out, "aa11bb22cc33dd44", 1);
+    expect(p.doc.sections.length).toBe(2);
+    const text = p.doc.sections.flatMap(s => s.blocks).join("\n");
+    expect(text).toContain("The whole is more than the parts.");
+    expect(text).toContain("my margin note");
+    expect(Object.keys(p.images)).toContain("OEBPS/img/a.png");
+  });
+
+  it("stores a book on two shelves once and keeps shelf membership in the manifest", () => {
+    const books = [{ id: "b1", title: "Meditations", bytes: make(), marks }, { id: "b2", title: "Letters", bytes: make(), marks: [] }];
+    const zip = unzipSync(exportCollectionZip(books, [{ name: "Stoics", bookIds: ["b1", "b2"] }, { name: "Favorites", bookIds: ["b1"] }]));
+    expect(Object.keys(zip).filter(k => k.endsWith(".epub")).sort()).toEqual(["books/Letters.epub", "books/Meditations.epub"]);
+    const man = JSON.parse(strFromU8(zip["manifest.json"]));
+    expect(man.shelves.map((s: { name: string; bookIds: string[] }) => [s.name, s.bookIds])).toEqual([["Stoics", ["b1", "b2"]], ["Favorites", ["b1"]]]);
+    expect(man.shelves[1].files).toEqual(["books/Meditations.epub"]);
+    expect(strFromU8(zip["annotations.md"])).toContain("my margin note");
   });
 });

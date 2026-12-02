@@ -350,8 +350,9 @@ function RichText({ text, cls = "answer", lang: lg }: { text: string; cls?: stri
 
 function LessonView({ id, all }: { id: string; all: All }) {
   const l = all.lessons.find(x => x.id === id) ?? all.starter.find(x => x.id === id);
-  const [spk, setSpk] = useState<{ active: boolean; paused: boolean; index: number; total: number; rate: number }>({ active: false, paused: false, index: 0, total: 0, rate: 0.95 });
+  const [spk, setSpk] = useState<{ active: boolean; paused: boolean; index: number; total: number; rate: number; sourceId: string; error: string }>({ active: false, paused: false, index: 0, total: 0, rate: 0.95, sourceId: "", error: "" });
   const spModRef = useRef<typeof import("../ai/speak") | null>(null);
+  const sourceId = `lesson:${id}`;
   useEffect(() => {
     let off = () => {};
     void import("../ai/speak").then(m => {
@@ -359,18 +360,20 @@ function LessonView({ id, all }: { id: string; all: All }) {
       setSpk(m.getSpeakState());
       off = m.onSpeakChange(() => setSpk(m.getSpeakState()));
     });
-    return () => { off(); spModRef.current?.stopSpeaking(); };
+    // Keep audio playing across screen navigation; only unsubscribe UI listener on unmount.
+    return () => { off(); };
   }, [id]);
 
   if (!l) return <section class="page wiser"><p class="muted">{t("wiser.none")}</p><button class="link" onClick={() => go("/wiser")}>{t("wiser.back")}</button></section>;
   const kept = all.lessons.some(x => x.id === l.id);
+  const isThis = spk.active && spk.sourceId === sourceId;
 
   async function toggleLessonAudio() {
     const sp = spModRef.current ?? await import("../ai/speak");
     spModRef.current = sp;
     const st = sp.getSpeakState();
-    if (!st.active) {
-      void sp.speakMarkdown(`# ${l!.title}\n\n${l!.body}`, l!.lang || lang);
+    if (!st.active || st.sourceId !== sourceId) {
+      void sp.speakMarkdown(`# ${l!.title}\n\n${l!.body}`, l!.lang || lang, { title: l!.title, sourceId });
     } else if (st.paused) {
       sp.resumeSpeaking();
     } else {
@@ -396,10 +399,10 @@ function LessonView({ id, all }: { id: string; all: All }) {
 
       <div class="lesson-audio" role="region" aria-label={t("voice.listen")} style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:10px 12px;border:1px solid var(--line);border-radius:12px;margin:12px 0">
         <button type="button" class="btn small" onClick={() => void toggleLessonAudio()}>
-          {!spk.active ? `▶ ${t("voice.listen")}` : spk.paused ? `▶ ${t("listen.play")}` : `⏸ ${t("listen.pause")}`}
+          {!isThis ? `▶ ${t("voice.listen")}` : spk.paused ? `▶ ${t("listen.play")}` : `⏸ ${t("listen.pause")}`}
         </button>
         <button type="button" class="chip small" aria-label={t("listen.speed")} onClick={() => void cycleLessonRate()}>{spk.rate}×</button>
-        {spk.active && (
+        {isThis && (
           <>
             <button type="button" class="chip small" onClick={() => spModRef.current?.stopSpeaking()}>⏹ {t("voice.stop")}</button>
             <span class="muted small" aria-live="polite">
@@ -407,6 +410,7 @@ function LessonView({ id, all }: { id: string; all: All }) {
             </span>
           </>
         )}
+        {spk.error && <p class="err small" style="width:100%;margin:4px 0 0">{spk.error}</p>}
       </div>
 
       <RichText text={l.body} cls="answer lessonbody" lang={l.lang} />

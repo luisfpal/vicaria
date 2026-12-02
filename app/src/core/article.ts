@@ -469,13 +469,19 @@ export function parseTranscriptToHtml(raw: string): string {
   ).join("\n");
 }
 
-// Unified content ingestion pipeline: YouTube video, Spotify podcast, X post/thread, Substack, or web essay -> clean EPUB bytes.
+export const TEXT_ONLY_MESSAGE = "General import is for text articles and essays. Paste a link to a written page, or paste the text directly.";
+export const isMediaUrl = (url: string) => !!youtubeIdFromUrl(url) || !!spotifyEpisodeFromUrl(url);
+
+// Link ingestion: X post/thread, Substack, or web essay -> clean EPUB bytes. General import is text-first, so
+// YouTube and Spotify links are refused unless a caller opts in with `allowMedia` (a dedicated media flow).
 export async function fetchArticleEpub(
   rawUrl: string,
   fetchText: (u: string) => Promise<string>,
+  opts: { allowMedia?: boolean } = {},
 ): Promise<{ title: string; bytes: Uint8Array; filename: string; sourceKind: "youtube" | "podcast" | "x" | "essay" }> {
   const clean = cleanTrackingUrl(rawUrl);
   if (!/^https:\/\//i.test(clean)) throw new Error("Only HTTPS links are supported.");
+  if (!opts.allowMedia && isMediaUrl(clean)) throw new Error(TEXT_ONLY_MESSAGE);
 
   const ytId = youtubeIdFromUrl(clean);
   if (ytId) {

@@ -5,8 +5,9 @@
 import { stream, type Route } from "./providers";
 import { rankVoices } from "../core/speech";
 import { encodeWav } from "../core/wav";
-import { isNativeTts, nativeTtsProgress, speakNativeTts, getStudioVoice } from "../models/native-tts";
-import { getSpeakRate } from "./speak";
+import { get as idbGet, put as idbPut } from "../core/idb";
+import { isNativeTts, initNativeTts, nativeTtsProgress, speakNativeTts, getStudioVoice } from "../models/native-tts";
+import { getSpeakRate, updateBackgroundMedia } from "./speak";
 
 export type PodcastStyle = "solo" | "duo";
 export type PodcastTone = "analytical" | "conversational" | "narrative";
@@ -65,11 +66,106 @@ export interface PodcastOutline {
 }
 
 export interface PodcastEpisode {
+  id?: string;
+  bookId?: string;
   title: string;
   style: PodcastStyle;
+  tone?: PodcastTone;
+  targetMinutes?: number;
+  measuredSeconds?: number;
   turns: PodcastTurn[];
   lang: string;
   at: number;
+}
+
+const podStoreKey = (bookId: string) => `podcasts:${bookId}`;
+
+export async function loadBookPodcasts(bookId: string): Promise<PodcastEpisode[]> {
+  try {
+    const raw = await idbGet<PodcastEpisode[]>("kv", podStoreKey(bookId));
+    return Array.isArray(raw) ? raw : [];
+  } catch { return []; }
+}
+
+export async function saveBookPodcast(bookId: string, ep: PodcastEpisode): Promise<PodcastEpisode[]> {
+  const list = await loadBookPodcasts(bookId);
+  const withId: PodcastEpisode = { ...ep, id: ep.id || `pod-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`, bookId };
+  const idx = list.findIndex(x => x.id && x.id === withId.id);
+  const next = idx >= 0 ? list.map((x, i) => (i === idx ? withId : x)) : [withId, ...list];
+  await idbPut("kv", next, podStoreKey(bookId));
+  return next;
+}
+
+export async function deleteBookPodcast(bookId: string, epId: string): Promise<PodcastEpisode[]> {
+  const list = await loadBookPodcasts(bookId);
+  const next = list.filter(x => x.id !== epId);
+  await idbPut("kv", next, podStoreKey(bookId));
+  return next;
+}
+
+export interface PodcastJob {
+  bookId: string;
+  status: "generating" | "done" | "error";
+  startedAt: number;
+  error?: string;
+  episodeId?: string;
+}
+
+const jobs = new Map<string, PodcastJob>();
+const jobSubs = new Set<() => void>();
+const notifyJobs = () => { for (const s of jobSubs) s(); };
+const PENDING_KEY = "vic:pod:pending";
+
+export function onPodcastJobs(f: () => void) { jobSubs.add(f); return () => jobSubs.delete(f); }
+export function getPodcastJob(bookId: string): PodcastJob | null {
+  const live = jobs.get(bookId);
+  if (live) return live;
+  try {
+    const pending = JSON.parse(localStorage.getItem(PENDING_KEY) || "{}") as Record<string, number>;
+    if (pending[bookId]) {
+      return { bookId, status: "error", startedAt: pending[bookId], error: "Previous podcast generation was interrupted before finishing. Tap Make book podcast to try again." };
+    }
+  } catch { /* ignore */ }
+  return null;
+}
+
+function setPendingMark(bookId: string, on: boolean) {
+  try {
+    const cur = JSON.parse(localStorage.getItem(PENDING_KEY) || "{}") as Record<string, number>;
+    if (on) cur[bookId] = Date.now();
+    else delete cur[bookId];
+    localStorage.setItem(PENDING_KEY, JSON.stringify(cur));
+  } catch { /* ignore */ }
+}
+
+// App-level persistent podcast generation job: survives closing the Ask panel or navigating to other screens.
+export function startBookPodcastJob(
+  route: Route,
+  key: string,
+  book: { id: string; title: string; author: string },
+  fullBookText: string,
+  opts: PodcastOptions,
+  lang = "en",
+): Promise<PodcastEpisode | null> {
+  if (jobs.get(book.id)?.status === "generating") return Promise.resolve(null);
+  const job: PodcastJob = { bookId: book.id, status: "generating", startedAt: Date.now() };
+  jobs.set(book.id, job);
+  setPendingMark(book.id, true);
+  notifyJobs();
+  return generateBookPodcast(route, key, book, fullBookText, opts, lang).then(async ep => {
+    const targetMinutes = opts.duration === "short" ? 3 : opts.duration === "long" ? 12 : 6;
+    const savedList = await saveBookPodcast(book.id, { ...ep, bookId: book.id, tone: opts.tone, targetMinutes });
+    const saved = savedList[0];
+    setPendingMark(book.id, false);
+    jobs.set(book.id, { bookId: book.id, status: "done", startedAt: job.startedAt, episodeId: saved.id });
+    notifyJobs();
+    return saved;
+  }).catch(e => {
+    setPendingMark(book.id, false);
+    jobs.set(book.id, { bookId: book.id, status: "error", startedAt: job.startedAt, error: (e as Error)?.message || "Could not generate podcast." });
+    notifyJobs();
+    return null;
+  });
 }
 
 // Sample passages evenly across the entire book so the podcast covers beginning, middle, and end (up to ~42k chars).
@@ -144,9 +240,9 @@ export async function generateBookPodcast(
     narrative: "Tone: narrative and story-driven. Anchor every principle in vivid moments, decisions, and turning points from the book.",
   };
   const durationGuide: Record<PodcastDuration, { desc: string; soloTurns: string; duoTurns: string; sentences: string; maxTokens: number }> = {
-    short: { desc: "Target duration: ~3 minutes (~450 words). Tight executive synthesis covering the core thesis and 2 key pillars.", soloTurns: "6 to 8", duoTurns: "8 to 10", sentences: "2 to 3", maxTokens: 1800 },
-    medium: { desc: "Target duration: ~6 minutes (~950 words). Rich exploration covering hook, stakes, 3 to 4 pillars with concrete examples, tradeoffs, and takeaway.", soloTurns: "10 to 14", duoTurns: "14 to 18", sentences: "3 to 4", maxTokens: 3200 },
-    long: { desc: "Target duration: ~12 minutes (~1,800 words). Deep-dive masterclass exploring 5 to 6 pillars, counterarguments, real cases from the book, and practical applications.", soloTurns: "18 to 24", duoTurns: "22 to 30", sentences: "3 to 5", maxTokens: 5200 },
+    short: { desc: "Duration upper bound: up to 3 minutes (~400 words). Tight executive synthesis covering the core thesis and 2 key pillars. Never pad or repeat to fill time.", soloTurns: "6 to 8", duoTurns: "8 to 10", sentences: "2 to 3", maxTokens: 1800 },
+    medium: { desc: "Duration upper bound: up to 6 minutes (~850 words). Rich exploration covering hook, stakes, 3 to 4 pillars with concrete examples, tradeoffs, and takeaway. Stop naturally when the argument is complete; never pad.", soloTurns: "10 to 14", duoTurns: "14 to 18", sentences: "3 to 4", maxTokens: 3200 },
+    long: { desc: "Duration upper bound: up to 12 minutes (~1,700 words). Deep-dive masterclass exploring 5 to 6 pillars, counterarguments, real cases from the book, and practical applications. Never pad with repetition.", soloTurns: "18 to 24", duoTurns: "22 to 30", sentences: "3 to 5", maxTokens: 5200 },
   };
   const dur = durationGuide[duration];
   const customRule = custom ? `Listener custom direction (prioritize while staying faithful to the book): ${custom}` : "";
@@ -222,12 +318,14 @@ export function stopPodcast() {
   podToken++;
   podPaused = false;
   haltPodAudio();
+  updateBackgroundMedia(null);
 }
 
 export function pausePodcast() {
   podToken++;
   podPaused = true;
   haltPodAudio();
+  updateBackgroundMedia(null);
 }
 
 export const isPodcastPaused = () => podPaused;
@@ -238,14 +336,19 @@ export async function playPodcast(
   onTurn?: (idx: number) => void,
   onDone?: () => void,
   onError?: (msg: string) => void,
+  onMeasured?: (seconds: number) => void,
 ): Promise<void> {
   stopPodcast();
   const my = podToken;
   const baseLang = (ep.lang || "en").toLowerCase().slice(0, 2);
+  if (isNativeTts() && nativeTtsProgress().status === "idle") {
+    await initNativeTts().catch(() => {});
+  }
+  if (my !== podToken) return;
   const useStudio = isNativeTts() && nativeTtsProgress().status === "done";
 
   if (!useStudio && typeof speechSynthesis === "undefined") {
-    onError?.("Download the Studio Voice in Settings > On-Device Models to play podcasts on this device.");
+    onError?.("Download Studio Voices in Settings > On-Device Models to play podcasts on this device.");
     onDone?.();
     return;
   }
@@ -253,45 +356,60 @@ export async function playPodcast(
   const ranked = !useStudio && typeof speechSynthesis !== "undefined" ? rankVoices(speechSynthesis.getVoices(), ep.lang || "en") : [];
   const voiceA = ranked[0];
   const voiceB = ranked.find(v => v.name !== voiceA?.name) || voiceA;
-  const studioA = getStudioVoice() || "M1";
-  const studioB = studioA.startsWith("F") ? "M1" : "F1";
+  // Calm, consistent voices: user's chosen voice for solo, warm Leo (M5) & Sol (F5) for duo dialogue
+  const studioA = ep.style === "duo" ? "M5" : (getStudioVoice() || "F5");
+  const studioB = "F5";
+  const measuredPerTurn: number[] = [];
 
-  const synthTurn = (idx: number): Promise<string | null> => {
+  const synthTurn = (idx: number): Promise<{ url: string; sec: number } | null> => {
     const tr = ep.turns[idx];
     if (!tr || !useStudio) return Promise.resolve(null);
     const voice = tr.speaker === "Maya" ? studioB : studioA;
-    return speakNativeTts(tr.text, baseLang, getSpeakRate(), voice)
-      .then(({ pcm, sampleRate }) => (pcm.length ? URL.createObjectURL(encodeWav(pcm, sampleRate)) : null))
+    const rate = Math.min(1.35, Math.max(0.8, getSpeakRate()));
+    return speakNativeTts(tr.text, baseLang, rate, voice)
+      .then(({ pcm, sampleRate }) => {
+        if (!pcm.length) return null;
+        return { url: URL.createObjectURL(encodeWav(pcm, sampleRate)), sec: pcm.length / Math.max(8000, sampleRate) };
+      })
       .catch(() => null);
   };
 
-  let nextPrefetch: Promise<string | null> | null = useStudio ? synthTurn(startIdx) : null;
+  let nextPrefetch: Promise<{ url: string; sec: number } | null> | null = useStudio ? synthTurn(startIdx) : null;
 
   for (let i = startIdx; i < ep.turns.length; i++) {
     if (my !== podToken) return;
     onTurn?.(i);
+    updateBackgroundMedia(
+      { title: ep.title, subtitle: `Podcast · ${i + 1} / ${ep.turns.length}`, playing: true },
+      { onPause: pausePodcast, onStop: stopPodcast },
+    );
     const turn = ep.turns[i];
     if (useStudio) {
-      const url = await (nextPrefetch ?? synthTurn(i));
+      const res = await (nextPrefetch ?? synthTurn(i));
       nextPrefetch = i + 1 < ep.turns.length ? synthTurn(i + 1) : null;
-      if (my !== podToken) { if (url) URL.revokeObjectURL(url); return; }
-      if (!url) {
+      if (my !== podToken) { if (res?.url) URL.revokeObjectURL(res.url); return; }
+      if (!res) {
         onError?.("Audio synthesis failed for this segment.");
         continue;
       }
+      measuredPerTurn[i] = res.sec;
+      const maxMs = Math.max(10_000, Math.round(res.sec * 1000) + 6000);
       await new Promise<void>(resolve => {
-        if (my !== podToken) { URL.revokeObjectURL(url); resolve(); return; }
+        if (my !== podToken) { URL.revokeObjectURL(res.url); resolve(); return; }
         if (!podAudio) {
           podAudio = new Audio();
           podAudio.preload = "auto";
           podAudio.setAttribute("playsinline", "true");
         }
-        if (podUrl && podUrl !== url) URL.revokeObjectURL(podUrl);
-        podUrl = url;
-        podAudio.src = url;
-        podAudio.onended = () => resolve();
-        podAudio.onerror = () => resolve();
-        podAudio.play().catch(() => resolve());
+        if (podUrl && podUrl !== res.url) URL.revokeObjectURL(podUrl);
+        podUrl = res.url;
+        let settled = false;
+        const done = () => { if (!settled) { settled = true; clearTimeout(tm); resolve(); } };
+        const tm = window.setTimeout(done, maxMs);
+        podAudio.src = res.url;
+        podAudio.onended = done;
+        podAudio.onerror = done;
+        podAudio.play().catch(done);
       });
     } else {
       await new Promise<void>(resolve => {
@@ -301,17 +419,27 @@ export async function playPodcast(
         if (v) u.voice = v;
         u.lang = v?.lang || ep.lang || "en";
         u.rate = getSpeakRate();
-        u.pitch = turn.speaker === "Maya" && voiceB === voiceA ? 1.05 : 1.0;
+        u.pitch = turn.speaker === "Maya" && voiceB === voiceA ? 1.04 : 1.0;
         u.onend = () => resolve();
         u.onerror = () => resolve();
         speechSynthesis.speak(u);
       });
     }
     if (my !== podToken) return;
-    const pause = Math.round((turn.pauseMs ?? 280) / Math.max(0.75, Math.min(1.5, getSpeakRate())));
+    const pause = Math.round(Math.min(420, turn.pauseMs ?? 240) / Math.max(0.75, Math.min(1.4, getSpeakRate())));
     if (pause > 0 && i < ep.turns.length - 1) await new Promise(r => setTimeout(r, pause));
   }
-  if (my === podToken) onDone?.();
+  if (my === podToken) {
+    if (startIdx === 0 && measuredPerTurn.length === ep.turns.length) {
+      const totalSec = Math.round(measuredPerTurn.reduce((a, b) => a + (b || 0), 0));
+      if (totalSec > 0) {
+        onMeasured?.(totalSec);
+        if (ep.bookId && ep.id) void saveBookPodcast(ep.bookId, { ...ep, measuredSeconds: totalSec });
+      }
+    }
+    updateBackgroundMedia(null);
+    onDone?.();
+  }
 }
 
 export function podcastTranscript(ep: PodcastEpisode): string {

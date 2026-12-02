@@ -228,7 +228,7 @@ async function play(k: number) {
     if (my !== token || !listen.playing) return;
     const nxt = list[i + 1];
     // Natural cadence pauses: longer breath after headings and paragraph breaks, gentle pause between sentences
-    const rawPause = !nxt ? 0 : u.heading ? 620 : nxt.block !== u.block ? 460 : 170;
+    const rawPause = !nxt ? 0 : u.heading ? 480 : nxt.block !== u.block ? 340 : 140;
     const delay = rawPause ? Math.round(rawPause / Math.max(0.75, Math.min(1.5, listen.rate))) : 0;
     if (delay > 0) {
       clearTimeout(pauseTimer);

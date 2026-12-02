@@ -200,18 +200,8 @@ function ArticleCard() {
     setBusy(true);
     try {
       const mod = await import("../core/article");
-      // 1) YouTube talk -> full timestamped transcript book
-      const ytId = mod.youtubeIdFromUrl(clean);
-      if (ytId) {
-        const html = await fetchText(`https://www.youtube.com/watch?v=${ytId}`);
-        const meta = mod.parseYoutubeCaptionTrack(html);
-        if (!meta) throw new Error("No captions available for this YouTube video.");
-        const xml = await fetchText(meta.captionUrl);
-        const art = mod.youtubeXmlToArticle(xml, { title: meta.title, author: meta.author, lang: meta.lang, sourceUrl: clean });
-        await importArticleBytes(art.title, mod.buildArticleEpub(art));
-        if (!overrideUrl) setUrl("");
-        return;
-      }
+      // 1) General import is text-first: video and podcast links are not articles
+      if (mod.isMediaUrl(clean)) { toast(mod.TEXT_ONLY_MESSAGE, { ms: 7000 }); return; }
       // 2) X / Twitter post or article via public FxTwitter API
       const xPost = mod.xStatusFromUrl(clean);
       if (xPost) {
@@ -259,12 +249,12 @@ function ArticleCard() {
   return (
     <aside class="aacard artcard">
       <div class="row" style="justify-content:space-between">
-        <b>{t("discover.artTitle")}</b>
+        <b>Save essays and articles offline</b>
         <button type="button" class="link small" onClick={() => setPasteMode(!pasteMode)}>{t("discover.artPasteToggle")}</button>
       </div>
-      <p class="muted small">{t("discover.artBody")}</p>
+      <p class="muted small">Save essays, Substack posts, and written web pages to read offline. You can also share a link to Vicaria from your device, or add EPUB and PDF files from your Library.</p>
       <form class="row" onSubmit={e => { e.preventDefault(); void saveUrl(); }}>
-        <input type="url" class="grow" placeholder={t("discover.artPlaceholder")} aria-label={t("discover.artTitle")} value={url} onInput={e => setUrl((e.target as HTMLInputElement).value)} disabled={busy} />
+        <input type="url" class="grow" placeholder="Paste a link to an article or essay" aria-label="Article link" value={url} onInput={e => setUrl((e.target as HTMLInputElement).value)} disabled={busy} />
         <button class="btn" disabled={busy || !url.trim()}>{busy ? t("discover.artSaving") : t("discover.artSave")}</button>
       </form>
       <div class="row" style="margin-top:4px">
@@ -275,9 +265,9 @@ function ArticleCard() {
       </div>
       {pasteMode && (
         <form class="artpaste" onSubmit={e => { e.preventDefault(); void savePasted(); }}>
-          <div class="row">
-            <input type="text" class="grow" placeholder={t("discover.artPasteTitle")} aria-label={t("discover.artPasteTitle")} value={pTitle} onInput={e => setPTitle((e.target as HTMLInputElement).value)} disabled={busy} />
-            <input type="text" class="grow" placeholder={t("discover.artPasteAuthor")} aria-label={t("discover.artPasteAuthor")} value={pAuthor} onInput={e => setPAuthor((e.target as HTMLInputElement).value)} disabled={busy} />
+          <div style="display:flex;flex-direction:column;gap:8px">
+            <input type="text" style="width:100%" placeholder={t("discover.artPasteTitle")} aria-label={t("discover.artPasteTitle")} value={pTitle} onInput={e => setPTitle((e.target as HTMLInputElement).value)} disabled={busy} />
+            <input type="text" style="width:100%" placeholder={t("discover.artPasteAuthor")} aria-label={t("discover.artPasteAuthor")} value={pAuthor} onInput={e => setPAuthor((e.target as HTMLInputElement).value)} disabled={busy} />
           </div>
           <textarea rows={5} placeholder={t("discover.artPasteBody")} aria-label={t("discover.artPasteBody")} value={pText} onInput={e => setPText((e.target as HTMLTextAreaElement).value)} disabled={busy} />
           <div class="row">

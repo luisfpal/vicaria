@@ -94,6 +94,7 @@ More episodes like this: HomeSearchYour Library`;
         if (u.includes("itunes.apple.com")) return JSON.stringify({ results: [] });
         return "";
       },
+      { allowMedia: true },
     );
     expect(res.sourceKind).toBe("podcast");
     const parsed = parseEpubSync(res.bytes, "9988776655443322", Date.now());
@@ -102,5 +103,12 @@ More episodes like this: HomeSearchYour Library`;
     expect(parsed.doc.meta.sourceUrl).toBe("https://open.spotify.com/episode/2NQjkLQl");
     expect(parsed.doc.sections[0].html).toContain("Spotify · Open original");
     expect(parsed.doc.sections[0].html).not.toContain("utm_source");
+  });
+
+  it("general import refuses Spotify and YouTube links with a clear message", async () => {
+    const never = async () => { throw new Error("must not fetch"); };
+    await expect(fetchArticleEpub("https://open.spotify.com/episode/2NQjkLQl?si=abc", never)).rejects.toThrow(/text articles and essays/);
+    await expect(fetchArticleEpub("https://www.youtube.com/watch?v=dQw4w9WgXcQ", never)).rejects.toThrow(/text articles and essays/);
+    await expect(fetchArticleEpub("https://youtu.be/dQw4w9WgXcQ", never)).rejects.toThrow(/text articles and essays/);
   });
 });

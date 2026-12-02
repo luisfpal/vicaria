@@ -44,13 +44,13 @@
 
 ## What it does
 
-- **Ask the book, with page citations.** Clear book-level (**Entire book**, **Book podcast**) and chapter-level (**This chapter**, **Chapter card**) tools. Answers quote the passages they used, and a tap jumps straight to the page. Full-chapter cards include verified quotes, interactive zoomable and pannable semantic SVG diagrams, math rendering, and custom AI skills you can create by text or voice.
-- **Customizable book podcasts.** Generate full-book audio podcasts in Solo deep dive or Two-host dialogue format, with selectable tone (Analytical, Conversational, Narrative), depth (Concise, In-depth), and optional natural-language direction.
-- **Mental Model Lattice & full-screen Knowledge Graph.** Explore your library in a distraction-free full-screen canvas on desktop and mobile with interactive node dragging and click-to-focus inspector navigation. Connect books through cross-disciplinary mental models and typed semantic links (supports, contrasts with, applies, analogous to, derived from), with optional AI link suggestions you review before accepting.
-- **Keep and review what you learn.** Highlight in six named colours, add margin notes, export annotated HTML books with highlights, or capture standalone nuggets by life domain. Wiser scales cleanly to hundreds of saved thoughts and lessons with tabbed views, instant search, pagination, and deduplicated Daily Review.
-- **Smooth mobile reading in 10 languages.** Synchronized chapter headers and Table of Contents, horizontal swipe gestures between chapters, one-tap chapter translation, context-aware word definitions, on-device studio voices (44.1 kHz neural TTS on desktop and Android) with lock-screen media controls, and hands-free voice chat with continuous dictation and on-device Whisper.
-- **Books, PDFs, YouTube talks, X threads, and essays in one shelf.** Open any DRM-free EPUB or PDF, share books or public links directly into Vicaria from Android, Mac, or Linux, or browse curated classics, officially free modern books, and influential essays in Discover.
-- **Clean Library & focused Settings.** Starts with a clean empty shelf, custom shelves, and dedicated Settings views (AI Skills, Thoughts and Lessons, On-Device Models, Appearance & Background).
+- **Ask the book, with page citations.** Clear book-level (**Entire book**, **Book podcast**) and chapter-level (**This chapter**, **Chapter card**) tools. Answers quote the passages they used, and a tap jumps straight to the page. Full-chapter cards include verified quotes, interactive zoomable and pannable semantic SVG diagrams, math rendering, and custom **Saved prompts** you can create by text or voice.
+- **Persistent book podcasts.** Generate and save multiple audio podcasts per book in Solo deep dive or Two-host dialogue format, with selectable tone (Analytical, Conversational, Narrative), upper-bound duration targets (Up to 3, 6, or 12 min), real measured audio duration, and background generation that survives closing the panel.
+- **Mental Model Lattice & full-screen Knowledge Graph.** Explore your library in a distraction-free full-screen canvas on desktop and mobile with interactive node dragging on mouse and touch, click-to-focus inspector navigation, and connection density controls (**All**, **Strong**, **Core**). Connect books through cross-disciplinary mental models and typed semantic links (supports, contrasts with, applies, analogous to, derived from), with optional AI link suggestions you review before accepting.
+- **Keep and review what you learn.** Highlight in six named colours, add margin notes, export annotated EPUBs (preserving the original book plus a Vicaria Notes & Highlights chapter), annotated HTML books, or deduplicated collection ZIPs, and capture standalone nuggets by life domain. Wiser scales cleanly to hundreds of saved thoughts and lessons with tabbed views, instant search, pagination, and deduplicated Daily Review.
+- **Smooth mobile reading and unified audio in 10 languages.** Synchronized chapter headers and Table of Contents, horizontal swipe gestures between chapters, one-tap chapter translation, context-aware word definitions, unified on-device studio voices (44.1 kHz neural TTS on desktop and Android) with lock-screen media controls across books, lessons, and podcasts, and hands-free voice chat with continuous dictation and on-device Whisper.
+- **Books, PDFs, and articles in one library.** Open any DRM-free EPUB or PDF, paste or share public articles, essays, and blogs directly into Vicaria on Android, Mac, or Linux, or browse curated classics, officially free modern books, and influential essays in Discover. Filter mixed libraries cleanly by type (**All**, **Books**, **Articles**, **PDFs**) with item type badges.
+- **Clean Library & focused Settings.** Starts with a clean empty shelf, custom shelves, collapsible Deleted books management, and dedicated Settings views (**Saved prompts**, **Thoughts and Lessons**, **On-Device Models**, **Appearance & Background**).
 - **Yours alone, hardened for untrusted files.** Books, notes, and keys stay on your device. Sync directly between devices by scanning a QR code (end-to-end encrypted WebRTC with Nostr relay fallback). Every imported EPUB and PDF is checked for zip bombs, active scripts, and remote tracking pixels before opening.
 
 <p align="center">
@@ -102,9 +102,9 @@ curl -fsSL https://raw.githubusercontent.com/luisfpal/vicaria/main/scripts/insta
 
 The Mac app is ad-hoc signed, so Homebrew (`brew install --cask luisfpal/tap/vicaria`) or the Terminal command above opens it with zero Gatekeeper warning. With the `.dmg`, open **System Settings > Privacy & Security** and choose **Open Anyway** once. Note: because ad-hoc builds have a new binary signature on each update, macOS may ask for access to `"Vicaria WebCrypto Master Key"` (Apple WebKit's internal Keychain entry) after updating; Vicaria does not encrypt your books or notes with that entry, and configuring an Apple Developer ID certificate (`APPLE_CERTIFICATE`, `APPLE_SIGNING_IDENTITY`) in CI eliminates the prompt across updates. On Android, your browser asks once to allow installing the APK; after that, future updates download and open the installer directly inside Vicaria.
 
-## Books, essays, and talks
+## Books, PDFs, and articles
 
-Vicaria starts with a clean empty shelf. Add any DRM-free EPUB or PDF from your device, share a book or public link (YouTube, X, Substack, or web essay) directly into Vicaria on Android, Mac, or Linux, or browse **Discover** for curated classics, officially free modern books, and influential essays from thinkers, scientists, and builders.
+Vicaria starts with a clean empty shelf. Add any DRM-free EPUB or PDF from your device, paste or share public articles, essays, and Substack posts directly into Vicaria on Android, Mac, or Linux, or browse **Discover** for curated classics, officially free modern books, and influential essays from thinkers, scientists, and builders.
 
 ## AI
 
@@ -115,7 +115,7 @@ When you want to ask a book, generate a book podcast, or write custom lessons, o
 - On desktop, Vicaria detects signed-in official CLIs (`claude`, `codex`, `gemini`) and local `ollama` automatically.
 - On any device, paste an API key from OpenRouter (or sign in with OpenRouter in one tap), DeepSeek, OpenAI, Anthropic, Google Gemini, or xAI.
 
-Keys stay on your device and requests go straight to the provider you chose. Open **Settings > AI Skills** to edit, delete, or create new skills by typing or speaking naturally.
+Keys stay on your device and requests go straight to the provider you chose. Open **Settings > Saved prompts** to edit, delete, or create new prompts by typing or speaking naturally.
 
 ## Sync
 

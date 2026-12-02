@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { books, go, library, toast, use, BASE, mark } from "./state";
 import {
-  ideaBooks, search, rows, offsets, visibleRange, graphOf, latticeGraphOf,
+  ideaBooks, search, rows, offsets, visibleRange, graphOf, latticeGraphOf, DENSITIES, type Density,
   loadSemanticLinks, saveSemanticLinks,
   NO_TOPIC, ROW_BOOK, ROW_HEAD,
   type BookStat, type GroupBy, type IdeaBook, type GraphData, type LatticeData, type SemanticLink, type SemanticRelation,
@@ -47,6 +47,8 @@ export function Ideas() {
   const kindsPresent = useMemo(() => [...new Set(all.map(b => b.kind))], [all]);
   const filteredByKind = useMemo(() => kindFilter === "all" ? all : all.filter(b => b.kind === kindFilter), [all, kindFilter]);
   const found = useMemo(() => search(filteredByKind, q), [filteredByKind, q]);
+  // The Graph always shows every resource together, so a type filter can never strip it down to one lonely node.
+  const foundAll = useMemo(() => search(all, q), [all, q]);
 
   return (
     <section class="page ideas">
@@ -60,7 +62,7 @@ export function Ideas() {
           {(["list", "graph"] as View[]).map(v => <button key={v} role="tab" aria-selected={view === v} class={`chip ${view === v ? "on" : ""}`} onClick={() => setView(v)}>{v === "list" ? t("ideas.list") : t("ideas.graph")}</button>)}
         </div>
       </div>
-      {kindsPresent.length > 1 && (
+      {view === "list" && kindsPresent.length > 1 && (
         <div class="row" style="margin:6px 0 10px;gap:6px;flex-wrap:wrap">
           <button type="button" class={`chip small ${kindFilter === "all" ? "on" : ""}`} onClick={() => setKindFilter("all")}>All ({all.length})</button>
           {kindsPresent.map(k => (
@@ -71,7 +73,7 @@ export function Ideas() {
         </div>
       )}
       {!all.length && <p class="muted">{t("ideas.empty")}</p>}
-      {all.length > 0 && stats && (view === "list" ? <VList bs={found} by={by} /> : <GraphView all={filteredByKind} found={found} q={q} onQuery={setQ} />)}
+      {all.length > 0 && stats && (view === "list" ? <VList bs={found} by={by} /> : <GraphView all={all} found={foundAll} q={q} onQuery={setQ} />)}
       {q && !found.length && <p class="muted">{t("ideas.noMatch", { q })}</p>}
     </section>
   );
@@ -121,18 +123,20 @@ function GraphView({ all, found, q, onQuery }: { all: IdeaBook[]; found: IdeaBoo
   const [cl, setCl] = useState<number | null>(null);
   const [links, setLinks] = useState<SemanticLink[]>(() => loadSemanticLinks());
   const [aiBusy, setAiBusy] = useState(false);
+  const [density, setDensity] = useState<Density>(() => { const v = sessionStorage.getItem("vic:graphdensity"); return DENSITIES.includes(v as Density) ? v as Density : "all"; });
 
   useEffect(() => sessionStorage.setItem("vic:graphmode", mode), [mode]);
   useEffect(() => saveSemanticLinks(links), [links]);
+  useEffect(() => sessionStorage.setItem("vic:graphdensity", density), [density]);
 
-  const bookData: GraphData = useMemo(() => graphOf(all), [all]);
-  const latticeData: LatticeData = useMemo(() => latticeGraphOf(all, links), [all, links]);
+  const bookData: GraphData = useMemo(() => graphOf(all, density), [all, density]);
+  const latticeData: LatticeData = useMemo(() => latticeGraphOf(all, links, density), [all, links, density]);
   const byId = useMemo(() => new Map(all.map(b => [b.id, b])), [all]);
   const latticeById = useMemo(() => new Map(latticeData.nodes.map(n => [n.id, n])), [latticeData]);
 
   const sig = useMemo(
-    () => `${mode}:${all.map(b => `${b.id}:${b.marks}:${b.tags.join("|")}`).join(",")}:${links.map(l => `${l.id}:${l.status}`).join(",")}`,
-    [mode, all, links],
+    () => `${mode}:${density}:${all.map(b => `${b.id}:${b.marks}:${b.tags.join("|")}`).join(",")}:${links.map(l => `${l.id}:${l.status}`).join(",")}`,
+    [mode, density, all, links],
   );
   const cur = useRef({ all, bookData, latticeData, mode });
   cur.current = { all, bookData, latticeData, mode };
@@ -281,6 +285,9 @@ function GraphView({ all, found, q, onQuery }: { all: IdeaBook[]; found: IdeaBoo
         <div class="seg" role="group" aria-label={t("ideas.graphMode")}>
           <button type="button" class={`chip small ${mode === "lattice" ? "on" : ""}`} onClick={() => setMode("lattice")}>{t("ideas.modeLattice")}</button>
           <button type="button" class={`chip small ${mode === "books" ? "on" : ""}`} onClick={() => setMode("books")}>{t("ideas.modeBooks")}</button>
+        </div>
+        <div class="seg" role="group" aria-label="Connections shown">
+          {DENSITIES.map(d => <button key={d} type="button" aria-pressed={density === d} class={`chip small ${density === d ? "on" : ""}`} title={d === "all" ? "Show every connection" : d === "strong" ? "Shared by 2 or more things, verified links" : "Only the most recurring ideas"} onClick={() => setDensity(d)}>{d === "all" ? "All" : d === "strong" ? "Strong" : "Core"}</button>)}
         </div>
         <div class="row" style="gap:6px">
           {all.length >= 2 && (

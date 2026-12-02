@@ -292,8 +292,8 @@ function ChapterCard(p: { book: BookInfo; toc?: TocItem[]; section: number; bloc
 }
 
 // Book-level podcast generator: strictly covers the entire book (never a single chapter or subchapter).
-// Audio-first NotebookLM-style player with Play/Pause/Resume, segment skip, speed, duration presets,
-// voice dictation for custom direction, and collapsible transcript.
+// Persistent multi-episode IndexedDB store + app-level background generation job manager (survives closing Ask
+// or switching screens), real measured audio duration, Play/Pause/Resume, segment skip, speed, and collapsible transcript.
 function BookPodcastView(p: { book: BookInfo }) {
   const [style, setStyle] = useState<"solo" | "duo">(() => {
     try { return JSON.parse(localStorage.getItem("vic:pod:prefs") || "{}").style === "duo" ? "duo" : "solo"; } catch { return "solo"; }
@@ -305,8 +305,9 @@ function BookPodcastView(p: { book: BookInfo }) {
     try { const v = JSON.parse(localStorage.getItem("vic:pod:prefs") || "{}").duration; return v === "short" || v === "long" ? v : "medium"; } catch { return "medium"; }
   });
   const [customPrompt, setCustomPrompt] = useState("");
-  const [ep, setEp] = useState<import("../ai/podcast").PodcastEpisode | null>(null);
-  const [busyState, setBusyState] = useState("");
+  const [episodes, setEpisodes] = useState<import("../ai/podcast").PodcastEpisode[]>([]);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [job, setJob] = useState<import("../ai/podcast").PodcastJob | null>(null);
   const [activeTurn, setActiveTurn] = useState<number | null>(null);
   const [pausedAtTurn, setPausedAtTurn] = useState<number | null>(null);
   const [showTranscript, setShowTranscript] = useState(false);
@@ -316,31 +317,52 @@ function BookPodcastView(p: { book: BookInfo }) {
   const recRef = useRef<Rec | null>(null);
   const r = activeRoute();
 
-  useEffect(() => () => { recRef.current?.stop(); void import("../ai/podcast").then(m => m.stopPodcast()); }, []);
+  // Save choices locally as the reader's latest defaults (replaces redundant Settings > Book podcasts)
+  useEffect(() => {
+    try { localStorage.setItem("vic:pod:prefs", JSON.stringify({ style, tone, duration })); } catch { /* ignore */ }
+  }, [style, tone, duration]);
+
+  // Load persisted episodes and subscribe to background generation jobs (never cancel audio/generation on unmount!)
+  useEffect(() => {
+    let alive = true;
+    let off = () => {};
+    void import("../ai/podcast").then(async pm => {
+      const refresh = async () => {
+        const list = await pm.loadBookPodcasts(p.book.id);
+        if (!alive) return;
+        setEpisodes(list);
+        setSelectedId(cur => (cur && list.some(x => x.id === cur) ? cur : list[0]?.id ?? null));
+        setJob(pm.getPodcastJob(p.book.id));
+      };
+      await refresh();
+      off = pm.onPodcastJobs(() => { void refresh(); });
+    });
+    return () => { alive = false; off(); recRef.current?.stop(); };
+  }, [p.book.id]);
+
+  const ep = episodes.find(x => x.id === selectedId) ?? episodes[0] ?? null;
 
   const make = async () => {
-    if (!r) return;
-    const done = busy("podcast");
-    setBusyState(t("podcast.generating"));
+    if (!r || job?.status === "generating") return;
     setPlayErr("");
-    try {
-      const [pm, { passages }] = await Promise.all([import("../ai/podcast"), import("../core/read")]);
-      const all = (await passages(p.book.id)) ?? [];
-      const text = pm.sampleBookText(all);
-      if (!text.trim()) { setBusyState(t("chat.noChapterText")); return; }
-      const out = await pm.generateBookPodcast(
-        r.route, r.key, p.book, text,
-        { style, tone, duration, customPrompt },
-        navigator.language || "en",
-      );
-      setEp(out);
-      setActiveTurn(null);
-      setPausedAtTurn(null);
-      setShowTranscript(false);
-      setBusyState("");
-    } catch (e) {
-      setBusyState(e instanceof AiError ? e.message : (e as Error).message || t("podcast.failed"));
-    } finally { done(); }
+    const [pm, { passages }] = await Promise.all([import("../ai/podcast"), import("../core/read")]);
+    const all = (await passages(p.book.id)) ?? [];
+    const text = pm.sampleBookText(all);
+    if (!text.trim()) { setPlayErr(t("chat.noChapterText")); return; }
+    // Fire app-level persistent job; continues even if the Ask drawer closes!
+    void pm.startBookPodcastJob(
+      r.route, r.key, p.book, text,
+      { style, tone, duration, customPrompt },
+      navigator.language || "en",
+    );
+  };
+
+  const removeEpisode = async (epId: string) => {
+    const pm = await import("../ai/podcast");
+    if (ep?.id === epId) { pm.stopPodcast(); setActiveTurn(null); setPausedAtTurn(null); }
+    const next = await pm.deleteBookPodcast(p.book.id, epId);
+    setEpisodes(next);
+    if (selectedId === epId) setSelectedId(next[0]?.id ?? null);
   };
 
   const startFrom = async (from: number) => {
@@ -355,6 +377,7 @@ function BookPodcastView(p: { book: BookInfo }) {
       idx => setActiveTurn(idx),
       () => { setActiveTurn(null); setPausedAtTurn(null); },
       msg => setPlayErr(msg),
+      sec => setEpisodes(prev => prev.map(x => x.id === ep.id ? { ...x, measuredSeconds: sec } : x)),
     );
   };
 
@@ -385,6 +408,9 @@ function BookPodcastView(p: { book: BookInfo }) {
 
   const curIdx = activeTurn ?? pausedAtTurn ?? 0;
   const estMin = ep ? Math.max(1, Math.round(ep.turns.reduce((n, tr) => n + tr.text.trim().split(/\s+/).length, 0) / 145)) : 0;
+  const durLabel = ep?.measuredSeconds
+    ? `${Math.floor(ep.measuredSeconds / 60)}:${String(ep.measuredSeconds % 60).padStart(2, "0")} measured`
+    : `~${estMin} min est.`;
 
   return (
     <div class="cardview">
@@ -395,9 +421,9 @@ function BookPodcastView(p: { book: BookInfo }) {
         <button type="button" class={`chip small ${style === "duo" ? "on" : ""}`} onClick={() => setStyle("duo")}>{t("podcast.styleDuo")}</button>
       </div>
       <div class="row" style="margin:0 0 8px;flex-wrap:wrap">
-        <button type="button" class={`chip small ${duration === "short" ? "on" : ""}`} onClick={() => setDuration("short")}>~3 min</button>
-        <button type="button" class={`chip small ${duration === "medium" ? "on" : ""}`} onClick={() => setDuration("medium")}>~6 min</button>
-        <button type="button" class={`chip small ${duration === "long" ? "on" : ""}`} onClick={() => setDuration("long")}>~12 min</button>
+        <button type="button" class={`chip small ${duration === "short" ? "on" : ""}`} onClick={() => setDuration("short")}>Up to 3 min</button>
+        <button type="button" class={`chip small ${duration === "medium" ? "on" : ""}`} onClick={() => setDuration("medium")}>Up to 6 min</button>
+        <button type="button" class={`chip small ${duration === "long" ? "on" : ""}`} onClick={() => setDuration("long")}>Up to 12 min</button>
       </div>
       <div class="row" style="margin:0 0 8px;flex-wrap:wrap">
         <button type="button" class={`chip small ${tone === "analytical" ? "on" : ""}`} onClick={() => setTone("analytical")}>{t("podcast.toneAnalytical")}</button>
@@ -414,14 +440,29 @@ function BookPodcastView(p: { book: BookInfo }) {
           onInput={e => setCustomPrompt((e.target as HTMLInputElement).value)}
         />
         <button type="button" class={`chip small ${mic ? "on" : ""}`} aria-label={t("chat.dictate")} onClick={() => void toggleCustomMic()}>{mic ? "⏹" : "🎙"}</button>
-        <button type="button" class="btn small" disabled={busyState.endsWith("…")} onClick={() => void make()}>{ep ? t("podcast.regenerate") : `🎙️ ${t("podcast.generate")}`}</button>
+        <button type="button" class="btn small" disabled={job?.status === "generating"} onClick={() => void make()}>
+          {job?.status === "generating" ? t("podcast.generating") : episodes.length ? t("podcast.regenerate") : `🎙️ ${t("podcast.generate")}`}
+        </button>
       </div>
-      {busyState && <p class={busyState.endsWith("…") ? "muted thinking" : "err"} role="status">{busyState}</p>}
+      {job?.status === "generating" && <p class="muted thinking small" role="status">{t("podcast.generating")} You can close this panel; it will be saved here when ready.</p>}
+      {job?.status === "error" && job.error && <p class="err small" role="status">{job.error}</p>}
+      {episodes.length > 1 && (
+        <div class="row" style="gap:6px;flex-wrap:wrap;margin-bottom:8px">
+          {episodes.map((item, idx) => (
+            <button key={item.id || idx} type="button" class={`chip small ${ep?.id === item.id ? "on" : ""}`} onClick={() => { setSelectedId(item.id || null); setActiveTurn(null); setPausedAtTurn(null); }}>
+              #{episodes.length - idx} · {item.title.slice(0, 22)}
+            </button>
+          ))}
+        </div>
+      )}
       {ep && (
         <div class="pod-player" style="border:1px solid var(--line);border-radius:14px;padding:14px;margin-top:8px;background:color-mix(in srgb, var(--ink) 3%, var(--paper))">
-          <div style="margin-bottom:10px">
-            <b style="display:block;font-size:15px">{ep.title}</b>
-            <span class="muted small">~{estMin} min · {ep.turns.length} segments · {ep.style === "duo" ? "Alex & Maya" : "Solo"}</span>
+          <div class="row" style="justify-content:space-between;align-items:flex-start;margin-bottom:10px;gap:8px">
+            <div>
+              <b style="display:block;font-size:15px">{ep.title}</b>
+              <span class="muted small">{durLabel} · {ep.turns.length} segments · {ep.style === "duo" ? "Leo & Sol" : "Solo"}</span>
+            </div>
+            {ep.id && <button type="button" class="link danger small" onClick={() => void removeEpisode(ep.id!)}>{t("marks.remove")}</button>}
           </div>
           <div style="height:4px;background:var(--line);border-radius:99px;overflow:hidden;margin-bottom:10px">
             <div style={`height:100%;background:var(--accent);width:${Math.round(((curIdx + (activeTurn !== null ? 1 : 0)) / Math.max(1, ep.turns.length)) * 100)}%;transition:width .2s`} />

@@ -4,7 +4,45 @@
 // low-latency VAD recording for real-time voice conversations with a book.
 import { encodeWav } from "../core/wav";
 import { rankVoices } from "../core/speech";
-import { isNativeTts, nativeTtsProgress, speakNativeTts, getStudioVoice } from "../models/native-tts";
+import { isNativeTts, initNativeTts, nativeTtsProgress, speakNativeTts, getStudioVoice } from "../models/native-tts";
+
+interface NativeMediaBridge { update(title: string, chapter: string, playing: boolean): void; stop(): void }
+const androidMedia = (): NativeMediaBridge | undefined =>
+  typeof window !== "undefined" ? (window as unknown as { VicariaMedia?: NativeMediaBridge }).VicariaMedia : undefined;
+
+// Shared background-audio session helper used by Lessons, Summaries, and Book Podcasts so Android
+// MediaPlaybackService + browser MediaSession keep audio alive when switching apps or locking screen.
+export function updateBackgroundMedia(
+  meta: { title: string; subtitle: string; playing: boolean } | null,
+  handlers?: { onPlay?: () => void; onPause?: () => void; onStop?: () => void },
+): void {
+  const bridge = androidMedia();
+  if (!meta) {
+    try { bridge?.stop(); } catch { /* ignore */ }
+    if (typeof navigator !== "undefined" && "mediaSession" in navigator) {
+      try { navigator.mediaSession.playbackState = "none"; } catch { /* ignore */ }
+    }
+    return;
+  }
+  try { bridge?.update(meta.title, meta.subtitle, meta.playing); } catch { /* ignore */ }
+  if (typeof window !== "undefined" && handlers) {
+    (window as unknown as { __vicMediaAction?: (cmd: string) => void }).__vicMediaAction = (cmd: string) => {
+      if (cmd === "pause") handlers.onPause?.();
+      else if (cmd === "play") handlers.onPlay?.();
+      else if (cmd === "toggle") (meta.playing ? handlers.onPause : handlers.onPlay)?.();
+      else if (cmd === "stop") handlers.onStop?.();
+    };
+  }
+  if (typeof navigator !== "undefined" && "mediaSession" in navigator) {
+    try {
+      navigator.mediaSession.metadata = new MediaMetadata({ title: meta.title, artist: meta.subtitle || "Vicaria" });
+      navigator.mediaSession.playbackState = meta.playing ? "playing" : "paused";
+      if (handlers?.onPlay) navigator.mediaSession.setActionHandler("play", handlers.onPlay);
+      if (handlers?.onPause) navigator.mediaSession.setActionHandler("pause", handlers.onPause);
+      if (handlers?.onStop) navigator.mediaSession.setActionHandler("stop", handlers.onStop);
+    } catch { /* ignore */ }
+  }
+}
 
 // Convert markdown / LaTeX / diagram answers into clean spoken prose.
 export function proseForSpeech(md: string): string {
@@ -43,7 +81,7 @@ export function segmentsForSpeech(md: string): SpeechSegment[] {
     const sents = prose.match(/[^.!?…]+(?:[.!?…]+["”’)]*|$)/g)?.map(s => s.trim()).filter(s => s.length >= 2) || [prose];
     sents.forEach((s, idx) => {
       const isLastInBlock = idx === sents.length - 1;
-      const pauseAfterMs = isHeading ? 580 : isLastInBlock ? 440 : 160;
+      const pauseAfterMs = isHeading ? 480 : isLastInBlock ? 340 : 140;
       out.push({ text: s, pauseAfterMs });
     });
   }
@@ -150,6 +188,8 @@ export interface SpeakPlaybackState {
   index: number;
   total: number;
   rate: number;
+  sourceId: string;
+  error: string;
 }
 
 let activeToken = 0;
@@ -158,8 +198,14 @@ let paused = false;
 let curSegments: SpeechSegment[] = [];
 let curIndex = 0;
 let curLang = "en";
+let curSourceId = "";
+let curTitle = "Vicaria";
+let curError = "";
 let audioEl: HTMLAudioElement | null = null;
 let activeUrl: string | null = null;
+let webAudioCtx: AudioContext | null = null;
+let webAudioSrc: AudioBufferSourceNode | null = null;
+const prefetchCache = new Map<number, Promise<{ pcm: Float32Array; sampleRate: number } | null>>();
 const subs = new Set<() => void>();
 const notify = () => { for (const s of subs) s(); };
 
@@ -170,6 +216,8 @@ export const getSpeakState = (): SpeakPlaybackState => ({
   index: curIndex,
   total: curSegments.length,
   rate: getSpeakRate(),
+  sourceId: curSourceId,
+  error: curError,
 });
 export function onSpeakChange(f: () => void) { subs.add(f); return () => subs.delete(f); }
 
@@ -178,6 +226,11 @@ function haltAudio() {
     audioEl.onended = null;
     audioEl.onerror = null;
     try { audioEl.pause(); } catch { /* ignore */ }
+  }
+  if (webAudioSrc) {
+    webAudioSrc.onended = null;
+    try { webAudioSrc.stop(); } catch { /* ignore */ }
+    webAudioSrc = null;
   }
   if (activeUrl) { URL.revokeObjectURL(activeUrl); activeUrl = null; }
   if (typeof speechSynthesis !== "undefined") {
@@ -191,7 +244,11 @@ export function stopSpeaking(): void {
   paused = false;
   curSegments = [];
   curIndex = 0;
+  curSourceId = "";
+  curError = "";
+  prefetchCache.clear();
   haltAudio();
+  updateBackgroundMedia(null);
   notify();
 }
 
@@ -200,18 +257,110 @@ export function pauseSpeaking(): void {
   activeToken++;
   paused = true;
   haltAudio();
+  updateBackgroundMedia({ title: curTitle, subtitle: `${curIndex + 1} / ${Math.max(1, curSegments.length)}`, playing: false }, {
+    onPlay: resumeSpeaking,
+    onPause: pauseSpeaking,
+    onStop: stopSpeaking,
+  });
   notify();
 }
 
+async function ensureStudioReady(): Promise<boolean> {
+  if (!isNativeTts()) return false;
+  if (nativeTtsProgress().status === "idle") {
+    await initNativeTts().catch(() => {});
+  }
+  return nativeTtsProgress().status === "done";
+}
+
+function prefetchStudio(idx: number, lang: string): Promise<{ pcm: Float32Array; sampleRate: number } | null> {
+  if (prefetchCache.has(idx)) return prefetchCache.get(idx)!;
+  const seg = curSegments[idx];
+  if (!seg) return Promise.resolve(null);
+  const baseLang = (lang || "en").toLowerCase().slice(0, 2);
+  const p = speakNativeTts(seg.text, baseLang, getRate(), getStudioVoice())
+    .then(r => (r.pcm.length ? r : null))
+    .catch(() => null);
+  prefetchCache.set(idx, p);
+  return p;
+}
+
+async function playPcm(pcm: Float32Array, sampleRate: number, myToken: number): Promise<void> {
+  if (myToken !== activeToken || !pcm.length) return;
+  const maxMs = Math.max(8000, Math.round((pcm.length / Math.max(8000, sampleRate)) * 1000) + 6000);
+  const played = await new Promise<boolean>(resolve => {
+    if (myToken !== activeToken) { resolve(true); return; }
+    if (!audioEl) {
+      audioEl = new Audio();
+      audioEl.preload = "auto";
+      audioEl.setAttribute("playsinline", "true");
+    }
+    const url = URL.createObjectURL(encodeWav(pcm, sampleRate));
+    if (activeUrl) URL.revokeObjectURL(activeUrl);
+    activeUrl = url;
+    let settled = false;
+    const done = (ok: boolean) => { if (!settled) { settled = true; clearTimeout(timer); resolve(ok); } };
+    const timer = window.setTimeout(() => done(true), maxMs);
+    audioEl.src = url;
+    audioEl.onended = () => done(true);
+    audioEl.onerror = () => done(false);
+    audioEl.play().catch(() => done(false));
+  });
+  if (played || myToken !== activeToken) return;
+  // Fallback to WebAudio AudioContext if HTMLAudioElement is blocked
+  try {
+    webAudioCtx ??= new AudioContext();
+    if (webAudioCtx.state === "suspended") await webAudioCtx.resume();
+    const buf = webAudioCtx.createBuffer(1, pcm.length, sampleRate);
+    buf.copyToChannel(pcm as Float32Array<ArrayBuffer>, 0);
+    await new Promise<void>(resolve => {
+      if (myToken !== activeToken) { resolve(); return; }
+      const src = webAudioCtx!.createBufferSource();
+      webAudioSrc = src;
+      src.buffer = buf;
+      src.connect(webAudioCtx!.destination);
+      src.onended = () => { if (webAudioSrc === src) webAudioSrc = null; resolve(); };
+      src.start();
+    });
+  } catch { /* ignore */ }
+}
+
 async function runSegmentsFrom(startIdx: number, lang: string, my: number): Promise<void> {
+  const studio = await ensureStudioReady();
+  if (my !== activeToken) return;
+  if (!studio && typeof speechSynthesis === "undefined") {
+    curError = "Download Studio Voices in Settings > On-Device Models to listen on this device.";
+    speaking = false;
+    paused = false;
+    updateBackgroundMedia(null);
+    notify();
+    return;
+  }
+
   for (let i = startIdx; i < curSegments.length; i++) {
     if (my !== activeToken) return;
     curIndex = i;
+    updateBackgroundMedia({ title: curTitle, subtitle: `${i + 1} / ${curSegments.length}`, playing: true }, {
+      onPlay: resumeSpeaking,
+      onPause: pauseSpeaking,
+      onStop: stopSpeaking,
+    });
     notify();
     const seg = curSegments[i];
-    await playOneSentence(seg.text, lang, my);
+    if (studio) {
+      // Prefetch next 2 segments so transitions are smooth and never stall
+      const curP = prefetchStudio(i, lang);
+      if (i + 1 < curSegments.length) void prefetchStudio(i + 1, lang);
+      if (i + 2 < curSegments.length) void prefetchStudio(i + 2, lang);
+      prefetchCache.delete(i - 1);
+      const res = await curP;
+      if (my !== activeToken) return;
+      if (res) await playPcm(res.pcm, res.sampleRate, my);
+    } else {
+      await playOneSentence(seg.text, lang, my);
+    }
     if (my !== activeToken) return;
-    if (seg.pauseAfterMs > 0) {
+    if (seg.pauseAfterMs > 0 && i < curSegments.length - 1) {
       const scaled = Math.round(seg.pauseAfterMs / Math.max(0.75, Math.min(1.5, getSpeakRate())));
       await new Promise(r => setTimeout(r, scaled));
     }
@@ -220,6 +369,8 @@ async function runSegmentsFrom(startIdx: number, lang: string, my: number): Prom
     speaking = false;
     paused = false;
     curIndex = 0;
+    prefetchCache.clear();
+    updateBackgroundMedia(null);
     notify();
   }
 }
@@ -227,6 +378,7 @@ async function runSegmentsFrom(startIdx: number, lang: string, my: number): Prom
 export function resumeSpeaking(): void {
   if (!speaking || !paused || !curSegments.length) return;
   paused = false;
+  curError = "";
   const my = ++activeToken;
   notify();
   void runSegmentsFrom(curIndex, curLang, my);
@@ -347,8 +499,9 @@ export function createSpeechStream(lang: string): SpeechQueue {
   };
 }
 
-// Speak a completed markdown text block (reply, chapter card, or Wiser lesson) with natural pauses and pause/resume.
-export function speakMarkdown(md: string, lang: string): Promise<void> {
+// Speak a completed markdown text block (reply, chapter card, or Wiser lesson) with natural pauses,
+// Studio Voice prefetching, Android background playback, and pause/resume.
+export function speakMarkdown(md: string, lang: string, opts?: { title?: string; sourceId?: string }): Promise<void> {
   stopSpeaking();
   const segs = segmentsForSpeech(md);
   if (!segs.length) return Promise.resolve();
@@ -358,6 +511,10 @@ export function speakMarkdown(md: string, lang: string): Promise<void> {
   curSegments = segs;
   curIndex = 0;
   curLang = lang || "en";
+  curTitle = (opts?.title || "Vicaria").slice(0, 120);
+  curSourceId = opts?.sourceId || "";
+  curError = "";
+  prefetchCache.clear();
   notify();
   return runSegmentsFrom(0, curLang, my);
 }

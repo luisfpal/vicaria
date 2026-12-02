@@ -110,3 +110,33 @@ describe("mental model lattice", () => {
     expect(lat.edges.some(e => e.from === "b1" && e.to === "b3" && e.relation === "applies" && e.status === "accepted")).toBe(true);
   });
 });
+
+describe("connection density", () => {
+  const mk = (n: number) => ideaBooks(Array.from({ length: n }, (_, i) => lb(`b${i}`, i % 2 ? "Meditations on Stoic virtue" : "Startup founder leverage", `Author ${i % 5}`)), {});
+  it("never changes the nodes or clusters, and thins edges monotonically at 10, 100 and 1,000 books", () => {
+    for (const n of [10, 100, 1000]) {
+      const bs = mk(n);
+      const all = latticeGraphOf(bs), strong = latticeGraphOf(bs, [], "strong"), core = latticeGraphOf(bs, [], "core");
+      expect(strong.nodes).toEqual(all.nodes); expect(core.nodes).toEqual(all.nodes);
+      expect(strong.clusters).toEqual(all.clusters);
+      expect(strong.edges.length).toBeLessThanOrEqual(all.edges.length);
+      expect(core.edges.length).toBeLessThanOrEqual(strong.edges.length);
+      const g = graphOf(synth(n)), gs = graphOf(synth(n), "strong"), gc = graphOf(synth(n), "core");
+      expect(gs.cluster).toEqual(g.cluster); expect(gc.ids).toEqual(g.ids);
+      expect(gs.edges.length).toBeLessThanOrEqual(g.edges.length); expect(gc.edges.length).toBeLessThanOrEqual(gs.edges.length);
+    }
+  });
+  it("keeps verified links in Core and drops unverified ones", () => {
+    const bs = mk(4);
+    const links: SemanticLink[] = [
+      { id: "b0:b1:supports", from: "b0", to: "b1", relation: "supports", reason: "x", source: "user", status: "accepted" },
+      { id: "b2:b3:applies", from: "b2", to: "b3", relation: "applies", reason: "y", source: "ai", status: "suggested" },
+    ];
+    const core = latticeGraphOf(bs, links, "core"), strong = latticeGraphOf(bs, links, "strong");
+    expect(core.edges.filter(e => e.relation).map(e => e.relation)).toEqual(["supports"]);
+    expect(strong.edges.filter(e => e.relation).length).toBe(2);
+  });
+  it("a single book still yields one node", () => {
+    expect(latticeGraphOf(mk(1), [], "core").nodes.filter(n => n.kind === "book")).toHaveLength(1);
+  });
+});

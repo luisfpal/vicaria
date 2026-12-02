@@ -19,10 +19,10 @@ import { t, tparts, lang, setLang, LANGS, type Lang } from "../core/i18n";
 const save = (blob: Blob, name: string) => { const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); };
 const mb = (n: number) => (n / 1e6).toFixed(n > 1e8 ? 0 : 1) + " MB";
 
-type SettingsSub = "skills" | "wiser" | "podcast" | "models" | "appearance" | null;
+type SettingsSub = "skills" | "wiser" | "models" | "appearance" | null;
 const hashSub = (): SettingsSub => {
   const h = location.hash.slice(1);
-  return h === "skills" || h === "wiser" || h === "podcast" || h === "models" || h === "appearance" ? h : null;
+  return h === "skills" || h === "wiser" || h === "models" || h === "appearance" ? h : null;
 };
 
 export function Settings() {
@@ -64,7 +64,6 @@ export function Settings() {
         </div>
         {sub === "skills" && <div class="setcard"><SkillsSettings /></div>}
         {sub === "wiser" && <div class="setcard"><WiserSettings /></div>}
-        {sub === "podcast" && <div class="setcard"><PodcastSettings /></div>}
         {sub === "models" && <div class="setcard"><OnDevice /></div>}
         {sub === "appearance" && (
           <div class="setcard">
@@ -107,10 +106,6 @@ export function Settings() {
           <span class="tx"><b>{t("wiser.set.heading")}</b><small class="muted">{t("settings.navWiserDesc")}</small></span>
           <span class="chev" aria-hidden="true">›</span>
         </button>
-        <button type="button" class="setnav-row" onClick={() => openSub("podcast")}>
-          <span class="tx"><b>{t("settings.podcastHeading")}</b><small class="muted">{t("settings.podcastDesc")}</small></span>
-          <span class="chev" aria-hidden="true">›</span>
-        </button>
         <button type="button" class="setnav-row" onClick={() => openSub("models")}>
           <span class="tx"><b>{t("settings.onDeviceHeading")}</b><small class="muted">{t("settings.navModelsDesc")}</small></span>
           <span class="chev" aria-hidden="true">›</span>
@@ -133,8 +128,8 @@ export function Settings() {
           <button class="btn ghost" onClick={async () => save(await books.call<Blob>("markdown", [fullLabels()]), `vicaria-highlights-${day}.zip`)}>{t("settings.exportMarks")}</button>
         </div>
         <Previous />
-        <Removed />
       </div>
+      <Removed />
       <div class="setcard">
         <h2>{t("settings.aboutHeading")}</h2>
         <p class="muted">{t("settings.about", { version: VERSION })}</p>
@@ -170,13 +165,13 @@ function Removed() {
   useEffect(() => { books.call<Trashed[]>("trashList").then(setL).catch(() => {}); }, [tick]);
   if (!l.length) return null;
   const left = (item: Trashed) => Math.max(1, 30 - Math.floor((Date.now() - item.at) / 86400_000));
-  return <>
-    <h2>{t("settings.recentlyRemoved")}</h2>
+  return <details class="setcard" id="deleted-books">
+    <summary><b>{t("settings.recentlyRemoved")}</b> <span class="muted">{t("settings.deletedCount", { n: l.length })}</span></summary>
     <p class="muted">{t("settings.removedBody")}</p>
     <ul class="manage">{l.map(item => <li key={item.id}><span><b>{item.title}</b> <span class="muted">{item.author} · {t("settings.daysLeft", { n: left(item) })}</span></span>
       <span class="row"><button class="link" onClick={async () => { const r = await books.call<{ books: LibraryBook[] }>("restoreBook", [item.id]); setLibrary(r.books); removedTick.set(removedTick.get() + 1); toast(t("settings.bookBack", { title: item.title })); }}>{t("settings.restore")}</button>
       <button class="link danger" onClick={async () => { setL(await books.call<Trashed[]>("deleteForever", [item.id])); }}>{t("settings.deleteNow")}</button></span></li>)}</ul>
-  </>;
+  </details>;
 }
 
 interface Report { at: number; books: { old: string; title: string }[]; failed: { old: string; reason: string }[]; highlights: { total: number; placed: number; missed: { book: string; quote: string }[] } }
@@ -440,47 +435,6 @@ function SkillsSettings() {
           <button type="button" class="link" onClick={() => setList(resetExampleSkills(lang))}>{t("skills.restoreExamples")}</button>
         </div>
       </form>
-    </div>
-  );
-}
-
-function PodcastSettings() {
-  const read = () => {
-    try {
-      const r = JSON.parse(localStorage.getItem("vic:pod:prefs") || "{}") as { style?: string; tone?: string; duration?: string };
-      return {
-        style: (r.style === "duo" ? "duo" : "solo") as "solo" | "duo",
-        tone: (r.tone === "conversational" || r.tone === "narrative" ? r.tone : "analytical") as "analytical" | "conversational" | "narrative",
-        duration: (r.duration === "short" || r.duration === "long" ? r.duration : "medium") as "short" | "medium" | "long",
-      };
-    } catch { return { style: "solo" as const, tone: "analytical" as const, duration: "medium" as const }; }
-  };
-  const [p, setP] = useState(read);
-  const save = (next: typeof p) => {
-    setP(next);
-    try { localStorage.setItem("vic:pod:prefs", JSON.stringify(next)); } catch { /* ignore */ }
-  };
-  return (
-    <div>
-      <h2>{t("settings.podcastHeading")}</h2>
-      <p class="muted small">{t("settings.podcastDesc")}</p>
-      <p class="small" style="margin:12px 0 6px"><b>Format</b></p>
-      <div class="row" style="gap:6px;flex-wrap:wrap">
-        <button type="button" class={`chip small ${p.style === "solo" ? "on" : ""}`} onClick={() => save({ ...p, style: "solo" })}>{t("podcast.styleSolo")}</button>
-        <button type="button" class={`chip small ${p.style === "duo" ? "on" : ""}`} onClick={() => save({ ...p, style: "duo" })}>{t("podcast.styleDuo")}</button>
-      </div>
-      <p class="small" style="margin:12px 0 6px"><b>Duration</b></p>
-      <div class="row" style="gap:6px;flex-wrap:wrap">
-        <button type="button" class={`chip small ${p.duration === "short" ? "on" : ""}`} onClick={() => save({ ...p, duration: "short" })}>~3 min</button>
-        <button type="button" class={`chip small ${p.duration === "medium" ? "on" : ""}`} onClick={() => save({ ...p, duration: "medium" })}>~6 min</button>
-        <button type="button" class={`chip small ${p.duration === "long" ? "on" : ""}`} onClick={() => save({ ...p, duration: "long" })}>~12 min</button>
-      </div>
-      <p class="small" style="margin:12px 0 6px"><b>Tone</b></p>
-      <div class="row" style="gap:6px;flex-wrap:wrap">
-        <button type="button" class={`chip small ${p.tone === "analytical" ? "on" : ""}`} onClick={() => save({ ...p, tone: "analytical" })}>{t("podcast.toneAnalytical")}</button>
-        <button type="button" class={`chip small ${p.tone === "conversational" ? "on" : ""}`} onClick={() => save({ ...p, tone: "conversational" })}>{t("podcast.toneConversational")}</button>
-        <button type="button" class={`chip small ${p.tone === "narrative" ? "on" : ""}`} onClick={() => save({ ...p, tone: "narrative" })}>{t("podcast.toneNarrative")}</button>
-      </div>
     </div>
   );
 }

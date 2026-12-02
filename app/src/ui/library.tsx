@@ -61,6 +61,12 @@ async function exportAnnotatedBook(b: LibraryBook) {
   }
 }
 
+type TypeFilter = "all" | "book" | "pdf" | "article";
+const kindOf = (b: LibraryBook) => b.kind ?? (b.format === "pdf" ? "pdf" : "book");
+const typeOf = (b: LibraryBook): Exclude<TypeFilter, "all"> => { const k = kindOf(b); return k === "book" ? "book" : k === "pdf" ? "pdf" : "article"; };
+const KIND_LABEL: Record<string, string> = { pdf: "PDF", article: "Article", video: "Video", podcast: "Podcast", post: "Post" };
+const TYPE_LABEL: Record<Exclude<TypeFilter, "all">, string> = { book: "Books", article: "Articles", pdf: "PDFs" };
+
 export function Library() {
   const [Card, setCard] = useState<FunctionComponent | null>(null);
   useEffect(() => {
@@ -73,6 +79,7 @@ export function Library() {
   const [q, setQ] = useState("");
   const [sort, setSort] = useState<"recent" | "title" | "author" | "added">((localStorage.getItem("vic:sort") as never) || "recent");
   const [shelves, setShelves] = useState<ShelfState>(loadShelves);
+  const [typeFilter, setTypeFilter] = useState<TypeFilter>("all");
   const [activeShelf, setActiveShelf] = useState<string>("");
   const [addingShelf, setAddingShelf] = useState(false);
   const [newShelf, setNewShelf] = useState("");
@@ -103,10 +110,13 @@ export function Library() {
   const list = useMemo(() => {
     const f = fold(q.trim());
     let xs = activeShelf ? bs.filter(b => (shelves.map[b.id] || []).includes(activeShelf)) : bs.slice();
+    if (typeFilter !== "all") xs = xs.filter(b => typeOf(b) === typeFilter);
     if (f) xs = xs.filter(b => fold(b.title + " " + b.author).includes(f));
     const key = { recent: (b: typeof bs[0]) => -(opened[b.id] || b.addedAt), title: (b: typeof bs[0]) => fold(b.title).replace(/^(the|a|an) /, ""), author: (b: typeof bs[0]) => fold(b.author.split(" ").pop() || ""), added: (b: typeof bs[0]) => -b.addedAt }[sort];
     return xs.sort((a, b) => { const x = key(a), y = key(b); return x < y ? -1 : x > y ? 1 : 0; });
-  }, [bs, q, sort, opened, activeShelf, shelves]);
+  }, [bs, q, sort, opened, activeShelf, shelves, typeFilter]);
+  const typeCount = useMemo(() => { const c = { book: 0, article: 0, pdf: 0 }; for (const b of bs) c[typeOf(b)]++; return c; }, [bs]);
+  const mixed = (Object.values(typeCount).filter(n => n > 0).length) > 1;
   useEffect(() => { mark("vic:library"); }, []);
 
   return (
@@ -126,7 +136,7 @@ export function Library() {
         </a>
       </nav>
       <div class="lib-tools">
-        {bs.length > 4 && <input type="search" placeholder={t("library.search", { n: bs.length })} aria-label={t("library.searchLabel")} value={q} onInput={e => setQ((e.target as HTMLInputElement).value)} />}
+        {bs.length > 4 && <input type="search" placeholder={mixed ? `Search ${bs.length} items` : t("library.search", { n: bs.length })} aria-label={t("library.searchLabel")} value={q} onInput={e => setQ((e.target as HTMLInputElement).value)} />}
         {bs.length > 1 && <select aria-label={t("library.sort")} value={sort} onChange={e => { const v = (e.target as HTMLSelectElement).value as typeof sort; setSort(v); localStorage.setItem("vic:sort", v); }}>
           <option value="recent">{t("library.sortRecent")}</option><option value="title">{t("library.sortTitle")}</option><option value="author">{t("library.sortAuthor")}</option><option value="added">{t("library.sortAdded")}</option>
         </select>}
@@ -152,6 +162,14 @@ export function Library() {
           )}
         </div>
       )}
+      {mixed && (
+        <div class="row shelf-bar" role="group" aria-label="Filter by type">
+          <button type="button" class={`chip small ${typeFilter === "all" ? "on" : ""}`} aria-pressed={typeFilter === "all"} onClick={() => setTypeFilter("all")}>All</button>
+          {(["book", "article", "pdf"] as const).filter(k => typeCount[k] > 0).map(k => (
+            <button key={k} type="button" class={`chip small ${typeFilter === k ? "on" : ""}`} aria-pressed={typeFilter === k} onClick={() => setTypeFilter(typeFilter === k ? "all" : k)}>{TYPE_LABEL[k]} ({typeCount[k]})</button>
+          ))}
+        </div>
+      )}
       <SetupCard />
       {Card && <Card />}
       {!bs.length ? (
@@ -169,7 +187,11 @@ export function Library() {
             <div class="book-card-wrap" key={b.id}>
               <a class="book-card" href={`${BASE}/book/${b.id}`} onPointerEnter={() => prefetchBook(b.id, b.start)} onPointerDown={() => prefetchBook(b.id, b.start)} onFocus={() => prefetchBook(b.id, b.start)} onClick={e => { e.preventDefault(); prefetchBook(b.id, b.start); go(`/book/${b.id}`); }}>
                 <Cover id={b.id} cover={b.cover} title={b.title} author={b.author} />
-                <span class="t">{b.title}</span><span class="a">{b.author}</span>
+                <span class="t">{b.title}</span>
+                <span class="a">
+                  {kindOf(b) !== "book" && <span class="kind-badge" style="display:inline-block;margin-right:5px;padding:0 5px;border-radius:4px;font-size:10px;font-weight:600;line-height:1.5;vertical-align:1px;background:var(--surface);color:var(--ink);border:1px solid var(--line)">{KIND_LABEL[kindOf(b)] || kindOf(b)}</span>}
+                  {b.author}
+                </span>
                 {shown(prog[b.id]) > 0 && <span class="prog" role="img" aria-label={t("library.progress", { n: Math.round(shown(prog[b.id]) * 100) })}><i style={{ width: `${shown(prog[b.id]) * 100}%` }} /></span>}
               </a>
               <button type="button" class="card-more" aria-label={t("library.bookActions", { title: b.title })} onClick={e => { e.stopPropagation(); setMenuBook(b); }}>⋯</button>

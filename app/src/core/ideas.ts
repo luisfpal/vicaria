@@ -115,7 +115,21 @@ const BIG_GROUP = 400; // a tag or author shared by this many books says nothing
 // Books are nodes. Two books are joined when they share a tag or an author; the weight is how many things they
 // share. Books with a tag in common are ordered by id and each joins the next RING of them, so a tag on 500 books
 // makes 1,000 edges, not 125,000.
-export function graphOf(bs: IdeaBook[]): GraphData {
+// How many connections the Graph draws. Only the drawing is thinned: clusters and stored links keep every relationship.
+// strong: pairs that share 2+ things, mental models on 3+ books, every typed link.
+// core: pairs that share 3+ things, mental models on 5+ books from 3+ different authors or kinds, verified links only.
+export type Density = "all" | "strong" | "core";
+export const DENSITIES: Density[] = ["all", "strong", "core"];
+const modelKept = (d: Density, ids: string[], byId: Map<string, IdeaBook>) => {
+  if (d === "all") return true;
+  if (ids.length < (d === "strong" ? 3 : 5)) return false;
+  if (d === "strong") return true;
+  const src = new Set<string>();
+  for (const id of ids) { const b = byId.get(id); if (b) src.add(b.author ? fold(b.author) : b.kind); }
+  return src.size >= 3;
+};
+
+export function graphOf(bs: IdeaBook[], density: Density = "all"): GraphData {
   const ids = bs.map(b => b.id);
   const byThing = new Map<string, number[]>();
   const add = (k: string, i: number) => { const l = byThing.get(k); if (l) l.push(i); else byThing.set(k, [i]); };
@@ -127,8 +141,10 @@ export function graphOf(bs: IdeaBook[]): GraphData {
     l.sort((x, y) => x - y);
     for (let i = 0; i < l.length; i++) for (let j = 1; j <= RING && i + j < l.length; j++) { const k = l[i] * N + l[i + j]; w.set(k, (w.get(k) ?? 0) + 1); }
   }
-  const edges: [number, number, number][] = [...w].sort((x, y) => x[0] - y[0]).map(([k, v]) => [Math.floor(k / N), k % N, v]);
-  const cluster = communities(N, edges);
+  const all: [number, number, number][] = [...w].sort((x, y) => x[0] - y[0]).map(([k, v]) => [Math.floor(k / N), k % N, v]);
+  const cluster = communities(N, all);
+  const min = density === "core" ? 3 : density === "strong" ? 2 : 1;
+  const edges = min === 1 ? all : all.filter(e => e[2] >= min);
   // name each cluster by the tag most of its books carry
   const sizes = new Map<number, number>(), tagN = new Map<number, Map<string, number>>();
   cluster.forEach((c, i) => {
@@ -248,7 +264,7 @@ export function extractBookModels(b: IdeaBook): string[] {
 }
 
 // Build a hybrid Mental Model Lattice: book nodes + mental-model concept nodes + typed semantic links.
-export function latticeGraphOf(bs: IdeaBook[], links: SemanticLink[] = []): LatticeData {
+export function latticeGraphOf(bs: IdeaBook[], links: SemanticLink[] = [], density: Density = "all"): LatticeData {
   const bookIds = new Set(bs.map(b => b.id));
   const modelToBooks = new Map<string, string[]>();
   const bookModels = new Map<string, string[]>();
@@ -275,6 +291,8 @@ export function latticeGraphOf(bs: IdeaBook[], links: SemanticLink[] = []): Latt
 
   const nodes: LatticeNode[] = [];
   const edges: LatticeEdge[] = [];
+  const byId = new Map(bs.map(b => [b.id, b]));
+  const kept = new Set(activeModels.filter(([, ids]) => modelKept(density, ids, byId)).map(([m]) => m));
 
   for (const [m, ids] of activeModels) {
     const ci = modelCluster.get(m)!;
@@ -302,7 +320,7 @@ export function latticeGraphOf(bs: IdeaBook[], links: SemanticLink[] = []): Latt
       bookId: b.id,
     });
     for (const m of ms) {
-      edges.push({ from: b.id, to: `m:${m}`, weight: 1, source: "auto" });
+      if (kept.has(m)) edges.push({ from: b.id, to: `m:${m}`, weight: 1, source: "auto" });
     }
   }
 
@@ -313,6 +331,7 @@ export function latticeGraphOf(bs: IdeaBook[], links: SemanticLink[] = []): Latt
     const key = `${l.from}:${l.to}:${l.relation}`;
     if (seen.has(key)) continue;
     seen.add(key);
+    if (density === "core" && l.status !== "accepted") continue;
     edges.push({
       from: l.from,
       to: l.to,
