@@ -25,11 +25,13 @@ for (const [label, viewport] of [["desktop", { width: 1280, height: 860 }], ["ph
   await p.locator(".card-more").first().click();
   await p.locator(".lookup-sheet button", { hasText: "Remove" }).click();
   await p.goto(`${BASE}/settings`);
-  await p.getByText("Recently removed").waitFor({ timeout: 5000 }).catch(() => fail(`${label}: Recently removed not shown`));
+  await p.locator("#deleted-books summary").waitFor({ timeout: 5000 }).catch(() => fail(`${label}: Deleted books section not shown`));
   if (SHOTS) await p.screenshot({ path: `${SHOTS}/shelf_${label}_removed.png`, fullPage: true });
   await p.goto(BASE + "/"); await p.waitForTimeout(400);
   if (await p.locator(`a.book-card[href$="${id}"]`).count()) fail(`${label}: removed book still on the shelf`);
-  await p.goto(`${BASE}/settings`); await p.getByRole("button", { name: "Restore" }).click();
+  await p.goto(`${BASE}/settings`);
+  await p.locator("#deleted-books summary").click();
+  await p.getByRole("button", { name: "Restore" }).click();
   await p.locator(".toast", { hasText: "is back" }).waitFor({ timeout: 8000 }).catch(() => fail(`${label}: restore failed`));
   await p.goto(`${BASE}/book/${id}`); await p.locator(".prose [data-b]").first().waitFor();
   if (!await waitDrawn(p, x => x.c === "blue", 5000)) fail(`${label}: highlight lost after restore`);
