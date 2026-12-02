@@ -151,9 +151,90 @@ class SectionWriter {
   noterefs: { noteEl: Element; label: string; block: number; id: string }[] = [];
   math = 0; imgs = 0; links = 0;
   private cur: string[] | null = null; // text of the block being written
+  private looseBlock = -1; // implicit <p data-b> for bare text / <br><br> runs outside any block
+  private suppressLoose = 0; // inside noteref label where cur is temporarily nulled
   constructor(private ctx: Ctx, private idx: number, private path: string, private hidden: Set<Element>) {}
 
-  write(nodes: AnyNode[], inMath = false) { for (const n of nodes) this.node(n, inMath); }
+  private openLoose() {
+    if (this.looseBlock >= 0 || this.cur) return;
+    const b = this.blocks.length;
+    this.blocks.push("");
+    this.cur = [];
+    this.looseBlock = b;
+    this.out.push(`<p data-b="${b}">`);
+  }
+
+  private closeLoose() {
+    if (this.looseBlock < 0) return;
+    this.out.push("</p>");
+    this.blocks[this.looseBlock] = this.cur!.join("").replace(/\s+/g, " ").trim();
+    this.cur = null;
+    this.looseBlock = -1;
+  }
+
+  write(nodes: AnyNode[], inMath = false) {
+    if (inMath || this.suppressLoose > 0 || (this.cur && this.looseBlock < 0)) {
+      for (const n of nodes) this.node(n, inMath);
+      return;
+    }
+    const hadLoose = this.looseBlock >= 0;
+    for (let idx = 0; idx < nodes.length; idx++) {
+      const n = nodes[idx];
+      if (n.type === "text") {
+        if (this.looseBlock >= 0) {
+          this.out.push(esc(n.data));
+          this.cur?.push(n.data);
+        } else if (n.data.trim().length > 0) {
+          this.openLoose();
+          this.out.push(esc(n.data));
+          this.cur?.push(n.data);
+        } else {
+          this.out.push(esc(n.data));
+        }
+        continue;
+      }
+      if (n.type === "cdata") { this.write(n.children, inMath); continue; }
+      if (!isEl(n)) continue;
+      const name = local(n.name);
+      if (DROP.has(name)) continue;
+      if (name === "br") {
+        // Two or more consecutive <br> tags (with optional whitespace) split loose text into separate <p data-b> blocks.
+        let j = idx + 1;
+        while (j < nodes.length && nodes[j].type === "text" && !(nodes[j] as { data: string }).data.trim()) j++;
+        const nextEl = nodes[j];
+        if (nextEl && isEl(nextEl) && local(nextEl.name) === "br") {
+          this.closeLoose();
+          idx = j;
+          while (idx + 1 < nodes.length) {
+            let k = idx + 1;
+            while (k < nodes.length && nodes[k].type === "text" && !(nodes[k] as { data: string }).data.trim()) k++;
+            const moreEl = nodes[k];
+            if (moreEl && isEl(moreEl) && local(moreEl.name) === "br") idx = k;
+            else break;
+          }
+          continue;
+        }
+        if (this.looseBlock >= 0) {
+          this.out.push("<br>");
+          this.cur?.push(" ");
+        } else {
+          this.out.push("<br>");
+        }
+        continue;
+      }
+      const isStructural = this.hidden.has(n) || BLOCK.has(name) || name === "svg" || name === "math" || name === "switch" || name === "img" || (!KEEP.has(name) && containsBlock(n));
+      if (isStructural) {
+        this.closeLoose();
+        this.node(n, inMath);
+        continue;
+      }
+      if (this.looseBlock < 0 && DomUtils.textContent(n).trim().length > 0) {
+        this.openLoose();
+      }
+      this.node(n, inMath);
+    }
+    if (!hadLoose) this.closeLoose();
+  }
 
   private node(n: AnyNode, inMath: boolean) {
     if (n.type === "text") { this.out.push(esc(n.data)); this.cur?.push(n.data); return; }
@@ -264,8 +345,8 @@ class SectionWriter {
         this.ctx.stats.noterefs++;
         this.noterefs.push({ noteEl: target!.el, label, block: this.blocks.length - (this.cur ? 1 : 0), id: noteId });
         attrs.push(`class="nref"`, `data-note="${escA(noteId)}"`, `href="#${escA(noteId)}"`, `role="doc-noteref"`);
-        const keep = this.cur; this.cur = null; // the label is not part of the sentence's text
-        this.out.push(`<a ${attrs.join(" ")}>`); this.write(n.children); this.out.push("</a>"); this.cur = keep; return;
+        const keep = this.cur; this.cur = null; this.suppressLoose++; // the label is not part of the sentence's text
+        this.out.push(`<a ${attrs.join(" ")}>`); this.write(n.children); this.out.push("</a>"); this.suppressLoose--; this.cur = keep; return;
       }
       if (/noteref/.test(et)) { this.ctx.stats.noterefs++; this.ctx.stats.unresolved.push(`${this.path}#${frag}`); }
       if (sec != null) {

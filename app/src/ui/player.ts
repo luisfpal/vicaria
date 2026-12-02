@@ -23,7 +23,7 @@ import {
 import { toast } from "./state";
 import { t } from "../core/i18n";
 
-export interface Utt { block: number; text: string; nodes: { node: Text; at: number }[]; start: number; end: number; heading?: boolean }
+export interface Utt { block: number; text: string; speech: string; nodes: { node: Text; at: number }[]; start: number; end: number; heading?: boolean }
 export interface ListenState { on: boolean; playing: boolean; engine: "system" | "neural" | "none"; rate: number; block: number; voice: string }
 type Meta = { bookId?: string; section?: number; title: string; author: string; chapter: string; lang: string; cover?: string };
 interface NativeMediaBridge { update(title: string, chapter: string, playing: boolean): void; stop(): void }
@@ -36,6 +36,12 @@ const emit = () => { for (const s of subs) s(); };
 export function onListen(f: () => void) { subs.add(f); return () => subs.delete(f); }
 
 const warmed = new Set<string>(); let broken = false;
+// One failed synthesis is not the end of the neural voice. It is given up only after several in a row, and a new
+// start() or a successful sentence clears the count.
+const MAX_FAILURES = 3;
+let failures = 0;
+const noteFailure = () => { if (++failures >= MAX_FAILURES) broken = true; };
+const noteSuccess = () => { failures = 0; broken = false; };
 let waitingForVoice = false; // the device could not speak: reading waits for the neural voice
 
 if (isNativeTts()) {
@@ -49,7 +55,7 @@ if (isNativeTts()) {
     listen.voice = getStudioVoice();
     if (nativeTtsProgress().status === "done" && !warmed.has("studio")) {
       warmed.add("studio");
-      void warmNativeTts().catch(() => { broken = true; });
+      void warmNativeTts().catch(noteFailure);
       if (listen.on && listen.engine !== "neural" && (listen.playing || waitingForVoice)) {
         waitingForVoice = false;
         void play(i);
@@ -62,12 +68,22 @@ if (isNativeTts()) {
   onProgress(() => {
     for (const l of Object.keys(VOICES)) if (progressOf(`voice-${l}`)?.status === "done" && !warmed.has(l)) {
       warmed.add(l);
-      void voiceWorker.call("warm", [l]).catch(() => { broken = true; });
+      void voiceWorker.call("warm", [l]).catch(noteFailure);
       // the neural voice is ready: it takes over now, from the start of the sentence being read
       if (listen.on && base(meta.lang) === l && (listen.engine !== "neural") && (listen.playing || waitingForVoice)) { waitingForVoice = false; void play(i); }
     }
     emit();
   });
+}
+
+// What the voice says for a piece of text: stray note numbers like [1] or [20] and runs of spaces are dropped, so the
+// voice never reads "bracket twenty". The on-screen text, and so every highlight range, is left as it is.
+export function speechText(text: string): string {
+  return text
+    .replace(/\[\s*\d{1,3}(?:\s*[,\u2013-]\s*\d{1,3})*\s*\]/g, " ")
+    .replace(/\s+/g, " ")
+    .replace(/\s+([,.;:!?])/g, "$1")
+    .trim();
 }
 
 // the readable text of each block from a starting block, skipping note numbers, split into sentences
@@ -82,7 +98,7 @@ export function utterances(el: HTMLElement, fromBlock: number, lang: string): Ut
       nodes.push({ node: n, at: text.length }); text += n.data;
     }
     const heading = /^H[1-6]$/.test(b.tagName);
-    for (const s of sentences(text, lang)) out.push({ block, text: s.text, nodes, start: s.start, end: s.end, heading });
+    for (const s of sentences(text, lang)) out.push({ block, text: s.text, speech: speechText(s.text), nodes, start: s.start, end: s.end, heading });
   }
   return out;
 }
@@ -105,7 +121,7 @@ function systemVoice(lang: string): SpeechSynthesisVoice | null { const s = synt
 
 let list: Utt[] = [], i = 0, meta: Meta = { title: "", author: "", chapter: "", lang: "en" };
 let onEnd: (() => void) | null = null, token = 0, userScrolled = 0, pausedAt = 0, pauseTimer = 0;
-let audioEl: HTMLAudioElement | null = null, activeUrl: string | null = null;
+let audioEl: HTMLAudioElement | null = null, activeChunk: PcmChunk | null = null, watchdog = 0;
 let ctx: AudioContext | null = null, source: AudioBufferSourceNode | null = null;
 const ahead = new Map<number, Promise<PcmChunk | null>>();
 
@@ -143,10 +159,15 @@ if (typeof window !== "undefined") {
   };
 }
 
+// A chunk's blob URL is revoked only once nothing plays from it. The chunk on the speaker keeps its URL until the
+// next chunk replaces it; a chunk whose URL is gone plays from its samples through WebAudio instead.
+function release(c: PcmChunk | null | undefined) {
+  if (!c || c === activeChunk || !c.url) return;
+  try { URL.revokeObjectURL(c.url); } catch { /* already gone */ }
+  c.url = undefined;
+}
 function clearAhead() {
-  for (const p of ahead.values()) {
-    void p.then(c => { if (c?.url) URL.revokeObjectURL(c.url); });
-  }
+  for (const p of ahead.values()) void p.then(release);
   ahead.clear();
 }
 
@@ -174,47 +195,83 @@ function neuralChunk(k: number): Promise<PcmChunk | null> {
   let p = ahead.get(k);
   if (!p) {
     const u = list[k]; if (!u) return Promise.resolve(null);
-    const req = isNativeTts()
-      ? speakNativeTts(u.text, base(meta.lang), listen.rate, listen.voice)
-      : voiceWorker.call<{ pcm: Float32Array; sampleRate: number }>("speak", [base(meta.lang), u.text, listen.rate]);
-    p = req.then(r => {
+    if (!u.speech) return Promise.resolve(null);
+    const lang = base(meta.lang), rate = listen.rate, voice = listen.voice;
+    const run = () => isNativeTts()
+      ? speakNativeTts(u.speech, lang, rate, voice)
+      : voiceWorker.call<{ pcm: Float32Array; sampleRate: number }>("speak", [lang, u.speech, rate]);
+    // a transient error gets one more try before it counts as a failure
+    p = run().catch(() => run()).then(r => {
       if (!r.pcm.length) return null;
+      noteSuccess();
       const url = typeof URL !== "undefined" && typeof URL.createObjectURL === "function"
         ? URL.createObjectURL(encodeWav(r.pcm, r.sampleRate))
         : undefined;
       return { pcm: r.pcm, sampleRate: r.sampleRate, url };
-    }).catch(() => { broken = true; return null; });
+    }).catch(() => { noteFailure(); if (ahead.get(k) === p) ahead.delete(k); return null; });
     ahead.set(k, p);
   }
   return p;
 }
 
+// Plays one chunk and calls onDone once when it ends. A watchdog calls it anyway if the end event never arrives
+// (Android WebView drops it on screen lock or a fast track switch), so reading can never stall silently.
 async function playChunk(chunk: PcmChunk, my: number, onDone: () => void) {
+  let finished = false;
+  const finish = () => {
+    if (finished) return;
+    finished = true; clearTimeout(watchdog); watchdog = 0;
+    if (my === token) onDone();
+  };
+  const seconds = chunk.pcm.length / Math.max(1, chunk.sampleRate);
+  const arm = () => { clearTimeout(watchdog); watchdog = window.setTimeout(finish, Math.round(seconds * 1000) + 4000); };
   if (chunk.url) {
+    const el = getAudio();
     try {
-      const el = getAudio();
-      el.onended = null;
-      el.onerror = null;
-      if (activeUrl && activeUrl !== chunk.url) URL.revokeObjectURL(activeUrl);
-      activeUrl = chunk.url;
+      el.onended = null; el.onerror = null;
       el.src = chunk.url;
-      el.onended = () => { if (my === token) onDone(); };
-      el.onerror = () => { if (my === token) onDone(); };
-      await el.play();
+      const old = activeChunk; activeChunk = chunk; release(old);
+      el.onended = finish;
+      el.onerror = finish;
+      arm();
+      // a play() that never settles must not hang the reader: give it a few seconds, then use WebAudio
+      await Promise.race([el.play(), new Promise<never>((_, no) => setTimeout(() => no(new Error("play timeout")), 4000))]);
       return;
     } catch {
-      // Fallback to WebAudio if <audio> playback is blocked or unavailable in this environment
+      // <audio> is blocked or unavailable here: fall back to WebAudio below
+      el.onended = null; el.onerror = null;
+      try { el.pause(); } catch { /* ignore */ }
+      if (my !== token) return;
     }
   }
-  ctx ??= new AudioContext();
-  if (ctx.state === "suspended") await ctx.resume();
-  const b = ctx.createBuffer(1, chunk.pcm.length, chunk.sampleRate);
-  b.copyToChannel(chunk.pcm as Float32Array<ArrayBuffer>, 0);
-  source = ctx.createBufferSource();
-  source.buffer = b;
-  source.connect(ctx.destination);
-  source.onended = () => { if (my === token) onDone(); };
-  source.start();
+  try {
+    ctx ??= new AudioContext();
+    if (ctx.state === "suspended") await ctx.resume();
+    if (my !== token) return;
+    const b = ctx.createBuffer(1, chunk.pcm.length, chunk.sampleRate);
+    b.copyToChannel(chunk.pcm as Float32Array<ArrayBuffer>, 0);
+    source = ctx.createBufferSource();
+    source.buffer = b;
+    source.connect(ctx.destination);
+    source.onended = finish;
+    arm();
+    source.start();
+  } catch {
+    finish();
+  }
+}
+
+// The device voice reads one sentence. Returns false when this device has no speech engine at all.
+function speakSystem(u: Utt, my: number, next: () => void): boolean {
+  const s = synth(); if (!s) return false;
+  const ut = new SpeechSynthesisUtterance(u.speech); const v = systemVoice(meta.lang);
+  if (v) ut.voice = v; ut.lang = v?.lang || meta.lang; ut.rate = listen.rate;
+  ut.onend = next;
+  // a device that cannot speak (no voice for the language, speech blocked) stops here rather than racing through
+  // the book in silence; the neural voice, once downloaded, picks up from this sentence
+  ut.onerror = e => { if (my !== token || e.error === "interrupted" || e.error === "canceled") return; listen.playing = false; listen.engine = "none"; waitingForVoice = true; emit(); media(); };
+  s.speak(ut);
+  return true;
 }
 
 async function play(k: number) {
@@ -237,18 +294,23 @@ async function play(k: number) {
       void play(i + 1);
     }
   };
+  // nothing to say (only a note number, say): go straight on
+  if (!u.speech) { next(); return; }
   if (useNeural) {
     const chunk = await neuralChunk(k);
     const prefetch = isNativeTts() ? 3 : 2;
     for (let n = 1; n <= prefetch; n++) void neuralChunk(k + n);
     if (my !== token) return;
-    if (!chunk) { if (broken) void play(k); else next(); return; }
+    if (!chunk) {
+      // the voice gave up for good: this sentence is read again by the device voice. One failed sentence is read by
+      // the device voice too, rather than skipped.
+      if (broken) { void play(k); return; }
+      if (!speakSystem(u, my, next)) next();
+      return;
+    }
     await playChunk(chunk, my, next);
     const prev = ahead.get(k - 1);
-    if (prev) {
-      ahead.delete(k - 1);
-      void prev.then(c => { if (c?.url && c.url !== activeUrl) URL.revokeObjectURL(c.url); });
-    }
+    if (prev) { ahead.delete(k - 1); void prev.then(release); }
   } else {
     // the neural voice downloads in the background after the first listen, and takes over when it is ready
     const fetchNeural = () => {
@@ -259,14 +321,7 @@ async function play(k: number) {
       const id = neuralFor(meta.lang); if (id && !isWanted(id) && progressOf(id)?.status !== "done") void startModel(id);
     };
     // no speech engine at all (Android's WebView has none): wait for the neural voice, which picks up from this sentence
-    const s = synth(); if (!s) { listen.playing = false; listen.engine = "none"; waitingForVoice = true; emit(); media(); fetchNeural(); return; }
-    const ut = new SpeechSynthesisUtterance(u.text); const v = systemVoice(meta.lang);
-    if (v) ut.voice = v; ut.lang = v?.lang || meta.lang; ut.rate = listen.rate;
-    ut.onend = next;
-    // a device that cannot speak (no voice for the language, speech blocked) stops here rather than racing through
-    // the book in silence; the neural voice, once downloaded, picks up from this sentence
-    ut.onerror = e => { if (my !== token || e.error === "interrupted" || e.error === "canceled") return; listen.playing = false; listen.engine = "none"; waitingForVoice = true; emit(); media(); };
-    s.speak(ut);
+    if (!speakSystem(u, my, next)) { listen.playing = false; listen.engine = "none"; waitingForVoice = true; emit(); media(); fetchNeural(); return; }
     fetchNeural();
   }
 }
@@ -274,6 +329,8 @@ async function play(k: number) {
 function stopSound() {
   clearTimeout(pauseTimer);
   pauseTimer = 0;
+  clearTimeout(watchdog);
+  watchdog = 0;
   if (audioEl) {
     audioEl.onended = null;
     audioEl.onerror = null;
@@ -283,32 +340,53 @@ function stopSound() {
   synth()?.cancel();
 }
 
+// Where reading begins: the top of the chapter when the reader is at the top (or asks for block 0), otherwise the
+// first sentence at or after the block on screen. A block past the end falls back to the start, never to the middle.
+export function startIndex(full: Utt[], block: number, scrollY: number): number {
+  if (block <= 0 || scrollY < 40) return 0;
+  const k = full.findIndex(u => u.block >= block);
+  return k < 0 ? 0 : k;
+}
+
 // Start reading in an element from a block. If the reader was listening to this section before
 // and returns after being away, automatically rewind ~10 seconds so they reconnect seamlessly.
-export function start(el: HTMLElement, block: number, m: Meta, onSectionEnd: (() => void) | null) {
+// m.lang is the language of the text on screen: the target language while a chapter is translated.
+export async function start(el: HTMLElement, block: number, m: Meta, onSectionEnd: (() => void) | null): Promise<void> {
   meta = m; onEnd = onSectionEnd; clearAhead();
+  failures = 0; broken = false;
+  const my = ++token; stopSound();
   const full = utterances(el, 0, m.lang);
-  let startIdx = full.findIndex(u => u.block >= block);
-  if (startIdx < 0) startIdx = 0;
+  const y = typeof window !== "undefined" ? window.scrollY : 0;
+  let startIdx = startIndex(full, block, y);
 
   let rewound = false;
-  if (m.bookId && m.section !== undefined) {
+  if (m.bookId && m.section !== undefined && full.length) {
     const saved = loadListenMark(m.bookId);
     if (saved && saved.section === m.section && Math.abs(saved.block - block) <= 2) {
       const candidate = Math.min(saved.sentence, full.length - 1);
-      const awayMs = Date.now() - saved.updatedAt;
-      const r = computeSmartRewind(full, candidate, listen.rate, awayMs);
-      startIdx = r.index;
-      rewound = r.rewound;
+      // the mark counts only if it still points at the same block (a translated chapter splits sentences differently)
+      if (full[candidate]?.block === saved.block) {
+        const awayMs = Date.now() - saved.updatedAt;
+        const r = computeSmartRewind(full, candidate, listen.rate, awayMs);
+        startIdx = r.index;
+        rewound = r.rewound;
+      }
     }
   }
 
   list = full;
   listen.on = true;
+  emit();
+  // on the phone the Studio voice must know whether it is installed before the engine is chosen
+  if (isNativeTts() && nativeTtsProgress().status !== "done") {
+    try { await initNativeTts(); } catch { /* the device voice reads instead */ }
+    if (my !== token) return;
+    if (nativeTtsProgress().status === "done") warmed.add("studio");
+  }
   if (rewound) toast(t("listen.rewound"));
   if (neuralReady(m.lang)) {
-    if (isNativeTts()) void warmNativeTts().catch(() => {});
-    else void voiceWorker.call("warm", [base(m.lang)]).catch(() => {});
+    if (isNativeTts()) void warmNativeTts().catch(noteFailure);
+    else void voiceWorker.call("warm", [base(m.lang)]).catch(noteFailure);
   }
   void play(startIdx);
 }
@@ -316,6 +394,7 @@ export function start(el: HTMLElement, block: number, m: Meta, onSectionEnd: (()
 export function continueIn(el: HTMLElement, m: Meta, onSectionEnd: (() => void) | null) {
   if (!listen.on) return;
   meta = m; onEnd = onSectionEnd; clearAhead();
+  failures = 0; broken = false;
   list = utterances(el, 0, m.lang);
   void play(0);
 }
@@ -358,7 +437,7 @@ export function stop() {
   token++;
   stopSound();
   clearAhead();
-  if (activeUrl) { URL.revokeObjectURL(activeUrl); activeUrl = null; }
+  { const c = activeChunk; activeChunk = null; release(c); }
   show(undefined);
   list = [];
   listen.on = false;

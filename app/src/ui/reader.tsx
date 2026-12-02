@@ -230,7 +230,8 @@ export function Reader({ id }: { id: string }) {
     if (sec && s.section === sec.idx) { setSec({ ...sec }); return; }
     setSpot({ section: s.section, block: s.block });
   };
-  const currentBlock = () => { const el = prose.current; if (!el) return 0; for (const x of el.querySelectorAll<HTMLElement>("[data-b]")) if (x.getBoundingClientRect().bottom > 80) return +x.dataset.b!; return 0; };
+  // the first block on screen; at the very top of the page it is always 0, so Listen reads from the beginning
+  const currentBlock = () => { const el = prose.current; if (!el || scrollY < 40) return 0; for (const x of el.querySelectorAll<HTMLElement>("[data-b]")) if (x.getBoundingClientRect().bottom > 80) return +x.dataset.b!; return 0; };
   const goBack = () => { if (back.length) history.back(); };
   // Push a lightweight history entry when a reader drawer opens so hardware/browser Back closes the drawer first
   const panelRef = useRef<Panel>(null);
@@ -334,12 +335,27 @@ export function Reader({ id }: { id: string }) {
   // often without firing touchend on the article. Debouncing selectionchange keeps the dock smooth and reliable.
   useEffect(() => {
     let timer = 0;
+    const timers = new Set<number>();
     const onSel = () => {
       clearTimeout(timer);
       timer = window.setTimeout(syncSelection, 140);
     };
+    // Android shows its selection handles a moment after the finger lifts, and the WebView may fire neither
+    // touchend on the article nor a final selectionchange: look again shortly after every pointer release.
+    const onRelease = () => {
+      for (const ms of [40, 360]) {
+        const id = window.setTimeout(() => { timers.delete(id); syncSelection(); }, ms);
+        timers.add(id);
+      }
+    };
     document.addEventListener("selectionchange", onSel);
-    return () => { clearTimeout(timer); document.removeEventListener("selectionchange", onSel); };
+    for (const ev of ["touchend", "pointerup", "mouseup"]) document.addEventListener(ev, onRelease, { passive: true });
+    return () => {
+      clearTimeout(timer);
+      for (const id of timers) clearTimeout(id);
+      document.removeEventListener("selectionchange", onSel);
+      for (const ev of ["touchend", "pointerup", "mouseup"]) document.removeEventListener(ev, onRelease);
+    };
   }, [sec]);
 
   // Reset chapter translation overlay when switching sections; auto-load cached translation if user kept a language active.
@@ -378,7 +394,9 @@ export function Reader({ id }: { id: string }) {
 
   const translateChapterTo = async (code: string | null) => {
     setTrMenu(false);
-    if (!code) { setTrLang(null); setTrBlocks(null); return; }
+    // the text under the voice is about to change language, so reading stops and starts again on the new text
+    const stopReading = () => { if (Listen?.player.listen.on) Listen.player.stop(); };
+    if (!code) { stopReading(); setTrLang(null); setTrBlocks(null); return; }
     if (!sec || !h || trBusy) return;
     setTrBusy(true);
     try {
@@ -386,6 +404,7 @@ export function Reader({ id }: { id: string }) {
       setTargetLang(code);
       const langName = TRANSLATE_LANGS.find(l => l.code === code)?.name || code;
       const res = await trMod.translateSection(id, sec.idx, sec.blocks, code, langName, h.meta.title);
+      stopReading();
       setTrLang(code);
       setTrBlocks(res.blocks);
       toast(t("reader.translatedTo", { lang: langName }));
@@ -456,13 +475,15 @@ export function Reader({ id }: { id: string }) {
     return info?.[s]?.title || "";
   };
   const chapterOf = (s: number) => chapterAt(s, sec && s === sec.idx ? curBlock : 0);
-  const listenMeta = () => ({ bookId: id, section: sec?.idx ?? 0, title: h?.meta.title || "", author: h?.meta.author || "", chapter: sec ? chapterAt(sec.idx, curBlock) : "", lang: h?.meta.language || "en" });
+  // the language of the text on screen: the target language while a translated chapter is shown
+  const listenLang = () => (trBlocks && trLang ? trLang : h?.meta.language || "en");
+  const listenMeta = () => ({ bookId: id, section: sec?.idx ?? 0, title: h?.meta.title || "", author: h?.meta.author || "", chapter: sec ? chapterAt(sec.idx, curBlock) : "", lang: listenLang() });
   const listenEnd = () => { const nx = next; if (!nx) return null; return () => { listenNext.current = true; open({ section: nx.idx, block: 0 }, false); }; };
   const startListen = async () => {
     const m = Listen ?? await import("./listen"); setListen(() => m);
     const el = prose.current; if (!el) return;
     if (m.player.listen.on) { m.player.stop(); return; }
-    m.player.start(el, currentBlock(), listenMeta(), listenEnd());
+    void m.player.start(el, currentBlock(), listenMeta(), listenEnd());
   };
   const title = (s: { idx: number; title: string }) => h?.toc.find(x => x.section === s.idx)?.title || s.title || t("reader.part", { n: s.idx + 1 });
 
@@ -502,7 +523,7 @@ export function Reader({ id }: { id: string }) {
           {next && <button class="btn chapnav-next" onClick={() => open({ section: next.idx, block: 0 }, false)}><span class="chapnav-lbl">{title(next)}</span><span class="chapnav-ico" aria-hidden="true">→</span></button>}
         </nav>
       )}
-      {Listen && <Listen.ListenBar lang={h?.meta.language || "en"} />}
+      {Listen && <Listen.ListenBar lang={listenLang()} />}
       {back.length > 0 && <button class="backchip" dir="ltr" onClick={goBack}>← {t("reader.back")}</button>}
       {note && <NotePopover {...note} book={id} onClose={() => setNote(null)} onGo={() => open({ section: note.n.section, block: note.n.block, frag: note.n.id.replace(/^s\d+-/, ""), flash: true })} />}
       {trMenu && (

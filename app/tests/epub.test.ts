@@ -141,6 +141,19 @@ describe("author roles", () => {
     const { doc } = await parseEpub(withOpf(`<dc:creator id="a">Jane Writer</dc:creator>${role("a", "aut")}<dc:creator id="i">Ivy Drawer</dc:creator>${role("i", "ill")}`));
     expect(doc.meta.author).toBe("Jane Writer");
   });
+  it("wraps bare text and <br><br>-separated paragraphs in legacy EPUBs into data-b blocks", async () => {
+    const legacy = makeEpub(
+      { "essay.xhtml": `<h1>How to Do Great Work</h1><hr/>July 2023<br/><br/>The first step is to decide what to work on.<br/><br/><blockquote>The best lack all conviction.</blockquote><br/><br/>[21] Derived from Linus Pauling.` },
+      { title: "How to Do Great Work" },
+    );
+    const { doc } = await parseEpub(legacy);
+    const sec = doc.sections[0];
+    expect(sec.blocks.some(b => b.includes("July 2023"))).toBe(true);
+    expect(sec.blocks.some(b => b.includes("The first step is to decide"))).toBe(true);
+    expect(sec.blocks.some(b => b.includes("The best lack all conviction"))).toBe(true);
+    expect(sec.blocks.some(b => b.includes("Derived from Linus Pauling"))).toBe(true);
+    expect(sec.html).toMatch(/<p data-b="\d+">The first step is to decide/);
+  });
 });
 
 describe("fuzz", () => {

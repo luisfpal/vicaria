@@ -111,4 +111,29 @@ More episodes like this: HomeSearchYour Library`;
     await expect(fetchArticleEpub("https://www.youtube.com/watch?v=dQw4w9WgXcQ", never)).rejects.toThrow(/text articles and essays/);
     await expect(fetchArticleEpub("https://youtu.be/dQw4w9WgXcQ", never)).rejects.toThrow(/text articles and essays/);
   });
+
+  it("wraps <br><br>-delimited essays (Paul Graham style) into real <p data-b> blocks", () => {
+    const pgHtml = `<html><head><title>How to Do Great Work</title></head><body><table><tr><td><font size="2" face="verdana">
+July 2023<br><br>
+If you collected lists of techniques for doing great work in a lot of different fields, what would the intersection look like? I decided to find out by making it.<br><br>
+The first step is to decide what to work on. The work you choose needs to have three qualities: natural aptitude, deep interest, and scope.<br><br>
+<blockquote>The best lack all conviction, while the worst<br>Are full of passionate intensity.</blockquote><br><br>
+[21] Derived from Linus Pauling's advice to have many ideas.
+</font></td></tr></table></body></html>`;
+
+    const art = extractArticle(pgHtml, "https://paulgraham.com/greatwork.html");
+    expect(art.title).toBe("How to Do Great Work");
+    expect(art.bodyHtml).toContain("<p>July 2023</p>");
+    expect(art.bodyHtml).toContain("<p>If you collected lists of techniques");
+    expect(art.bodyHtml).toContain("<p>The first step is to decide what to work on.");
+    expect(art.bodyHtml).toContain("<blockquote>The best lack all conviction");
+    expect(art.bodyHtml).toContain("<p>[21] Derived from Linus Pauling");
+
+    const parsed = parseEpubSync(buildArticleEpub(art), "pg00112233445566", Date.now());
+    const blocks = parsed.doc.sections[0].blocks;
+    expect(blocks.some(b => b.includes("If you collected lists"))).toBe(true);
+    expect(blocks.some(b => b.includes("The first step is to decide"))).toBe(true);
+    expect(blocks.some(b => b.includes("The best lack all conviction"))).toBe(true);
+    expect(blocks.some(b => b.includes("Derived from Linus Pauling"))).toBe(true);
+  });
 });

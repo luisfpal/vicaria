@@ -78,10 +78,20 @@ function isNoise(el: Element): boolean {
   return false;
 }
 
+const BLOCK_TAGS = new Set([
+  "h1", "h2", "h3", "h4", "h5", "h6", "p", "blockquote", "ul", "ol", "li", "pre", "hr",
+]);
+
 function proseLength(el: Element): number {
   let len = 0;
+  let looseLen = 0;
   const walk = (nodes: AnyNode[]) => {
     for (const n of nodes) {
+      if (n.type === "text") {
+        const txt = n.data.replace(/\s+/g, " ").trim();
+        if (txt.length >= 40) looseLen += txt.length;
+        continue;
+      }
       if (!isEl(n) || isNoise(n)) continue;
       const t = n.name.toLowerCase();
       if (t === "p" || t === "blockquote" || t === "li") {
@@ -93,7 +103,7 @@ function proseLength(el: Element): number {
     }
   };
   walk(el.children);
-  return len;
+  return len >= 180 ? len : Math.max(len, looseLen);
 }
 
 function findMainContainer(root: AnyNode[]): Element | null {
@@ -131,12 +141,33 @@ function findMainContainer(root: AnyNode[]): Element | null {
 
 function serializeClean(nodes: AnyNode[]): string {
   const out: string[] = [];
+  let inlineBuf: string[] = [];
+  let blockDepth = 0;
+
+  const flushInline = () => {
+    if (!inlineBuf.length) return;
+    const raw = inlineBuf.join("");
+    inlineBuf = [];
+    // Split bare text runs separated by <br/><br/> (e.g. Paul Graham essays) into real <p> paragraphs.
+    const chunks = raw.split(/(?:<br\s*\/>\s*){2,}/gi);
+    for (const chunk of chunks) {
+      const cleaned = chunk.replace(/^(?:\s|<br\s*\/>)+|(?:\s|<br\s*\/>)+$/gi, "").trim();
+      const plain = cleaned.replace(/<[^>]+>/g, "").replace(/\s+/g, " ").trim();
+      if (plain) out.push(`<p>${cleaned}</p>`);
+    }
+  };
+
+  const push = (s: string) => {
+    if (blockDepth > 0) out.push(s);
+    else inlineBuf.push(s);
+  };
+
   const walk = (ns: AnyNode[]) => {
     for (const n of ns) {
       if (n.type === "text") {
         const t = n.data.replace(/\s+/g, " ");
-        if (t.trim()) out.push(esc(t));
-        else if (t.length) out.push(" ");
+        if (t.trim()) push(esc(t));
+        else if (t.length) push(" ");
         continue;
       }
       if (!isEl(n) || isNoise(n)) continue;
@@ -145,29 +176,45 @@ function serializeClean(nodes: AnyNode[]): string {
         walk(n.children);
         continue;
       }
-      if (tag === "br" || tag === "hr") {
-        out.push(`<${tag}/>`);
+      if (tag === "hr") {
+        if (blockDepth === 0) flushInline();
+        out.push("<hr/>");
+        continue;
+      }
+      if (tag === "br") {
+        push("<br/>");
         continue;
       }
       if (tag === "a") {
         const href = (n.attribs.href || "").trim();
         if (/^https?:\/\//i.test(href) && !/[\u0000-\u001f]/.test(href)) {
-          out.push(`<a href="${esc(href)}">`);
+          push(`<a href="${esc(href)}">`);
           walk(n.children);
-          out.push("</a>");
+          push("</a>");
         } else {
           walk(n.children);
         }
         continue;
       }
+      const isBlock = BLOCK_TAGS.has(tag);
+      if (isBlock && blockDepth === 0) flushInline();
       // Demote extra h1 inside article body to h2 so the article title stays the single h1
       const emit = tag === "h1" ? "h2" : tag;
-      out.push(`<${emit}>`);
-      walk(n.children);
-      out.push(`</${emit}>`);
+      if (isBlock) {
+        blockDepth++;
+        out.push(`<${emit}>`);
+        walk(n.children);
+        out.push(`</${emit}>`);
+        blockDepth--;
+      } else {
+        push(`<${emit}>`);
+        walk(n.children);
+        push(`</${emit}>`);
+      }
     }
   };
   walk(nodes);
+  flushInline();
   return out.join("").replace(/<(p|li|blockquote|h[2-6])>\s*<\/\1>/g, "").trim();
 }
 
