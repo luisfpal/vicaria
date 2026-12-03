@@ -553,7 +553,9 @@ fn synth_chunk(eng: &mut Engine, clean: &str, use_lang: &str, voice_key: &str, r
         *v = (-2.0 * u.ln()).sqrt() * (std::f32::consts::TAU * w).cos();
     }
 
-    let steps = 5usize;
+    // more denoising steps give smoother, more natural prosody (UTMOS rises from 5 to 8 steps); desktops have the
+    // headroom (RTF about 0.08 at 8 steps on an M-series CPU), phones keep 5 so speech stays ahead of playback
+    let steps = if cfg!(target_os = "android") { 5usize } else { 8usize };
     let lm_vec = vec![1.0f32; lat_len];
 
     for k in 0..steps {
@@ -600,7 +602,21 @@ fn synth_chunk(eng: &mut Engine, clean: &str, use_lang: &str, voice_key: &str, r
         .map_err(|e| format!("wav extract: {e}"))?;
 
     let keep = wav_len.min(wav.len());
-    Ok(wav[..keep].to_vec())
+    let mut out = wav[..keep].to_vec();
+    fade_edges(&mut out, eng.sample_rate as usize);
+    Ok(out)
+}
+
+// A few milliseconds of fade at both ends: chunks start and stop at zero, so joining sentences and clause splits never
+// clicks.
+fn fade_edges(wav: &mut [f32], sample_rate: usize) {
+    let n = (sample_rate * 6 / 1000).min(wav.len() / 2);
+    for i in 0..n {
+        let g = i as f32 / n as f32;
+        wav[i] *= g;
+        let j = wav.len() - 1 - i;
+        wav[j] *= g;
+    }
 }
 
 pub(crate) fn synth_sync(dir: &Path, text: &str, lang: &str, voice: &str, rate: f32) -> Result<(u32, Vec<f32>), String> {
@@ -700,6 +716,18 @@ mod tests {
         assert_eq!(normalize_text("Already done!"), "Already done!");
         assert_eq!(normalize_text("Read https://paulgraham.com/greatwork.html now \u{2197}"), "Read now.");
         assert_eq!(normalize_text("   "), "");
+    }
+
+    #[test]
+    fn fade_edges_starts_and_ends_at_zero() {
+        let mut w = vec![1.0f32; 1000];
+        fade_edges(&mut w, 44100);
+        assert_eq!(w[0], 0.0);
+        assert!(w[999].abs() < 0.01);
+        assert_eq!(w[500], 1.0);
+        let mut tiny = vec![1.0f32; 3];
+        fade_edges(&mut tiny, 44100);
+        assert!(tiny.iter().all(|x| x.is_finite()));
     }
 
     #[test]

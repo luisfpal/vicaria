@@ -2,6 +2,7 @@
 // Uses an HTML <audio> element fed by fast in-memory WAV blobs so iOS, iPadOS, Android, macOS,
 // and Linux keep reading through screen lock with native MediaSession controls. On Android, also
 // drives MediaPlaybackService (foreground service + wake lock + lock-screen notification).
+import { normalizeForSpeech } from "../core/tts-normalize";
 import { sentences, rankVoices } from "../core/speech";
 import { encodeWav } from "../core/wav";
 import { saveListenMark, loadListenMark, computeSmartRewind, skipBySeconds } from "../core/listen-state";
@@ -210,7 +211,7 @@ function neuralChunk(k: number): Promise<PcmChunk | null> {
     const lang = base(meta.lang), rate = listen.rate, voice = listen.voice;
     const run = () => isNativeTts()
       ? speakNativeTts(u.speech, lang, rate, voice)
-      : voiceWorker.call<{ pcm: Float32Array; sampleRate: number }>("speak", [lang, u.speech, rate]);
+      : voiceWorker.call<{ pcm: Float32Array; sampleRate: number }>("speak", [lang, normalizeForSpeech(u.speech, lang), rate]);
     // a transient error gets one more try before it counts as a failure
     p = run().catch(() => run()).then(r => {
       if (!r.pcm.length) return null;

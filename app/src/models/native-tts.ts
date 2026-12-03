@@ -1,3 +1,4 @@
+import { normalizeForSpeech } from "../core/tts-normalize";
 // Bridge to the native Rust Supertonic 3 INT8 voice engine in Tauri (macOS, Linux, Android).
 // Zero overhead outside Tauri (isNativeTts() is false, nothing imported until needed).
 
@@ -131,7 +132,10 @@ export async function speakNativeTts(
   rate: number,
   voice = getStudioVoice(),
 ): Promise<{ pcm: Float32Array; sampleRate: number }> {
-  const buf = await tauriInvoke<ArrayBuffer>("native_tts_speak", { text, lang, voice, rate });
+  // the voice reads characters: numbers, Roman numerals, abbreviations and symbols are turned into words first
+  const spoken = normalizeForSpeech(text, lang);
+  if (!/[\p{L}\p{N}]/u.test(spoken)) return { pcm: new Float32Array(0), sampleRate: 44100 };
+  const buf = await tauriInvoke<ArrayBuffer>("native_tts_speak", { text: spoken, lang, voice, rate });
   const view = new DataView(buf);
   const sampleRate = view.getUint32(0, true);
   const pcm = new Float32Array(buf, 4);
