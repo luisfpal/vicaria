@@ -110,9 +110,11 @@ export async function draftSkillFromIdea(
 ): Promise<{ name: string; prompt: string }> {
   const sys = [
     "You design sharp, reusable reading skills for an e-book companion app called Vicaria.",
-    'Return ONLY JSON: {"name":"2 to 4 crisp words","prompt":"clear, actionable instructions sent to the AI when the reader taps this skill on a chapter or highlighted passage"}.',
+    "A skill is a saved instruction the reader taps while reading. The app sends it to an AI together with the current chapter's passages (or the passage the reader highlighted), so the prompt must work on any chapter of any book, without naming one.",
+    "Write the prompt as direct instructions to that AI: what to produce, in what shape (a short paragraph, numbered steps, a table, a question list), how long, and what to avoid. Keep it grounded: the AI must cite the passages it uses and must not invent facts about the book.",
+    'Return ONLY JSON: {"name":"2 to 4 crisp words naming what the reader gets","prompt":"the instruction, 1 to 4 sentences, under 600 characters"}.',
     "If visual structure helps, the prompt may ask for a ```diagram JSON block (cause, process, cycle, map, compare, timeline, or plot).",
-    `Match the reader's language (${lang.toLowerCase().startsWith("es") ? "Spanish" : "English"}). Plain words, no filler, no em dashes.`,
+    `Match the reader's language (${lang.toLowerCase().startsWith("es") ? "Spanish" : "English"}) in both fields. Plain words, no filler, no em dashes.`,
   ].join("\n");
   const res = await stream(route, key, [
     { role: "system", content: sys },

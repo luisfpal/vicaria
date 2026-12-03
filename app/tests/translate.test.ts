@@ -13,7 +13,7 @@ vi.mock("../src/ai/providers", async () => {
     AiError,
     activeRoute: () => ({ route: {}, key: "k" }),
     stream: async (_r: unknown, _k: string, msgs: { content: string }[], o: { onText?: (d: string) => void }) => {
-      const prompt = msgs[0].content; calls.push(prompt);
+      const prompt = msgs[msgs.length - 1].content; calls.push(prompt); if (!msgs[0].content.includes("Output contract")) throw new Error("no translation rules");
       const r = reply(prompt, calls.length);
       if (r instanceof Error) throw r;
       o.onText?.(r);

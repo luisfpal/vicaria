@@ -169,21 +169,34 @@ export function startBookPodcastJob(
 }
 
 // Sample passages evenly across the entire book so the podcast covers beginning, middle, and end (up to ~42k chars).
+// The excerpts a whole-book podcast is planned from. Every chapter gets an equal share of the budget, filled from its
+// opening (where authors state the chapter's claim), so the plan covers the whole arc of the book, not its first part.
+// With more chapters than the budget can hold at a useful size, chapters are picked evenly from start to end.
 export function sampleBookText(passages: { chapter: string; text: string }[], maxChars = 42_000): string {
   if (!passages.length) return "";
   const full = passages.map(p => (p.chapter ? `[${p.chapter}]\n${p.text}` : p.text));
   const totalChars = full.reduce((s, x) => s + x.length + 2, 0);
   if (totalChars <= maxChars) return full.join("\n\n");
-  const step = Math.max(1, Math.ceil(totalChars / maxChars));
-  const picked: string[] = [];
-  let used = 0;
-  for (let i = 0; i < full.length; i += step) {
-    const chunk = full[i];
-    if (used + chunk.length > maxChars) break;
-    picked.push(chunk);
-    used += chunk.length + 2;
+  const groups: { chapter: string; texts: string[] }[] = [];
+  for (const p of passages) {
+    const last = groups[groups.length - 1];
+    if (last && last.chapter === p.chapter) last.texts.push(p.text); else groups.push({ chapter: p.chapter, texts: [p.text] });
   }
-  return picked.join("\n\n");
+  const MIN_SHARE = 700;
+  const fit = Math.max(1, Math.floor(maxChars / MIN_SHARE));
+  const chosen = groups.length <= fit ? groups : Array.from({ length: fit }, (_, i) => groups[Math.floor(i * groups.length / fit)]);
+  const share = Math.floor(maxChars / chosen.length);
+  const out: string[] = [];
+  for (const g of chosen) {
+    let room = share - (g.chapter.length + 4), body = "";
+    for (const t of g.texts) {
+      if (room <= 40) break;
+      const piece = t.length <= room ? t : (t.slice(0, room).replace(/[^.!?]*$/, "").trim() || t.slice(0, room).trim() + "\u2026");
+      body += (body ? "\n" : "") + piece; room -= piece.length + 1;
+    }
+    if (body) out.push(g.chapter ? `[${g.chapter}]\n${body}` : body);
+  }
+  return out.join("\n\n");
 }
 
 export function parsePodcastJson(raw: string, fallbackTitle: string, lang: string, style: PodcastStyle = "duo"): PodcastEpisode | null {
@@ -250,6 +263,7 @@ export async function generateBookPodcast(
   // Stage 1: Compact structural outline grounded in the book.
   const planSys = [
     "You are a master book researcher preparing a full-book audio podcast outline.",
+    "The excerpts are the opening of every chapter, in order, each labeled with its chapter title in brackets. Plan from the arc of the whole book: pillars should come from across the book, not only its first chapters, and the takeaway should reflect where the book ends up.",
     "Follow a 5-beat narrative spine: hook, stakes, core pillars (each tied to concrete evidence or stories from the book), genuine tension or tradeoff, and a durable mental-model takeaway.",
     "Distinguish what the author argues from commentary. No filler, no hype, no em dashes.",
     toneGuide[tone],

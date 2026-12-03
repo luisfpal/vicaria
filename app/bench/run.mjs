@@ -239,7 +239,8 @@ for (const [k, b0] of Object.entries(cfg.budgets_ms)) {
   report.metrics[k] = { median_ms: m, runs: results[k], budget_ms: b, ok };
   console.log(`${ok ? "ok  " : "FAIL"} ${k.padEnd(28)} ${String(m).padStart(7)} ms  (budget ${b})  runs ${JSON.stringify(results[k])}`);
 }
-const kb = cfg.budgets_kb_gzip.initial_js * scale, okKb = initialKb <= kb; if (!okKb) fail++;
+// bundle size does not depend on how fast the machine is: --budget-scale above 1 (slow CI runners) never loosens it
+const kb = cfg.budgets_kb_gzip.initial_js * Math.min(1, scale), okKb = initialKb <= kb; if (!okKb) fail++;
 report.metrics.initial_js_kb_gzip = { value: Math.round(initialKb * 10) / 10, budget: kb, ok: okKb };
 console.log(`${okKb ? "ok  " : "FAIL"} initial_js_kb_gzip           ${initialKb.toFixed(1)} KB (budget ${kb})`);
 if (opt("--json")) writeFileSync(opt("--json"), JSON.stringify(report, null, 2) + "\n");

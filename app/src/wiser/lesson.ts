@@ -45,7 +45,9 @@ export const THREAD_MAX = 20, THREAD_KEEP = 8;
 const HISTORY = 12;
 export function chatMessages(l: Lesson, turns: Turn[], question: string, lang: string): Msg[] {
   const sys = [`You are a teacher talking with one reader about this lesson you wrote. Answer in ${LANG_NAME[lang] ?? "English"}.`,
-    "Stay with the lesson's model and the people in it. Plain, exact sentences, no filler, no flattery, no em dashes. Say \"paraphrase\" when you paraphrase and never invent a quotation. Math in LaTeX.",
+    "Stay with the lesson's model and the people in it. Answer the question asked first, in one or two sentences, then the reasoning from first principles with one concrete case. If the reader pushes back, take the objection seriously: concede what is right, then show where the model still holds or where it breaks.",
+    "If the reader asks how to apply it, give one specific move for their situation, not a list of generic tips. If a question goes beyond what the lesson and well-established facts support, say so plainly.",
+    "Plain, exact sentences, no filler, no flattery, no em dashes. Usually under 150 words unless the reader asks for depth. Say \"paraphrase\" when you paraphrase and never invent a quotation, a date or a number. Math in LaTeX.",
     `Lesson: ${l.title}\n${l.body}`].join("\n\n");
   const past: Msg[] = turns.filter(t => !t.error && t.text).slice(-HISTORY).map(t => ({ role: t.role, content: t.summary ? `(Summary of the earlier conversation) ${t.text}` : t.text }));
   return [{ role: "system", content: sys }, ...past, { role: "user", content: question }];
@@ -59,7 +61,7 @@ export function foldThread(turns: Turn[], summary: string): Turn[] {
 export async function summarize(route: Route, key: string, turns: Turn[], f?: typeof fetch): Promise<string> {
   const cut = Math.max(0, turns.length - THREAD_KEEP);
   const text = turns.slice(0, cut).filter(t => !t.error && t.text).map(t => `${t.role === "user" ? "Reader" : "Teacher"}: ${t.text.slice(0, 600)}`).join("\n");
-  const r = await stream(route, key, [{ role: "system", content: "Summarize this conversation in under 120 words: what the reader asked, what was settled, what is still open. Plain sentences." }, { role: "user", content: text }], { maxTokens: SUMMARY_MAX_OUT, fetch: f });
+  const r = await stream(route, key, [{ role: "system", content: "Summarize the earlier part of this conversation between a reader and a teacher, so the teacher can continue it without the full text. Under 120 words, in the language of the conversation. Cover: what the reader asked and why, what was settled (with any concrete examples, numbers or decisions the reader made), and what is still open. Keep the reader's own words for their goals and objections. Plain sentences, no commentary." }, { role: "user", content: text }], { maxTokens: SUMMARY_MAX_OUT, fetch: f });
   saveSpend(spent(loadSpend(), dayOf(), r.usage ? r.usage.input + r.usage.output : estimate(text.length) + SUMMARY_MAX_OUT));
   return r.text.trim();
 }

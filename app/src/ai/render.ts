@@ -45,6 +45,11 @@ md.use({
         if (rendered) return rendered;
         return `<pre><code class="lang-diagram">${esc(t.text)}</code></pre>`;
       }
+      // Models sometimes fence a diagram as ```json (or with no language): render it when it parses as one of ours.
+      if ((lang === "json" || lang === "") && /"type"\s*:\s*"(cause|process|cycle|map|compare|timeline|plot)"/.test(t.text)) {
+        const rendered = renderDiagram(t.text);
+        if (rendered) return rendered;
+      }
       if (lang === "mermaid") return `<div class="mermaid-src"><pre><code>${esc(t.text)}</code></pre></div>`;
       return `<pre><code${lang ? ` class="lang-${esc(lang)}"` : ""}>${esc(t.text)}</code></pre>`;
     },

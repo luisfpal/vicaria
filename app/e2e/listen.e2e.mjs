@@ -41,6 +41,8 @@ const fakeSpeech = () => {
   window.SpeechSynthesisUtterance = class { constructor(t) { this.text = t; this.rate = 1; } };
 };
 
+// Fresh installs start with no books (since 1.2.4): the test imports the bundled classic as a reader would.
+const importClassic = async p => { await p.goto(BASE + "/"); await p.locator('.lib-tools input[type="file"]').setInputFiles("public/classics/meditations.epub"); await p.waitForURL(/\/book\/[0-9a-f]{16}/, { timeout: 30000 }); const id = p.url().match(/\/book\/([0-9a-f]{16})/)[1]; await p.goto(BASE + "/"); await p.waitForSelector(".library"); return id; };
 const b = await chromium.launch({ args: ["--autoplay-policy=no-user-gesture-required"] });
 for (const [label, viewport] of [["desktop", { width: 1280, height: 860 }], ["phone", { width: 390, height: 844 }]]) {
   const ctx = await b.newContext({ viewport, deviceScaleFactor: label === "phone" ? 3 : 1, hasTouch: label === "phone" });
@@ -49,8 +51,7 @@ for (const [label, viewport] of [["desktop", { width: 1280, height: 860 }], ["ph
   const p = await ctx.newPage();
   const errors = []; p.on("pageerror", e => errors.push(String(e)));
   const fetched = []; p.on("request", r => fetched.push(r.url()));
-  await p.goto(BASE + "/"); await p.waitForFunction(() => localStorage.getItem("vic:classic") === "done", null, { timeout: 30000 });
-  const id = await p.evaluate(() => localStorage.getItem("vic:classic-id"));
+  const id = await importClassic(p);
   await p.goto(`${BASE}/book/${id}?s=3&b=0`); await p.locator(".prose [data-b]").first().waitFor();
   if (fetched.some(u => /voice\.worker|ort-wasm|piper|huggingface/.test(u))) fail(`${label}: voice code or models fetched before Listen`);
 
@@ -61,11 +62,11 @@ for (const [label, viewport] of [["desktop", { width: 1280, height: 860 }], ["ph
   await p.waitForFunction(() => window.__said.length > 0, null, { timeout: 5000 }).catch(() => fail(`${label}: nothing was read`));
   const firstMs = Date.now() - t0;
   const said = await p.evaluate(() => window.__said.slice(0, 3));
-  const topText = await p.evaluate(() => { for (const x of document.querySelectorAll(".prose [data-b]")) if (x.getBoundingClientRect().bottom > 80 && x.textContent.trim()) return x.textContent.trim().slice(0, 30); });
+  const topText = await p.evaluate(() => { for (const x of document.querySelectorAll(".prose [data-b]")) if (x.getBoundingClientRect().bottom > 80 && x.textContent.trim()) return x.textContent.replace(/\s+/g, " ").trim().slice(0, 30); });
   if (!said[0] || !topText?.startsWith(said[0].text.trim().slice(0, 12))) fail(`${label}: reading did not start where the reader is ("${said[0]?.text.slice(0, 40)}" vs "${topText}")`);
   // the book is British English: a high quality US voice beats the plain British default
   if (said[0]?.voice !== "Samantha (Enhanced)") fail(`${label}: not the best device voice (${said[0]?.voice})`);
-  const [hl, saidNow] = await p.evaluate(() => [CSS.highlights?.has("vic-speaking") && [...CSS.highlights.get("vic-speaking")][0].toString(), window.__said]);
+  const [hl, saidNow] = await p.evaluate(() => [CSS.highlights?.has("vic-speaking") && [...CSS.highlights.get("vic-speaking")][0].toString().replace(/\s+/g, " "), window.__said]);
   if (!hl || !saidNow.slice(-2).some(s => s.text.trim().startsWith(hl.trim().slice(0, 15)))) fail(`${label}: the sentence read is not highlighted (${String(hl).slice(0, 40)})`);
   const status = () => p.locator(".listenbar .lstatus").innerText();
   if (SHOTS) await p.screenshot({ path: `${SHOTS}/listen_${label}_device.png` });
@@ -133,8 +134,7 @@ for (const [label, viewport] of [["desktop", { width: 1280, height: 860 }], ["ph
   await ctx.addInitScript(() => { delete window.speechSynthesis; delete window.SpeechSynthesisUtterance; });
   await ctx.route(/huggingface\.co|cdn\.jsdelivr\.net/, serveModel); cut = false;
   const p = await ctx.newPage(); const errors = []; p.on("pageerror", e => errors.push(String(e)));
-  await p.goto(BASE + "/"); await p.waitForFunction(() => localStorage.getItem("vic:classic") === "done", null, { timeout: 30000 });
-  const id = await p.evaluate(() => localStorage.getItem("vic:classic-id"));
+  const id = await importClassic(p);
   await p.goto(`${BASE}/book/${id}?s=3&b=0`); await p.locator(".prose [data-b]").first().waitFor();
   if (await p.evaluate(() => "speechSynthesis" in window)) fail("no-engine: the stand-in still has speechSynthesis");
   await p.getByRole("button", { name: "Listen", exact: true }).click();

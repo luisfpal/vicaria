@@ -1,8 +1,7 @@
 // Screens for a failure: one layout, three ways out (try again, back to the library, tell us). The report carries the
 // version, platform and one short line about the problem, never book content (core/feedback.ts).
 import { go, toast } from "./state";
-import { VERSION } from "./updates";
-import { isNative } from "./nativeupdate";
+import { VERSION, isNative } from "./platform";
 import { lang, t } from "../core/i18n";
 import { platformOf, reportText, issueUrl, type Report } from "../core/feedback";
 

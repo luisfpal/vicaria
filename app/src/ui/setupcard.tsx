@@ -16,7 +16,7 @@ export function SetupCard() {
         <p class="muted">{t("setup.body")}</p>
       </div>
       <div class="row">
-        <button class="btn" onClick={() => { close(); go("/settings#device"); }}>{t("setup.choose")}</button>
+        <button class="btn" onClick={() => { close(); go("/settings#models"); }}>{t("setup.choose")}</button>
         <button class="link" onClick={close}>{t("setup.later")}</button>
       </div>
     </aside>

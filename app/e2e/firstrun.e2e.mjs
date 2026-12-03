@@ -43,6 +43,8 @@ const API = "https://api.deepseek.com/chat/completions";
 const row = (p, id) => p.locator(`[data-model="${id}"]`);
 const settle = (p, id, ms) => p.waitForFunction(i => /On this device/.test(document.querySelector(`[data-model="${i}"]`)?.innerText ?? ""), id, { timeout: ms });
 
+// Fresh installs start with no books (since 1.2.4): the test imports the bundled classic as a reader would.
+const importClassic = async p => { await p.goto(BASE + "/"); await p.locator('.lib-tools input[type="file"]').setInputFiles("public/classics/meditations.epub"); await p.waitForURL(/\/book\/[0-9a-f]{16}/, { timeout: 30000 }); const id = p.url().match(/\/book\/([0-9a-f]{16})/)[1]; await p.goto(BASE + "/"); await p.waitForSelector(".library"); return id; };
 const b = await chromium.launch({ args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", `--use-file-for-fake-audio-capture=${WAV}`] });
 const ctx = await b.newContext({ viewport: { width: 1280, height: 860 }, permissions: ["microphone"], ignoreHTTPSErrors: true });
 // a browser with no speech recognizer of its own (Firefox, the Linux app)
@@ -60,7 +62,7 @@ const errors = []; p.on("pageerror", e => errors.push(String(e)));
 const fetched = []; p.on("request", r => fetched.push(r.url()));
 
 // ---- the card on the shelf: once ----
-await p.goto(BASE + "/"); await p.waitForFunction(() => localStorage.getItem("vic:classic") === "done", null, { timeout: 30000 });
+const classicId = await importClassic(p);
 await p.locator(".setupcard").waitFor({ timeout: 3000 }).catch(() => fail("no setup card on the shelf"));
 if (SHOTS) await p.screenshot({ path: `${SHOTS}/firstrun_card.png` });
 await p.getByRole("button", { name: "Not now" }).click();
@@ -70,7 +72,7 @@ if (fetched.some(u => /huggingface|ort-wasm|embed\.worker|whisper\.worker/.test(
 await p.evaluate(() => localStorage.removeItem("vicaria.setup.seen"));
 await p.reload(); await p.locator(".setupcard").waitFor();
 await p.getByRole("button", { name: "Choose" }).click();
-await p.waitForURL(/\/settings#device/);
+await p.waitForURL(/\/settings#models/);
 await p.locator("#device").waitFor();
 await p.waitForFunction(() => { const r = document.getElementById("device").getBoundingClientRect(); return r.top >= 0 && r.top < innerHeight / 2; }, null, { timeout: 3000 }).catch(() => fail("Choose did not scroll to On this device"));
 await p.goto(BASE + "/"); await p.locator(".shelf").waitFor();
@@ -86,7 +88,7 @@ if (covered !== 2) fail(`a cover from another site did not load under isolation 
 if (SHOTS) await p.screenshot({ path: `${SHOTS}/firstrun_after_isolation.png` });
 
 // ---- the list in Settings ----
-await p.goto(BASE + "/settings#device"); await p.locator("#device").waitFor();
+await p.goto(BASE + "/settings#models"); await p.locator("#device").waitFor();
 for (const id of ["voice-en", "voice-es", "search", "speech"]) if (!await row(p, id).count()) fail(`no row for ${id}`);
 const txt = await row(p, "search").innerText();
 if (!/Search by meaning/.test(txt) || !/\b3(2\d|3\d) MB\b/.test(txt) || !/Download/.test(txt)) fail(`search row: ${txt.replace(/\n/g, " | ")}`);
@@ -110,7 +112,7 @@ await p.waitForFunction(() => /use (4[01]\d) MB/.test(document.querySelector("[d
 if (SHOTS) await p.screenshot({ path: `${SHOTS}/firstrun_settings.png`, fullPage: true });
 
 // ---- dictation by Whisper ----
-const id = await p.evaluate(() => localStorage.getItem("vic:classic-id"));
+const id = classicId;
 await p.goto(BASE + "/settings#ai");
 await p.getByLabel("Provider").selectOption({ label: "DeepSeek" }); await p.getByLabel("DeepSeek API key").fill("sk-mock-not-a-real-key"); await p.getByRole("button", { name: "Add key" }).click();
 await p.getByText("DeepSeek accepted the key.").waitFor({ timeout: 5000 });
@@ -144,7 +146,8 @@ const ask = async () => {
 };
 await p.goto(`${BASE}/book/${id}?s=${SEC}&b=0`); await p.getByRole("button", { name: "Ask about this book" }).click();
 await p.locator("[data-embed]").waitFor({ timeout: 30000 }).catch(() => fail("the book was not read for search by meaning"));
-await p.waitForFunction(() => document.querySelector("[data-embed]")?.getAttribute("data-embed") === "done", null, { timeout: 600000 }).catch(() => fail("reading the book for search did not finish"));
+// the progress line ("12/840") shows while the book is being read and goes away when it is done
+await p.waitForFunction(() => !document.querySelector("[data-embed]"), null, { timeout: 600000 }).catch(() => fail("reading the book for search did not finish"));
 const withSearch = await ask();
 // two passages about dying, in other books, that share no word with the question
 const WANT = ["10.21", "4.3"], got = id => withSearch.some(x => x.id === id);
@@ -160,7 +163,7 @@ await ctx2.route(API, route => {
   return route.fulfill({ status: 200, contentType: "text/event-stream", body: `data: ${JSON.stringify({ choices: [{ delta: { content: /single word OK/.test(String(t)) ? "OK" : "ok" } }] })}\n\ndata: [DONE]\n\n` });
 });
 const p2 = await ctx2.newPage();
-await p2.goto(BASE + "/"); await p2.waitForFunction(() => localStorage.getItem("vic:classic") === "done", null, { timeout: 30000 });
+await importClassic(p2);
 await p2.goto(BASE + "/settings#ai"); await p2.getByLabel("Provider").selectOption({ label: "DeepSeek" }); await p2.getByLabel("DeepSeek API key").fill("sk-mock-not-a-real-key"); await p2.getByRole("button", { name: "Add key" }).click();
 await p2.getByText("DeepSeek accepted the key.").waitFor({ timeout: 5000 });
 await p2.goto(`${BASE}/book/${id}?s=${SEC}&b=0`); await p2.getByRole("button", { name: "Ask about this book" }).click();

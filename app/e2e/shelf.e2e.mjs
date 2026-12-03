@@ -24,6 +24,7 @@ for (const [label, viewport] of [["desktop", { width: 1280, height: 860 }], ["ph
   await p.locator(`a.book-card[href$="${id}"]`).waitFor({ timeout: 8000 }).catch(() => fail(`${label}: Undo did not bring the book back`));
   await p.locator(".card-more").first().click();
   await p.locator(".lookup-sheet button", { hasText: "Remove" }).click();
+  await p.locator(".toast", { hasText: "Removed" }).waitFor(); // the removal is stored once the toast shows
   await p.goto(`${BASE}/settings`);
   await p.locator("#deleted-books summary").waitFor({ timeout: 5000 }).catch(() => fail(`${label}: Deleted books section not shown`));
   if (SHOTS) await p.screenshot({ path: `${SHOTS}/shelf_${label}_removed.png`, fullPage: true });

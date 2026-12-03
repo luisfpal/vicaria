@@ -5,7 +5,6 @@ import { applySyncedBg, BgLayer } from "./background";
 import type { FunctionComponent } from "preact";
 import { ErrorScreen } from "./errors";
 import { listBooks } from "../core/read";
-import { setupUpdates, afterOpen } from "./updates";
 import { importFiles, moveLegacy, pickupNativeIncoming } from "./importer";
 import { t } from "../core/i18n";
 
@@ -48,8 +47,8 @@ export function App() {
   const [noStorage, setNoStorage] = useState(false);
   useEffect(() => {
     if (location.hash.startsWith("#pair=")) void import("./sync-ui").then(m => m.pickUpPairLink());
-    listBooks().then(bs => { if (bs.length || !library.get().length) setLibrary(bs); }).catch(() => setNoStorage(true)).finally(() => afterOpen());
-    setupUpdates();
+    listBooks().then(bs => { if (bs.length || !library.get().length) setLibrary(bs); }).catch(() => setNoStorage(true)).finally(() => { void import("./updates").then(m => m.afterOpen()).catch(() => {}); });
+    void import("./updates").then(m => m.setupUpdates()).catch(() => {});
     const idle = (window as unknown as { requestIdleCallback?: (f: () => void) => void }).requestIdleCallback || ((f: () => void) => setTimeout(f, 300));
     idle(async () => {
       for (const S of [Reader, Ideas, Places, Discover, Settings, Privacy, Wiser]) void S.preload();

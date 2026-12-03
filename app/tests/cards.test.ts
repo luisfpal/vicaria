@@ -52,6 +52,42 @@ describe("chapter cards", () => {
   });
 });
 
+describe("settle", () => {
+  it("drops a remember line that is still over its limit", () => {
+    const c = settle({ ...good, remember: "one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty" });
+    expect(c.remember).toBe("");
+  });
+});
+
+describe("long chapters", () => {
+  it("splits at paragraph breaks into parts no longer than the limit, losing nothing", async () => {
+    const { splitChapter } = await import("../src/ai/cards");
+    const text = Array.from({ length: 400 }, (_, i) => `Paragraph ${i} ` + "word ".repeat(40)).join("\n\n");
+    const parts = splitChapter(text, 20_000);
+    expect(parts.length).toBeGreaterThan(3);
+    for (const p of parts) expect(p.length).toBeLessThanOrEqual(20_000);
+    expect(parts.join(" ").replace(/\s+/g, " ").trim()).toBe(text.replace(/\s+/g, " ").trim());
+    expect(parts[1].startsWith("Paragraph")).toBe(true);
+  });
+  it("a chapter over the limit is read in parts, so the card prompt carries notes on its end", async () => {
+    const userMsgs: string[] = [];
+    const replies = (body: { messages: { role: string; content: string }[] }) => body.messages.length === 1 ? "Notes: the ending reveals THE-END-MARKER." : JSON.stringify(good);
+    const fake = (async (_u: string, init: RequestInit) => {
+      const body = JSON.parse(String(init.body)); userMsgs.push(body.messages[body.messages.length - 1].content);
+      return new Response(new Blob([`data: ${JSON.stringify({ choices: [{ delta: { content: replies(body) } }] })}\n\ndata: [DONE]\n\n`]).stream());
+    }) as unknown as typeof fetch;
+    const text = Array.from({ length: 900 }, (_, i) => `Paragraph ${i} ` + "word ".repeat(18)).join("\n\n") + "\n\nTHE-END-MARKER closes the chapter.";
+    expect(text.length).toBeGreaterThan(60_000);
+    await makeCard(routeById("deepseek")!, "k", { title: "T", author: "A" }, "Ch", text, { fetch: fake });
+    const notesCalls = userMsgs.filter(m => m.includes("--- PART TEXT ---"));
+    expect(notesCalls.length).toBeGreaterThanOrEqual(2);
+    expect(notesCalls[notesCalls.length - 1]).toContain("THE-END-MARKER");
+    const cardPrompt = userMsgs[userMsgs.length - 1];
+    expect(cardPrompt).toContain("notes on the whole chapter"); expect(cardPrompt).toContain("THE-END-MARKER");
+    expect(cardPrompt.length).toBeLessThan(40_000);
+  });
+});
+
 describe("stored cards", () => {
   it("the newest card for a chapter wins, other chapters and books are separate", async () => {
     const { cardIn } = await import("../src/ai/cards");

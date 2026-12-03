@@ -2,9 +2,8 @@
 // Desktop shells read latest.json from GitHub Releases, verify its minisign signature against the bundled public key,
 // stream download progress, install, and relaunch. Android checks GitHub Releases directly and downloads the signed APK
 // through MainActivity's VicariaUpdater bridge.
-export const isNative = (): boolean => typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
-export const isAndroidNative = (): boolean => isNative() && typeof navigator !== "undefined" && /Android/i.test(navigator.userAgent);
-export const isIosNative = (): boolean => isNative() && typeof navigator !== "undefined" && (/iPhone|iPad|iPod/i.test(navigator.userAgent) || (/Mac/i.test(navigator.platform) && navigator.maxTouchPoints > 1));
+export { isNative, isAndroidNative, isIosNative } from "./platform";
+import { isNative, isAndroidNative } from "./platform";
 
 // Compare dotted numeric semver tags (e.g. "v1.2.0" > "1.0.1"); ignores pre-release suffix when comparing stable.
 export function semverGt(remote: string, local: string): boolean {

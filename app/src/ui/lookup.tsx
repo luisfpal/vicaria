@@ -2,7 +2,9 @@
 // Never imported in the initial bundle; loaded only when the reader taps Define or Translate.
 import { useEffect, useState } from "preact/hooks";
 import { activeRoute, stream, AiError } from "../ai/providers";
-import { t } from "../core/i18n";
+import { t, lang as uiLang } from "../core/i18n";
+
+const UI_LANG_NAME = () => (uiLang === "es" ? "Spanish" : "English");
 
 export const TRANSLATE_LANGS = [
   { code: "es", name: "Español" },
@@ -69,6 +71,9 @@ export function LookupPopover(p: {
     if (tab !== "define") return;
     setDict(null); setDictErr(""); setAiOut(""); setAiErr("");
     if (!isSingleWord) return;
+    // The free dictionary only knows English: a word from a book in another language goes straight to the AI
+    // explanation (or the "no dictionary" note without a key), instead of a misleading "not found".
+    if (!(p.bookLang || "en").toLowerCase().startsWith("en")) { if (route) void explainWithAi(); else setDictErr(t("lookup.noDict")); return; }
     let alive = true;
     setLoading(true);
     fetch(`https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(cleanWord.toLowerCase())}`, { signal: AbortSignal.timeout(7000) })
@@ -89,7 +94,15 @@ export function LookupPopover(p: {
       if (route) {
         try {
           let acc = "";
-          const prompt = `Translate the following ${isSingleWord ? "word" : "passage"} into ${langName}. Give the clear natural translation first, then one short plain-language line explaining any nuance in this context. No filler.\n\nSelected: "${p.text.trim()}"\nContext from "${p.bookTitle}": "${p.context.slice(0, 400)}"`;
+          const prompt = [
+            `Translate the ${isSingleWord ? "word" : "passage"} the reader selected in "${p.bookTitle}" into ${langName}.`,
+            "First line: the natural translation as a native speaker would say it in this context (not a word-for-word gloss). Keep names, numbers and formatting.",
+            `Then one short line, written in ${langName}, on any nuance the context changes: a double meaning, an idiom, register, or a word the book uses in its own sense. Skip the line when there is no nuance worth a reader's time.`,
+            "No preamble, no quotation marks around the answer, no filler.",
+            "",
+            `Selected: "${p.text.trim()}"`,
+            `Surrounding text: "${p.context.slice(0, 400)}"`,
+          ].join("\n");
           await stream(route.route, route.key, [{ role: "user", content: prompt }], {
             maxTokens: 320,
             onText: d => { if (alive) { acc += d; setTransOut(acc); } },
@@ -128,7 +141,16 @@ export function LookupPopover(p: {
     setAiOut(""); setAiErr(""); setLoading(true);
     try {
       let acc = "";
-      const prompt = `Explain "${p.text.trim()}" from first principles in plain, clear language as it is used in "${p.bookTitle}". Give 1 crisp definition and 1 concrete example. No fluff.\n\nContext: "${p.context.slice(0, 500)}"`;
+      const prompt = [
+        `A reader of "${p.bookTitle}" selected "${p.text.trim()}" and wants to understand it as it is used here.`,
+        `Answer in ${UI_LANG_NAME()}, even if the book is in another language.`,
+        "1. One crisp definition from first principles, in plain words, of what it means in this passage (if the book gives it a special sense, say so and use that sense).",
+        "2. One concrete example or analogy that makes it click.",
+        "3. Only if useful: one line on why it matters to the passage.",
+        "At most 90 words. No preamble, no filler, no em dashes. Do not invent facts about the book.",
+        "",
+        `Surrounding text: "${p.context.slice(0, 500)}"`,
+      ].join("\n");
       await stream(route.route, route.key, [{ role: "user", content: prompt }], {
         maxTokens: 320,
         onText: d => { acc += d; setAiOut(acc); },

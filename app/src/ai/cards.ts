@@ -15,7 +15,14 @@ export type Diagram =
 export interface Card { core: string; lessons: Lesson[]; remember?: string; terms?: Term[]; quotes?: QuotePick[]; diagram?: Diagram; model?: string; v?: string }
 
 const LIMITS = { core: 30, lesson: 14, why: 32, remember: 18 } as const;
-export const STYLE = `You explain ideas from first principles with Feynman-level clarity: strip away jargon, academic filler, and complexity to reveal the real causal mechanism in plain words a smart 15-year-old immediately grasps. Every lesson must be practical, memorable, and grounded strictly in the text. No filler, no praise, no em dashes, no "the author argues". Every field must add something new: never restate a claim in different words. Define before you use: any word the book gives its own meaning or any technical term goes in "terms" in plain words. Never make a summary longer than the source text. Write in the language of the chapter. Reply with JSON only.`;
+export const STYLE = [
+  "You make chapter cards: the shortest faithful record of what one chapter teaches, for a reader who wants to remember and use it.",
+  "Explain from first principles with Feynman-level clarity: strip away jargon, academic filler and complexity to reveal the real causal mechanism, in plain words a smart 15-year-old immediately grasps.",
+  "Grounding: every field must come from this chapter. Use the chapter's own examples, names and numbers; never import outside facts, never invent a cause, a quotation or a statistic. When the chapter only hints at something, say less rather than more.",
+  "Every lesson must be practical, memorable and a different sub-claim. Every field must add something new: never restate a claim in different words. No filler, no praise, no em dashes, no \"the author argues\", no \"this chapter discusses\": state the idea itself.",
+  "Define before you use: any word the book gives its own meaning, or any technical term, goes in \"terms\" in plain words.",
+  "Never make a summary longer than the source text. Write in the language of the chapter. Reply with JSON only.",
+].join("\n");
 const DIAGRAM = `"diagram": decide first whether these ideas have a structure that a list cannot show. Pick exactly one type:
  "cause": one thing causes or produces another, in a chain of at least 3 steps (causes may join or branch)
  "process": ordered steps that lead to a result
@@ -149,7 +156,7 @@ export function problems(c: Card, expectedLessons = 3): string[] {
 }
 export function settle(c: Card): Card {
   const card = { ...c };
-  if (card.remember && repeats(card).some(([a, b]) => a === "remember" || b === "remember")) card.remember = "";
+  if (card.remember && (words(card.remember) > LIMITS.remember || repeats(card).some(([a, b]) => a === "remember" || b === "remember"))) card.remember = "";
   if (card.diagram && card.diagram.type !== "none" && diagramProblems(card.diagram).length) card.diagram = { type: "none", why: "left out: it did not pass its checks" };
   card.lessons = (card.lessons || []).slice(0, 3);
   return card;
@@ -175,9 +182,38 @@ export function verifyQuotes(quotes: unknown, chapterText: string): QuotePick[] 
   return out;
 }
 
+// A chapter longer than CARD_CHARS used to be cut at that length, so the card never saw its end. Now it is read in
+// parts: each part becomes ordered notes (one cheap call each), and the card is written from the chapter's opening plus
+// the notes on the whole chapter. Short chapters still go in one call, exactly as before.
+export const CARD_CHARS = 60_000, PART_CHARS = 40_000, OPENING_CHARS = 12_000;
+export function splitChapter(text: string, size = PART_CHARS): string[] {
+  const parts: string[] = []; let rest = text;
+  while (rest.length > size) {
+    let cut = rest.lastIndexOf("\n\n", size);
+    if (cut < size * 0.5) cut = rest.lastIndexOf(". ", size) + 1;
+    if (cut < size * 0.5) cut = size;
+    parts.push(rest.slice(0, cut).trim()); rest = rest.slice(cut);
+  }
+  if (rest.trim()) parts.push(rest.trim());
+  return parts;
+}
+export function notesPrompt(title: string, chapter: string, part: string, n: number, of: number) {
+  return `Book: ${title}\nChapter: ${chapter} (part ${n} of ${of})\n\nWrite dense study notes on this part of the chapter, in the order it goes, for someone who will write a summary card of the whole chapter without reading it. At most 300 words.\n- Keep every claim, the reasoning behind it, the concrete examples, names and numbers.\n- Copy 2 or 3 striking sentences or phrases exactly as written, in quotation marks, so they can be quoted later.\n- Note any word the book uses in its own sense, with its meaning.\n- No commentary, no outside facts. Write in the language of the text.\n\n--- PART TEXT ---\n${part}`;
+}
+export async function cardSource(route: Route, key: string, book: { title: string }, chapter: string, text: string, o: { signal?: AbortSignal; fetch?: typeof fetch } = {}): Promise<string> {
+  if (text.length <= CARD_CHARS) return text;
+  const parts = splitChapter(text);
+  const notes: string[] = [];
+  for (let i = 0; i < parts.length; i++) {
+    const r = await stream(route, key, [{ role: "user", content: notesPrompt(book.title, chapter, parts[i], i + 1, parts.length) }], { ...o, maxTokens: 700 });
+    notes.push(`Notes on part ${i + 1} of ${parts.length}:\n${r.text.trim()}`);
+  }
+  return `${text.slice(0, OPENING_CHARS).trim()}\n\n[The chapter is long (${words(text)} words). Above is its opening; below are notes on the whole chapter, in order. Base the card on all of it.]\n\n${notes.join("\n\n")}`;
+}
+
 export async function makeCard(route: Route, key: string, book: { title: string; author: string }, chapter: string, text: string, o: { signal?: AbortSignal; fetch?: typeof fetch } = {}): Promise<Card> {
-  const slice = text.slice(0, 60_000);
-  const expected = targetLessonCount(words(slice));
+  const slice = await cardSource(route, key, book, chapter, text, o);
+  const expected = targetLessonCount(words(text));
   let prompt = chapterPrompt(book.title, book.author, chapter, slice), card = {} as Card;
   for (let attempt = 0; attempt < 2; attempt++) {
     const r = await stream(route, key, [{ role: "system", content: STYLE }, { role: "user", content: prompt }], { ...o, maxTokens: 2500, json: true });

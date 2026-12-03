@@ -50,6 +50,19 @@ export function parseNumbered(raw: string, count: number): Map<number, string> {
 
 export type Translator = (prompt: string, maxTokens: number) => Promise<string>;
 
+// The rules every translation call carries (sent as the system message). The numbered-marker contract is what
+// parseNumbered reads back, so it is restated in every prompt as well.
+export function translateRules(langName: string, bookTitle: string): string {
+  return [
+    `You are a literary translator. You translate passages of "${bookTitle}" into ${langName} for a reader who reads the translation in place of the original, paragraph by paragraph.`,
+    "Fidelity: translate everything, in the same order, adding and dropping nothing. Keep the author's meaning, tone, register and rhythm: a formal sentence stays formal, a joke stays a joke, a short sentence stays short. Do not summarize, explain, modernize or correct the author.",
+    "Names and terms: keep personal names and places as they are unless a well-established form exists in the target language. Keep a term the book coins or defines consistent from paragraph to paragraph. Keep numbers, dates, units, formulas and code exactly as written.",
+    "Form: keep quotation marks, dialogue, emphasis and line breaks inside a paragraph. Use the target language's own punctuation conventions.",
+    "If a paragraph is already in the target language, return it unchanged.",
+    "Output contract: every paragraph starts with its marker exactly as given, like [3], at the start of a line, one paragraph per marker, nothing before the first marker and nothing after the last paragraph. No notes, no comments.",
+  ].join("\n");
+}
+
 // Translate one batch; paragraphs the model dropped or garbled are asked for again once, one batch at a time.
 export async function translateBatch(blocks: string[], batch: number[], send: Translator, langName: string, bookTitle: string): Promise<Map<number, string>> {
   const done = new Map<number, string>();
@@ -57,7 +70,7 @@ export async function translateBatch(blocks: string[], batch: number[], send: Tr
   for (let attempt = 0; attempt < 2 && todo.length; attempt++) {
     const chars = todo.reduce((n, bi) => n + blocks[bi].length, 0);
     const numbered = todo.map((bi, j) => `[${j}] ${blocks[bi]}`).join("\n\n");
-    const prompt = `Translate the numbered paragraphs from "${bookTitle}" into natural, fluent ${langName}. Preserve the exact [N] markers, one paragraph per marker, and return ONLY the translated numbered paragraphs, nothing else.\n\n${numbered}`;
+    const prompt = `Translate these ${todo.length} numbered paragraphs from "${bookTitle}" into natural, fluent ${langName}. Keep the exact [N] markers, one paragraph per marker, and return ONLY the translated numbered paragraphs.\n\n${numbered}`;
     let raw = "";
     try { raw = await send(prompt, Math.min(8192, Math.max(800, Math.ceil(chars * 1.6)))); }
     catch (e) { if (attempt === 1 || (e instanceof AiError && (e.kind === "key" || e.kind === "cancelled"))) throw e; continue; }
@@ -86,7 +99,7 @@ export async function translateSection(
   // after its retry keeps the original paragraphs, and the rest of the chapter carries on.
   const send: Translator = async (prompt, maxTokens) => {
     let raw = "";
-    await stream(r.route, r.key, [{ role: "user", content: prompt }], { maxTokens, onText: d => { raw += d; } });
+    await stream(r.route, r.key, [{ role: "system", content: translateRules(langName, bookTitle) }, { role: "user", content: prompt }], { maxTokens, onText: d => { raw += d; } });
     return raw;
   };
   const out = blocks.slice();

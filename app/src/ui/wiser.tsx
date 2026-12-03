@@ -367,7 +367,7 @@ function LessonView({ id, all }: { id: string; all: All }) {
       spModRef.current = m;
       setSpk(m.getSpeakState());
       off = m.onSpeakChange(() => setSpk(m.getSpeakState()));
-    });
+    }).catch(() => { /* a preload cut short (the reader left the page): the play button loads it again */ });
     // Keep audio playing across screen navigation; only unsubscribe UI listener on unmount.
     return () => { off(); };
   }, [id]);

@@ -245,7 +245,9 @@ function GraphView({ all, found, q, onQuery }: { all: IdeaBook[]; found: IdeaBoo
       const sample = all.slice(0, 24).map(b => ({ id: b.id, title: b.title, author: b.author, tags: b.tags.slice(0, 4) }));
       const sys = [
         "You build a cross-disciplinary Lattice of Mental Models from a reader's library.",
-        "Propose 3 to 6 high-signal conceptual links between DIFFERENT books in the provided list.",
+        "Propose 3 to 6 high-signal conceptual links between DIFFERENT books in the provided list (each item has an id, title, author and the reader's tags).",
+        "A good link names one specific idea both books share or fight over (a mechanism, a principle, a method), so the reader learns something by reading them together. Skip links that are only about the same broad subject or genre; fewer strong links beat many weak ones.",
+        "Use only books from the list and only their exact ids. Do not claim what a book says unless it is widely known about that book.",
         'Each link must use one relation from: "supports", "contrasts", "applies", "analogous", "derived".',
         "Give a concrete, plain 1-sentence reason naming the shared mental model. No em dashes.",
         'Return ONLY JSON: {"links":[{"from":"bookId","to":"bookId","relation":"supports","reason":"..."}]}',

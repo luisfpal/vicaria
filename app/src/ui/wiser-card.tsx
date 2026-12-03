@@ -37,7 +37,7 @@ export function DailyCard() {
   useEffect(() => {
     // marked at once: a closed tab, a failed call or a reload never shows it a second time
     try { localStorage.setItem(SEEN, dayOf()); } catch { /* private mode: the card may show again, which is harmless */ }
-    getToday().then(setToday).catch(() => {});
+    getToday().then(setToday).catch(e => console.warn("today's thought failed:", e));
   }, []);
   if (!today || !open) return null;
   return (

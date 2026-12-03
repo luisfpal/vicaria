@@ -2,6 +2,18 @@
 
 Notable changes for readers and contributors. Newest first. Versions follow `app/package.json`.
 
+## 1.4.2 (2026-12-02)
+
+- **Clearer, better-grounded AI everywhere.** Ask, chapter cards, translation, Define and Translate on a selection, lesson chats, distilled lessons, the skill creator and the Ideas links now get explicit instructions: what the model is given, the shape and length of a good answer, citations only from passages that were sent, no invented quotes or numbers, the author's view kept apart from the model's, and the reader's language. Checked live: an Ask answer cited 19 passages with no invalid id, and every card passed its checks.
+- **Chapter cards read the whole chapter.** A chapter longer than about 60,000 characters used to be cut, so its card never saw the end. It is now read in parts, turned into ordered notes, and the card is written from the whole chapter. Quotes are still checked word for word against the full text.
+- **Book podcasts cover the whole book.** The excerpts now take the opening of every chapter instead of stopping at the first long passage, so episodes follow the arc of the book.
+- **Define works on books in any language.** The free dictionary only knows English; a word from a Spanish or French book now goes straight to the AI explanation instead of "not found". Explanations come in the app's language.
+- **Diagrams always draw.** A diagram the model fences as JSON is drawn instead of shown as code.
+- **Setup card fixed.** "Choose" opens the downloads page (voices and search by meaning) again; it pointed at a section that had moved.
+- **Faster first screen.** The updaters load after the library is on screen: the first script is 38.5 KB instead of 40.5 KB.
+- **Reliability.** The daily thought card always gets a turn shortly after opening; screens left mid-load no longer leave errors behind.
+- **Tests.** The full suite passes again: the voice and first-run checks import a book (new installs start empty), the daily-card check no longer races its own reset, and the bundle-size budget is never loosened by the slower-machine scale used in CI.
+
 ## 1.4.1 (2026-12-02)
 
 - **Separate Thoughts and Lessons navigation.** Routed Thoughts to `/wiser/thoughts` and Lessons to `/wiser/lessons` (with legacy hash redirect and clean Back navigation from individual lessons) so the Library quick buttons open their respective views directly.

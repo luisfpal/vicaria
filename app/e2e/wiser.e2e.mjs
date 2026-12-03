@@ -47,8 +47,10 @@ const open = async (label, { lang = "en", theme = "light", key = false } = {}) =
 const shot = async (p, name) => { if (SHOTS) await p.waitForTimeout(700); if (SHOTS) await p.screenshot({ path: `${SHOTS}/${name}.png` }); };
 const card = p => p.locator(".wisercard");
 const waitCard = async (p, where) => { await card(p).first().waitFor({ timeout: 15000 }).catch(() => fail(`${where}: no card`)); };
-const reload = async p => { await p.reload(); await p.waitForSelector(".library"); };
-const resetDay = p => p.evaluate(() => localStorage.setItem("vic:wiser:seen", "2000-01-01"));
+const reload = async p => { await p.goto(BASE + "/"); await p.waitForSelector(".library"); };
+// The day is reset from a page without the library on it: a library page still waiting for an idle moment would
+// otherwise show the card (and mark the day seen) between the reset and the reload, so the reload rightly shows none.
+const resetDay = async p => { await p.goto(BASE + "/privacy"); await p.evaluate(() => localStorage.setItem("vic:wiser:seen", "2000-01-01")); };
 const clearToday = p => p.evaluate(async () => { const d = await new Promise(ok => { const r = indexedDB.open("vicaria"); r.onsuccess = () => ok(r.result); }); await new Promise(ok => { const t = d.transaction("kv", "readwrite"); t.objectStore("kv").delete("wiser:today"); t.objectStore("kv").delete("wiser:seen"); t.oncomplete = ok; }); d.close(); });
 const tags = p => p.evaluate(async () => { const d = await new Promise(ok => { const r = indexedDB.open("vicaria"); r.onsuccess = () => ok(r.result); }); const ks = await new Promise(ok => { const q = d.transaction("kv").objectStore("kv").getAllKeys(); q.onsuccess = () => ok(q.result); }); d.close(); return ks; });
 
@@ -72,7 +74,7 @@ for (const label of ["desktop", "phone"]) {
     await resetDay(p); await reload(p); await waitCard(p, `${label} same day kept`);
     if ((await card(p).locator(".wtext").innerText()) !== text) fail(`${label}: a second open of the same day gave another thought`);
     await card(p).getByRole("button", { name: "Want a lesson?" }).click();
-    await p.waitForURL(/\/wiser$/); await p.goto(BASE + "/wiser/lessons"); await p.getByRole("heading", { name: "Starter lessons" }).waitFor();
+    await p.waitForURL(/\/wiser\/lessons$/); await p.getByRole("heading", { name: "Starter lessons" }).waitFor();
     if (!(await p.getByText("need an AI key").count())) fail(`${label}: no explanation that AI makes lessons personal`);
     if (await p.getByRole("button", { name: "Write a lesson" }).count()) fail(`${label}: Write a lesson offered without a key`);
     await p.goto(BASE + "/wiser/thoughts");

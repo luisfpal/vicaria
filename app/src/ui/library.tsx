@@ -71,7 +71,10 @@ export function Library() {
   const [Card, setCard] = useState<FunctionComponent | null>(null);
   useEffect(() => {
     if (!thoughtDue()) return;
-    const idle = (window as unknown as { requestIdleCallback?: (f: () => void) => void }).requestIdleCallback || ((f: () => void) => setTimeout(f, 300));
+    // an idle callback can wait without limit while the page stays busy (imports, sync, covers): cap the wait, so the
+    // day's card always comes within a moment of opening
+    const ric = (window as unknown as { requestIdleCallback?: (f: () => void, o?: { timeout: number }) => void }).requestIdleCallback;
+    const idle = (f: () => void) => ric ? ric(f, { timeout: 1500 }) : setTimeout(f, 300);
     idle(() => { if (thoughtDue()) import("./wiser-card").then(m => setCard(() => m.DailyCard)).catch(() => {}); });
   }, []);
   const bs = use(library);

@@ -42,4 +42,9 @@ describe("rendering answers", () => {
     expect(() => renderAnswer("Partial $\\frac{1}{")).not.toThrow();
     expect(() => renderAnswer("```mermaid\ngraph TD")).not.toThrow();
   });
+  it("a diagram fenced as json is drawn, other json stays code", () => {
+    const d = '{"type":"process","title":"Steps","nodes":[{"id":"a","label":"Start here"},{"id":"b","label":"Then this"},{"id":"c","label":"Result"}],"edges":[{"from":"a","to":"b","label":"leads"},{"from":"b","to":"c","label":"gives"}]}';
+    expect(renderAnswer("```json\n" + d + "\n```")).toContain("<svg");
+    expect(renderAnswer('```json\n{"type":"user","name":"x"}\n```')).toContain("<pre><code");
+  });
 });

@@ -90,9 +90,8 @@ function setupNative() {
   setInterval(() => void native?.run(false), NATIVE_CHECK_EVERY);
 }
 
-export const VERSION = `${__APP_VERSION__} (${__BUILD__})`;
+export { VERSION } from "./platform";
 declare const __APP_VERSION__: string;
-declare const __BUILD__: string;
 export const CHECK_EVERY = 6 * 3600_000;
 
 let reg: ServiceWorkerRegistration | null = null;
