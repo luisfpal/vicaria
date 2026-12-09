@@ -1,0 +1,19 @@
+Vicaria es un lector gratuito y local para libros y artículos que te ayuda a conservar lo que lees.
+
+Abre cualquier EPUB o PDF sin DRM, o pega un enlace público de Substack o un ensayo para leerlo sin conexión. Cuando quieras más, pregúntale al libro. Las respuestas citan los pasajes de donde vienen, y un toque te lleva directo a la página.
+
+<b>Pregunta al libro.</b> Las respuestas citan sus pasajes y dibujan diagramas cuando ayudan. Por defecto solo se envía lo que ya leíste, así que no te cuenta el final.
+
+<b>Repaso diario e ideas.</b> Subraya en seis colores, guarda ideas sueltas por área de vida, repásalas con repetición espaciada y mira cómo se conectan tus libros en Ideas.
+
+<b>Escucha sin conexión.</b> Escucha cualquier libro con voces neuronales en tu teléfono, controles en pantalla bloqueada y chat de voz manos libres.
+
+<b>Comparte tarjetas de citas.</b> Exporta cualquier subrayado, pensamiento o lección como imagen PNG limpia o texto.
+
+<b>Solo tuyo.</b> Libros, notas y claves se quedan en tu dispositivo. Sin cuenta ni anuncios. Empareja teléfono, tableta y computadora escaneando un código. Los archivos importados se limpian contra scripts, bombas zip y píxeles de rastreo.
+
+Clásicos gratuitos de Project Gutenberg, Open Library y Wikisource a un toque. En inglés y español.
+
+Para preguntar necesitas una clave de IA propia (OpenRouter, DeepSeek, OpenAI, Anthropic, Google o xAI). Leer, subrayar, repasar, guardar artículos y escuchar funcionan sin ella.
+
+Código abierto, AGPL-3.0.

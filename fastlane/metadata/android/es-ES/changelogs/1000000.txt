@@ -1,0 +1,1 @@
+Primera versión pública. Lee EPUB, PDF y artículos guardados; escucha con una voz en el dispositivo; subraya, etiqueta y vincula pasajes a modelos mentales en Ideas; pregunta a un libro con respuestas que citan sus pasajes; sincroniza tus dispositivos sin cuenta. Inglés y español.

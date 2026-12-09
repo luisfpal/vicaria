@@ -1,0 +1,229 @@
+import { describe, it, expect } from "vitest";
+import { extractArticle, articleFromText, buildArticleEpub, cleanTrackingUrl, formatPodcastShowNotes, parseTranscriptToHtml, fetchArticleEpub } from "../src/core/article";
+import { parseEpubSync } from "../src/core/epub";
+
+describe("Substack and web article offline EPUB importer", () => {
+  it("extracts clean prose from a Substack-style page, stripping scripts, nav, subscribe walls, and trackers", () => {
+    const html = `<!doctype html>
+<html lang="en">
+<head>
+  <title>Mental Models | Substack</title>
+  <meta property="og:title" content="Mental Models That Compound" />
+  <meta name="author" content="Shane Parrish" />
+  <script>window.evilTracker = 1;</script>
+</head>
+<body>
+  <header><nav><a href="/">Home</a><button>Subscribe</button></nav></header>
+  <main>
+    <div class="available-content">
+      <h1>Mental Models That Compound</h1>
+      <p>Building a latticework of mental models lets you see clearly when everyone else is guessing in the dark.</p>
+      <p>Start with inversion: instead of asking how to guarantee success, ask what would guarantee failure and avoid it relentlessly.</p>
+      <div class="subscribe-widget"><p>Enter your email to subscribe now!</p></div>
+      <blockquote><p>Tell me where I am going to die, so I never go there.</p></blockquote>
+      <img src="https://evil.test/pixel.gif" />
+      <script>alert("xss")</script>
+    </div>
+  </main>
+  <footer><p>Copyright footer</p></footer>
+</body>
+</html>`;
+
+    const art = extractArticle(html, "https://example.substack.com/p/mental-models");
+    expect(art.title).toBe("Mental Models That Compound");
+    expect(art.author).toBe("Shane Parrish");
+    expect(art.wordCount).toBeGreaterThan(25);
+    expect(art.bodyHtml).toContain("latticework of mental models");
+    expect(art.bodyHtml).toContain("inversion");
+    expect(art.bodyHtml).not.toMatch(/subscribe now|evilTracker|alert\(|pixel\.gif|Copyright footer/i);
+
+    // Packages into a real EPUB 3 that Vicaria's parseEpubSync reads cleanly
+    const epubBytes = buildArticleEpub(art);
+    const parsed = parseEpubSync(epubBytes, "a1b2c3d4e5f60708", Date.now());
+    expect(parsed.doc.meta.title).toBe("Mental Models That Compound");
+    expect(parsed.doc.meta.author).toBe("Shane Parrish");
+    expect(parsed.doc.sections.length).toBe(1);
+    expect(parsed.doc.sections[0].blocks.join(" ")).toContain("inversion");
+    expect(parsed.doc.sections[0].html).not.toMatch(/<script|evil\.test/i);
+  });
+
+  it("turns pasted plain text and markdown headings into a clean EPUB", () => {
+    const raw = `## Why Speed and Quality Belong Together
+
+Moving fast without quality creates rework. Moving slowly in the name of perfection creates irrelevance.
+
+> The real golden mean is moving fast intelligently while raising quality at the same time.`;
+    const art = articleFromText("Speed and Quality", raw, "Brad Jacobs");
+    expect(art.title).toBe("Speed and Quality");
+    expect(art.bodyHtml).toContain("<h3>Why Speed and Quality Belong Together</h3>");
+    expect(art.bodyHtml).toContain("<blockquote>");
+
+    const epub = buildArticleEpub(art);
+    const parsed = parseEpubSync(epub, "1122334455667788", Date.now());
+    expect(parsed.doc.meta.title).toBe("Speed and Quality");
+    expect(parsed.doc.meta.author).toBe("Brad Jacobs");
+    expect(parsed.doc.stats.words).toBeGreaterThan(20);
+  });
+
+  it("strips tracking params, cleans Spotify podcast show notes, parses speaker transcripts, and preserves content kind", async () => {
+    expect(cleanTrackingUrl("https://open.spotify.com/episode/2NQjkLQl?si=abc&utm_source=native-share-menu&sci=xyz"))
+      .toBe("https://open.spotify.com/episode/2NQjkLQl");
+
+    const rawNotes = `Shopify CEO Tobi Lutke joins Shane Parrish to discuss AI agents and judgment.
+----- Chapters: () Introduction () The Case for Skeuomorphism () River Internal AI
+----- Thank you to the sponsors for this episode: +Applovin +LMNT
+More episodes like this: HomeSearchYour Library`;
+    const { summaryHtml, chaptersHtml } = formatPodcastShowNotes(rawNotes);
+    expect(summaryHtml).toContain("Tobi Lutke joins Shane Parrish");
+    expect(summaryHtml).not.toMatch(/Applovin|LMNT|More episodes like this|HomeSearch/i);
+    expect(chaptersHtml).toContain("The Case for Skeuomorphism");
+    expect(chaptersHtml).toContain("River Internal AI");
+
+    const vtt = `WEBVTT\n\n00:00:01.000 --> 00:00:04.000\nShane Parrish: Welcome to the show.\n\n00:00:04.500 --> 00:00:08.000\nTobi Lutke: Great to be here talking about taste and judgment.`;
+    const trHtml = parseTranscriptToHtml(vtt);
+    expect(trHtml).toContain("<strong>Shane Parrish:</strong> Welcome to the show.");
+    expect(trHtml).toContain("<strong>Tobi Lutke:</strong> Great to be here");
+
+    const res = await fetchArticleEpub(
+      "https://open.spotify.com/episode/2NQjkLQl?si=abc&utm_source=native-share-menu",
+      async (u) => {
+        if (u.includes("oembed")) return JSON.stringify({ title: "Tobi Lutke: The Skills AI Makes More Valuable" });
+        if (u.includes("open.spotify.com/episode/")) {
+          return `<html><head><meta property="og:title" content="Tobi Lutke: The Skills AI Makes More Valuable"/><meta property="og:description" content="Listen to this episode from The Knowledge Project on Spotify. ${rawNotes.replace(/"/g, "'")}"/></head><body></body></html>`;
+        }
+        if (u.includes("itunes.apple.com")) return JSON.stringify({ results: [] });
+        return "";
+      },
+      { allowMedia: true },
+    );
+    expect(res.sourceKind).toBe("podcast");
+    const parsed = parseEpubSync(res.bytes, "9988776655443322", Date.now());
+    expect(parsed.doc.meta.kind).toBe("podcast");
+    expect(parsed.doc.meta.author).toBe("The Knowledge Project");
+    expect(parsed.doc.meta.sourceUrl).toBe("https://open.spotify.com/episode/2NQjkLQl");
+    expect(parsed.doc.sections[0].html).toContain("Spotify · Open original");
+    expect(parsed.doc.sections[0].html).not.toContain("utm_source");
+  });
+
+  it("general import refuses Spotify and YouTube links with a clear message", async () => {
+    const never = async () => { throw new Error("must not fetch"); };
+    await expect(fetchArticleEpub("https://open.spotify.com/episode/2NQjkLQl?si=abc", never)).rejects.toMatchObject({ problem: "media" });
+    await expect(fetchArticleEpub("https://www.youtube.com/watch?v=dQw4w9WgXcQ", never)).rejects.toMatchObject({ problem: "media" });
+    await expect(fetchArticleEpub("https://youtu.be/dQw4w9WgXcQ", never)).rejects.toMatchObject({ problem: "media" });
+  });
+
+  it("wraps <br><br>-delimited essays (Paul Graham style) into real <p data-b> blocks", () => {
+    const pgHtml = `<html><head><title>How to Do Great Work</title></head><body><table><tr><td><font size="2" face="verdana">
+July 2023<br><br>
+If you collected lists of techniques for doing great work in a lot of different fields, what would the intersection look like? I decided to find out by making it.<br><br>
+The first step is to decide what to work on. The work you choose needs to have three qualities: natural aptitude, deep interest, and scope.<br><br>
+<blockquote>The best lack all conviction, while the worst<br>Are full of passionate intensity.</blockquote><br><br>
+[21] Derived from Linus Pauling's advice to have many ideas.
+</font></td></tr></table></body></html>`;
+
+    const art = extractArticle(pgHtml, "https://paulgraham.com/greatwork.html");
+    expect(art.title).toBe("How to Do Great Work");
+    expect(art.bodyHtml).toContain("<p>July 2023</p>");
+    expect(art.bodyHtml).toContain("<p>If you collected lists of techniques");
+    expect(art.bodyHtml).toContain("<p>The first step is to decide what to work on.");
+    expect(art.bodyHtml).toContain("<blockquote>The best lack all conviction");
+    expect(art.bodyHtml).toContain("<p>[21] Derived from Linus Pauling");
+
+    const parsed = parseEpubSync(buildArticleEpub(art), "pg00112233445566", Date.now());
+    const blocks = parsed.doc.sections[0].blocks;
+    expect(blocks.some(b => b.includes("If you collected lists"))).toBe(true);
+    expect(blocks.some(b => b.includes("The first step is to decide"))).toBe(true);
+    expect(blocks.some(b => b.includes("The best lack all conviction"))).toBe(true);
+    expect(blocks.some(b => b.includes("Derived from Linus Pauling"))).toBe(true);
+  });
+});
+
+// Failures seen when the 16 built-in essays were saved and listened to (2026-12-06): menus, archive lists, share and
+// read-more links, footers and copyright lines were kept and read aloud; titles kept the site's name; authors were
+// domains; a 1990s page with no <p> tags could not be read at all.
+describe("articles keep the essay and nothing else", () => {
+  const essay = Array.from({ length: 6 }, (_, i) => `<p>Paragraph ${i + 1} of the essay has enough words to be real prose about how to do good work over many years.</p>`).join("");
+  it("drops menus, archive lists, share and read-more links, footers and copyright lines", () => {
+    const html = `<html><head><title>1,000 True Fans | The Technium</title><meta name="author" content="Kevin Kelly"></head><body>
+      <div class="content"><p><a href="/feeds">Feeds</a></p><ul><li><a href="/a">Archive »</a></li><li><a href="/b">Most popular postings</a></li></ul>
+      <h1>1,000 True Fans</h1>${essay}
+      <p><a href="/more">Read More</a></p><p>March 4, 2008 <a href="#c">12 comments</a> <a href="/t">Tweet</a></p>
+      <p><a href="/top">Comments Back to Top</a></p><p>© 2023 Kevin Kelly. All rights reserved.</p></div></body></html>`;
+    const a = extractArticle(html, "https://kk.org/thetechnium/1000-true-fans/");
+    const text = a.bodyHtml.replace(/<[^>]+>/g, " ");
+    for (const junk of ["Feeds", "Archive", "Most popular", "Read More", "Tweet", "Back to Top", "©", "comments"]) expect(text).not.toContain(junk);
+    expect(text).toContain("Paragraph 6 of the essay");
+    expect(a.title).toBe("1,000 True Fans");
+    expect(a.author).toBe("Kevin Kelly");
+  });
+  // seen in the second listening pass (2026-12-07): Orwell's notice and donation appeal, Matuschak's margin notes read
+  // in the middle of a sentence and his citation, license and history read after the essay ended
+  it("drops a notice paragraph whose every sentence is boilerplate, and keeps prose that mentions copyright", () => {
+    const notice = "<p>This material remains under copyright in some jurisdictions, including the US, and is reproduced here with the permission of the Orwell Estate. If you value these resources, please consider making a donation or joining us as a Friend to help maintain them for readers everywhere.</p>";
+    const law = "<p>Copyright was meant to reward authors for a limited time. Today it lasts for most of a century, and the essay argues that this length now harms the readers it was meant to serve.</p>";
+    const a = extractArticle(`<html><body><article><h1>Politics</h1>${notice}${essay}${law}</article></body></html>`, "https://www.orwellfoundation.com/x/");
+    expect(a.bodyHtml).not.toContain("Orwell Estate");
+    expect(a.bodyHtml).not.toContain("donation");
+    expect(a.bodyHtml).toContain("Copyright was meant to reward");
+  });
+  it("turns margin notes into footnotes and drops the citation, license and history after the essay", () => {
+    const html = `<html><body><article><h1>Why books don't work</h1>${essay}<p>A typical narrative would observe how AI-based learning systems<span class="MarginNoteContainer"><span class="MarginNoteMarker"></span><span class="MarginNote ">For instance, <a href="https://en.wikipedia.org/wiki/Intelligent_tutoring_system">intelligent tutoring systems</a> have long aspired to this.</span></span> could offer automated feedback.</p>
+      <h3>Citing this work</h3><blockquote>Andy Matuschak, Why books don't work, San Francisco (2019).</blockquote><h3>License</h3><p>This work is licensed under a Creative Commons license.</p><h3>History</h3><p>This note was first published on May 11, 2019.</p></article></body></html>`;
+    const a = extractArticle(html, "https://andymatuschak.org/books/");
+    expect(a.bodyHtml).toContain('learning systems<sup><a epub:type="noteref" href="#sn1">1</a></sup> could offer automated feedback.');
+    expect(a.bodyHtml).toMatch(/<aside epub:type="footnote" id="sn1"><p>For instance, <a href="https:\/\/en.wikipedia.org\/wiki\/Intelligent_tutoring_system">intelligent tutoring systems<\/a> have long aspired to this.<\/p><\/aside>$/);
+    for (const junk of ["Citing this work", "License", "licensed under", "first published"]) expect(a.bodyHtml).not.toContain(junk);
+    // in the saved book the note is a real footnote: a tappable number in the sentence, its text out of the flow
+    const { doc } = parseEpubSync(buildArticleEpub(a), "a1b2c3d4e5f60709", Date.now());
+    expect(doc.stats.noterefs).toBe(1); expect(doc.stats.resolved).toBe(1);
+    const out = doc.sections[0].html;
+    expect(out).toMatch(/learning systems<sup><a [^>]*class="nref"[^>]*>1<\/a><\/sup> could offer automated feedback\./);
+    expect(out).toMatch(/<aside id="s0-sn1"[^>]*hidden><p data-b="\d+">For instance/);
+    // the essay's own sections stay, even with a heading of the same name in the middle
+    const mid = extractArticle(`<html><body><article><h1>Software</h1><h2>License</h2>${essay}<h2>Why it matters</h2>${essay}</article></body></html>`, "https://example.org/s");
+    expect(mid.bodyHtml).toContain("<h2>License</h2>");
+  });
+  it("takes the title without the site's name and never gives a domain as the author", () => {
+    const html = `<html><head><title>Politics and the English Language | The Orwell Foundation</title><meta property="og:site_name" content="The Orwell Foundation"></head><body><article><h1>Politics and the English Language</h1>${essay}</article></body></html>`;
+    const a = extractArticle(html, "https://www.orwellfoundation.com/x/");
+    expect(a.title).toBe("Politics and the English Language");
+    const b = extractArticle(`<html><head><title>How to Do Great Work</title></head><body>${essay}</body></html>`, "https://paulgraham.com/greatwork.html");
+    expect(b.author).not.toMatch(/\.(com|org|edu)$/);
+  });
+  it("takes a byline as the author, never a 'by' inside a sentence", () => {
+    const prose = `<html><head><title>Machines</title></head><body><article><h1>Machines</h1><p>The method was discovered by Alan Turing in 1936, and it changed what machines could do for the people who used them.</p>${essay}</article></body></html>`;
+    expect(extractArticle(prose, "https://example.org/m").author).toBe("");
+    const byline = `<html><head><title>Machines</title></head><body><article><h1>Machines</h1><p class="meta">By Grace Hopper</p>${essay}</article></body></html>`;
+    expect(extractArticle(byline, "https://example.org/m").author).toBe("Grace Hopper");
+  });
+  it("reads a 1990s page whose text has no paragraph tags", () => {
+    const old = `<title>As We May Think</title><center><h1>As We May Think</h1>by <b>Vannevar Bush</b></center><hr><blockquote>An editor's note of a few sentences that introduces the article to the readers of the magazine.</blockquote>
+      ${Array.from({ length: 5 }, (_, i) => `Text block ${i + 1} written as plain lines of an old web page about science and the record of human knowledge, long enough to count.<p>`).join("\n")}`;
+    const a = extractArticle(old, "https://www.w3.org/History/1945/vbush/vbush-all.shtml");
+    expect(a.title).toBe("As We May Think");
+    expect(a.bodyHtml.replace(/<[^>]+>/g, " ")).toContain("Text block 5");
+  });
+});
+
+import { guessLang } from "../src/core/article";
+describe("the language of text with no lang attribute", () => {
+  const es = "La paciencia del jardinero no es una virtud que se aprenda en un día. Se trata de volver cada mañana a la tierra, de mirar lo que no ha cambiado y de seguir con el trabajo, porque las raíces crecen donde no se ven.";
+  const en = "The patience of a gardener is not a virtue you learn in a day. It is the habit of going back to the soil each morning, of looking at what has not changed, and of doing the work anyway.";
+  it("is read from its common words", () => {
+    expect(guessLang(es)).toBe("es");
+    expect(guessLang(en)).toBe("en");
+    expect(guessLang("Ok.", "es")).toBe("es"); // too short to tell: the fallback
+  });
+  it("is kept when text is pasted (a Spanish article was saved as English until 2026-12-08)", () => {
+    expect(articleFromText("Jardines", es).lang).toBe("es");
+  });
+});
+
+import { articleProblem } from "../src/ui/article-problem";
+import { ArticleError } from "../src/core/article";
+describe("a link that cannot be saved", () => {
+  it("is explained in the reader's language, never as a code or in English by default", () => {
+    expect(articleProblem(new ArticleError("media"))).toMatch(/^Video and podcast links/);
+    expect(articleProblem(new Error(""))).toBe("The link could not be saved.");
+  });
+});

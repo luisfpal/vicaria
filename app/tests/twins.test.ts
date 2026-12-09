@@ -1,0 +1,31 @@
+// A book already in the library is not added twice when the reader brings another copy of it (another edition, the
+// same book from another shop): same title and author, different file. The same file is simply the same book.
+import "fake-indexeddb/auto";
+import { describe, it, expect } from "vitest";
+import { readFileSync } from "node:fs";
+import { unzipSync, zipSync, strToU8 } from "fflate";
+import { importBytes, importUnlessTwin, listBooks, twinKey } from "../src/core/library";
+
+const file = (p: string) => new Uint8Array(readFileSync(new URL(p, import.meta.url)));
+// the same book in a different file: repacked with one more entry, so its bytes (and id) differ
+const repacked = (b: Uint8Array) => { const { mimetype, ...rest } = unzipSync(b); return zipSync({ mimetype: [mimetype, { level: 0 }], ...rest, "extra.txt": strToU8("another shop") } as never); };
+describe("twins", () => {
+  it("matches title and author, ignoring case, accents and punctuation; never without an author", () => {
+    expect(twinKey({ title: "Meditations", author: "Marcus Aurelius" })).toBe(twinKey({ title: "meditations.", author: "MARCUS  AURELIUS" }));
+    expect(twinKey({ title: "Cien años", author: "García Márquez" })).toBe(twinKey({ title: "Cien anos", author: "Garcia Marquez" }));
+    expect(twinKey({ title: "Untitled", author: "" })).toBe("");
+  });
+  it("another copy of a book here is a twin and adds nothing; the same file is the same book", async () => {
+    const a = await importBytes(file("../public/classics/meditations.epub"));
+    const before = (await listBooks()).length;
+    const again = await importUnlessTwin(file("../public/classics/meditations.epub"));
+    expect(again).toMatchObject({ twin: false, book: { id: a.id } });
+    const other = await importUnlessTwin(repacked(file("../public/classics/meditations.epub")));
+    expect(other.twin).toBe(true);
+    expect(other.book.id).toBe(a.id); // the twin answer names the book already here
+    expect((await listBooks()).length).toBe(before);
+    const different = await importUnlessTwin(file("../../tests/corpus/pg132.epub"));
+    expect(different.twin).toBe(false);
+    expect((await listBooks()).length).toBe(before + 1);
+  });
+});

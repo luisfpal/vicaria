@@ -1,0 +1,14 @@
+[project]
+name = "vicaria-ears"
+version = "0.1.0"
+description = "Listening tools for Vicaria's evaluation: word error rates, narration gaps and pitch, recogniser judge"
+requires-python = ">=3.12"
+dependencies = [
+    "jiwer>=4.0",
+    "librosa>=0.11",
+    "numpy>=2.0",
+    "scipy>=1.14",
+    "soundfile>=0.13",
+    "mlx-whisper>=0.4; sys_platform == 'darwin'",
+    "faster-whisper>=1.1; sys_platform != 'darwin'",
+]

@@ -1,0 +1,228 @@
+<?xml version="1.0" encoding="utf-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom" xmlns:opds="http://opds-spec.org/2010/catalog" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:opensearch="http://a9.com/-/spec/opensearch/1.1/" xmlns:relevance="http://a9.com/-/opensearch/extensions/relevance/1.0/">
+<id>http://www.gutenberg.org/ebooks/search.opds/?query=meditations</id>
+<updated>2026-12-08T11:08:41Z</updated>
+<title>Books: meditations</title>
+<subtitle>Free eBooks since 1971.</subtitle>
+<author>
+<name>Project Gutenberg</name>
+<uri>https://www.gutenberg.org</uri>
+<email>webmaster@gutenberg.org</email>
+</author>
+<icon>https://www.gutenberg.org/gutenberg/favicon.ico</icon>
+<link rel="search" type="application/opensearchdescription+xml" title="Project Gutenberg Catalog Search" href="https://www.gutenberg.org/catalog/osd-books.xml"/>
+<link rel="self" title="This Page" type="application/atom+xml;profile=opds-catalog" href="/ebooks/search.opds/?query=meditations"/>
+<link rel="alternate" type="text/html" title="HTML Page" href="/ebooks/search/?query=meditations"/>
+<link rel="start" title="Start Page" type="application/atom+xml;profile=opds-catalog" href="/ebooks.opds/"/>
+<link rel="next" title="Next Page" type="application/atom+xml;profile=opds-catalog" href="/ebooks/search.opds/?query=meditations&amp;start_index=26"/>
+<opensearch:itemsPerPage>25</opensearch:itemsPerPage>
+<opensearch:startIndex>1</opensearch:startIndex>
+<entry>
+<updated>2026-12-08T11:08:41Z</updated>
+<id>https://www.gutenberg.org/ebooks/subjects/search.opds/?query=meditations</id>
+<title>Subjects</title>
+<content type="text">18 subject headings match your search.</content>
+<link type="application/atom+xml;profile=opds-catalog" rel="subsection" href="/ebooks/subjects/search.opds/?query=meditations"/>
+<link type="image/png" rel="http://opds-spec.org/image/thumbnail" href="data:,"/>
+</entry>
+<entry>
+<updated>2026-12-08T11:08:41Z</updated>
+<id>https://www.gutenberg.org/ebooks/2680.opds</id>
+<title>Meditations</title>
+<content type="text">Emperor of Rome Marcus Aurelius</content>
+<link type="application/atom+xml;profile=opds-catalog" rel="subsection" href="/ebooks/2680.opds"/>
+<link type="image/png" rel="http://opds-spec.org/image/thumbnail" href="data:,"/>
+</entry>
+<entry>
+<updated>2026-12-08T11:08:41Z</updated>
+<id>https://www.gutenberg.org/ebooks/1653.opds</id>
+<title>The Imitation of Christ</title>
+<content type="text">à Kempis Thomas</content>
+<link type="application/atom+xml;profile=opds-catalog" rel="subsection" href="/ebooks/1653.opds"/>
+<link type="image/png" rel="http://opds-spec.org/image/thumbnail" href="data:,"/>
+</entry>
+<entry>
+<updated>2026-12-08T11:08:41Z</updated>
+<id>https://www.gutenberg.org/ebooks/55317.opds</id>
+<title>The Meditations of the Emperor Marcus Aurelius Antoninus</title>
+<content type="text">Emperor of Rome Marcus Aurelius</content>
+<link type="application/atom+xml;profile=opds-catalog" rel="subsection" href="/ebooks/55317.opds"/>
+<link type="image/png" rel="http://opds-spec.org/image/thumbnail" href="data:,"/>
+</entry>
+<entry>
+<updated>2026-12-08T11:08:41Z</updated>
+<id>https://www.gutenberg.org/ebooks/23772.opds</id>
+<title>Devotions Upon Emergent Occasions; Together with Death's Duel</title>
+<content type="text">John Donne</content>
+<link type="application/atom+xml;profile=opds-catalog" rel="subsection" href="/ebooks/23772.opds"/>
+<link type="image/png" rel="http://opds-spec.org/image/thumbnail" href="data:,"/>
+</entry>
+<entry>
+<updated>2026-12-08T11:08:41Z</updated>
+<id>https://www.gutenberg.org/ebooks/70091.opds</id>
+<title>Six metaphysical meditations</title>
+<content type="text">René Descartes</content>
+<link type="application/atom+xml;profile=opds-catalog" rel="subsection" href="/ebooks/70091.opds"/>
+<link type="image/png" rel="http://opds-spec.org/image/thumbnail" href="data:,"/>
+</entry>
+<entry>
+<updated>2026-12-08T11:08:41Z</updated>
+<id>https://www.gutenberg.org/ebooks/23306.opds</id>
+<title>Meditationes de prima philosophia (Latin)</title>
+<content type="text">René Descartes</content>
+<link type="application/atom+xml;profile=opds-catalog" rel="subsection" href="/ebooks/23306.opds"/>
+<link type="image/png" rel="http://opds-spec.org/image/thumbnail" href="data:,"/>
+</entry>
+<entry>
+<updated>2026-12-08T11:08:41Z</updated>
+<id>https://www.gutenberg.org/ebooks/26222.opds</id>
+<title>The Imitation of Christ</title>
+<content type="text">à Kempis Thomas</content>
+<link type="application/atom+xml;profile=opds-catalog" rel="subsection" href="/ebooks/26222.opds"/>
+<link type="image/png" rel="http://opds-spec.org/image/thumbnail" href="data:,"/>
+</entry>
+<entry>
+<updated>2026-12-08T11:08:41Z</updated>
+<id>https://www.gutenberg.org/ebooks/71157.opds</id>
+<title>Essays in Zen Buddhism :  First series</title>
+<content type="text">Daisetz Teitaro Suzuki</content>
+<link type="application/atom+xml;profile=opds-catalog" rel="subsection" href="/ebooks/71157.opds"/>
+<link type="image/png" rel="http://opds-spec.org/image/thumbnail" href="data:,"/>
+</entry>
+<entry>
+<updated>2026-12-08T11:08:41Z</updated>
+<id>https://www.gutenberg.org/ebooks/73849.opds</id>
+<title>The Mediterranean :  Seaports and sea routes including Madeira, the Canary Islands, the coast of Morocco, Algeria, and Tunisia; handbook for travellers</title>
+<content type="text">Karl Baedeker</content>
+<link type="application/atom+xml;profile=opds-catalog" rel="subsection" href="/ebooks/73849.opds"/>
+<link type="image/png" rel="http://opds-spec.org/image/thumbnail" href="data:,"/>
+</entry>
+<entry>
+<updated>2026-12-08T11:08:41Z</updated>
+<id>https://www.gutenberg.org/ebooks/1397.opds</id>
+<title>The Ruins; Or, Meditation on the Revolutions of Empires and the Law of Nature</title>
+<content type="text">C.-F. Volney</content>
+<link type="application/atom+xml;profile=opds-catalog" rel="subsection" href="/ebooks/1397.opds"/>
+<link type="image/png" rel="http://opds-spec.org/image/thumbnail" href="data:,"/>
+</entry>
+<entry>
+<updated>2026-12-08T11:08:41Z</updated>
+<id>https://www.gutenberg.org/ebooks/11533.opds</id>
+<title>Theocritus, translated into English Verse</title>
+<content type="text">Theocritus</content>
+<link type="application/atom+xml;profile=opds-catalog" rel="subsection" href="/ebooks/11533.opds"/>
+<link type="image/png" rel="http://opds-spec.org/image/thumbnail" href="data:,"/>
+</entry>
+<entry>
+<updated>2026-12-08T11:08:41Z</updated>
+<id>https://www.gutenberg.org/ebooks/3254.opds</id>
+<title>Complete Project Gutenberg John Galsworthy Works</title>
+<content type="text">John Galsworthy</content>
+<link type="application/atom+xml;profile=opds-catalog" rel="subsection" href="/ebooks/3254.opds"/>
+<link type="image/png" rel="http://opds-spec.org/image/thumbnail" href="data:,"/>
+</entry>
+<entry>
+<updated>2026-12-08T11:08:41Z</updated>
+<id>https://www.gutenberg.org/ebooks/27250.opds</id>
+<title>What I Saw in America</title>
+<content type="text">G. K. Chesterton</content>
+<link type="application/atom+xml;profile=opds-catalog" rel="subsection" href="/ebooks/27250.opds"/>
+<link type="image/png" rel="http://opds-spec.org/image/thumbnail" href="data:,"/>
+</entry>
+<entry>
+<updated>2026-12-08T11:08:41Z</updated>
+<id>https://www.gutenberg.org/ebooks/22431.opds</id>
+<title>Dave Darrin on Mediterranean Service; or, With Dan Dalzell on European Duty</title>
+<content type="text">H. Irving Hancock</content>
+<link type="application/atom+xml;profile=opds-catalog" rel="subsection" href="/ebooks/22431.opds"/>
+<link type="image/png" rel="http://opds-spec.org/image/thumbnail" href="data:,"/>
+</entry>
+<entry>
+<updated>2026-12-08T11:08:41Z</updated>
+<id>https://www.gutenberg.org/ebooks/53540.opds</id>
+<title>Introduction à la vie dévote (French)</title>
+<content type="text">Saint de Sales Francis</content>
+<link type="application/atom+xml;profile=opds-catalog" rel="subsection" href="/ebooks/53540.opds"/>
+<link type="image/png" rel="http://opds-spec.org/image/thumbnail" href="data:,"/>
+</entry>
+<entry>
+<updated>2026-12-08T11:08:41Z</updated>
+<id>https://www.gutenberg.org/ebooks/57448.opds</id>
+<title>Meditaciones del Quijote (Spanish)</title>
+<content type="text">José Ortega y Gasset</content>
+<link type="application/atom+xml;profile=opds-catalog" rel="subsection" href="/ebooks/57448.opds"/>
+<link type="image/png" rel="http://opds-spec.org/image/thumbnail" href="data:,"/>
+</entry>
+<entry>
+<updated>2026-12-08T11:08:41Z</updated>
+<id>https://www.gutenberg.org/ebooks/10740.opds</id>
+<title>The Way of Peace</title>
+<content type="text">James Allen</content>
+<link type="application/atom+xml;profile=opds-catalog" rel="subsection" href="/ebooks/10740.opds"/>
+<link type="image/png" rel="http://opds-spec.org/image/thumbnail" href="data:,"/>
+</entry>
+<entry>
+<updated>2026-12-08T11:08:41Z</updated>
+<id>https://www.gutenberg.org/ebooks/70790.opds</id>
+<title>The spiritual exercises of St. Ignatius :  adapted to an eight days retreat and six triduums in preparation for the semi-annual renovation of the vows, all for the use of Jesuits only</title>
+<content type="text">Charles Coppens and Saint of Loyola Ignatius</content>
+<link type="application/atom+xml;profile=opds-catalog" rel="subsection" href="/ebooks/70790.opds"/>
+<link type="image/png" rel="http://opds-spec.org/image/thumbnail" href="data:,"/>
+</entry>
+<entry>
+<updated>2026-12-08T11:08:41Z</updated>
+<id>https://www.gutenberg.org/ebooks/27852.opds</id>
+<title>Gold Dust: A Collection of Golden Counsels for the Sanctification of Daily Life</title>
+<content type="text">Adrien Sylvain</content>
+<link type="application/atom+xml;profile=opds-catalog" rel="subsection" href="/ebooks/27852.opds"/>
+<link type="image/png" rel="http://opds-spec.org/image/thumbnail" href="data:,"/>
+</entry>
+<entry>
+<updated>2026-12-08T11:08:41Z</updated>
+<id>https://www.gutenberg.org/ebooks/53474.opds</id>
+<title>Prejudices, third series</title>
+<content type="text">H. L. Mencken</content>
+<link type="application/atom+xml;profile=opds-catalog" rel="subsection" href="/ebooks/53474.opds"/>
+<link type="image/png" rel="http://opds-spec.org/image/thumbnail" href="data:,"/>
+</entry>
+<entry>
+<updated>2026-12-08T11:08:41Z</updated>
+<id>https://www.gutenberg.org/ebooks/22699.opds</id>
+<title>Pipefuls</title>
+<content type="text">Christopher Morley</content>
+<link type="application/atom+xml;profile=opds-catalog" rel="subsection" href="/ebooks/22699.opds"/>
+<link type="image/png" rel="http://opds-spec.org/image/thumbnail" href="data:,"/>
+</entry>
+<entry>
+<updated>2026-12-08T11:08:41Z</updated>
+<id>https://www.gutenberg.org/ebooks/23241.opds</id>
+<title>My Daily Meditation for the Circling Year</title>
+<content type="text">John Henry Jowett</content>
+<link type="application/atom+xml;profile=opds-catalog" rel="subsection" href="/ebooks/23241.opds"/>
+<link type="image/png" rel="http://opds-spec.org/image/thumbnail" href="data:,"/>
+</entry>
+<entry>
+<updated>2026-12-08T11:08:41Z</updated>
+<id>https://www.gutenberg.org/ebooks/67978.opds</id>
+<title>Prejudices, fourth series</title>
+<content type="text">H. L. Mencken</content>
+<link type="application/atom+xml;profile=opds-catalog" rel="subsection" href="/ebooks/67978.opds"/>
+<link type="image/png" rel="http://opds-spec.org/image/thumbnail" href="data:,"/>
+</entry>
+<entry>
+<updated>2026-12-08T11:08:41Z</updated>
+<id>https://www.gutenberg.org/ebooks/60377.opds</id>
+<title>The Following of Christ, in Four Books</title>
+<content type="text">à Kempis Thomas</content>
+<link type="application/atom+xml;profile=opds-catalog" rel="subsection" href="/ebooks/60377.opds"/>
+<link type="image/png" rel="http://opds-spec.org/image/thumbnail" href="data:,"/>
+</entry>
+<entry>
+<updated>2026-12-08T11:08:41Z</updated>
+<id>https://www.gutenberg.org/ebooks/40481.opds</id>
+<title>Concerning Children</title>
+<content type="text">Charlotte Perkins Gilman</content>
+<link type="application/atom+xml;profile=opds-catalog" rel="subsection" href="/ebooks/40481.opds"/>
+<link type="image/png" rel="http://opds-spec.org/image/thumbnail" href="data:,"/>
+</entry>
+</feed>

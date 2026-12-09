@@ -1,0 +1,27 @@
+# Changelog
+
+Notable changes for readers and contributors. Newest first. Versions follow `app/package.json`.
+
+## 1.0.0 (2026-12-09)
+
+The first public release.
+
+- **Read what you bring.** DRM-free EPUBs and PDFs, and articles saved from a link or pasted as text. Discover finds
+  free books on Project Gutenberg, Open Library and Wikisource (English and Spanish) and adds them in one tap. Every
+  file is checked before it opens: zip bombs are refused, and scripts and remote trackers are removed.
+- **Listen.** An on-device voice reads at audiobook pace and lights each sentence as it is spoken, with controls on
+  the lock screen. Read along listens while you read aloud and marks the word you stumbled on.
+- **Mark and find.** Highlights in named colours, notes, sticky notes, bookmarks and tags. Places gathers them across
+  the library.
+- **Ideas.** Tie a passage to one of 81 mental models in 10 disciplines, or to a model of your own, and the tree shows
+  what you read under each idea, from every book and article. An AI can suggest ties from your highlights; each stays
+  a suggestion until you keep it. The graph shows the tags your reading shares.
+- **Ask the book.** Answers cite the passages they come from, and a tap opens the page. Chapter cards, a short
+  podcast about a book, live voice conversation, translation of a chapter, and look up on any word. AI is optional:
+  an API key from OpenRouter, DeepSeek, OpenAI, Anthropic, Google or xAI, or on a computer the Claude, Codex or
+  Gemini app you are already signed in to, or Ollama.
+- **Wiser.** A daily thought from your own highlights, short lessons on a mental model, and highlights that come
+  back as questions days later.
+- **Your devices, no account.** Scan a code to pair a phone, tablet and computer; changes go directly between them,
+  or wait encrypted on public relays. Backups and an annotated EPUB export keep your notes yours.
+- **Every screen in English and Spanish**, and every item named for what it is: a book, an article, a PDF.

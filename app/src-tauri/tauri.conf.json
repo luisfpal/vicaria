@@ -1,0 +1,77 @@
+{
+  "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
+  "productName": "Vicaria",
+  "version": "../package.json",
+  "identifier": "io.github.luisfpal.vicaria",
+  "build": {
+    "frontendDist": "../dist",
+    "devUrl": "http://localhost:5173",
+    "beforeDevCommand": "npm run dev",
+    "beforeBuildCommand": "VIC_BASE=/ npm run build"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "Vicaria",
+        "width": 1100,
+        "height": 800,
+        "minWidth": 420,
+        "minHeight": 560,
+        "resizable": true,
+        "fullscreen": false,
+        "dragDropEnabled": false
+      }
+    ],
+    "security": {
+      "csp": null,
+      "headers": {
+        "Cross-Origin-Opener-Policy": "same-origin",
+        "Cross-Origin-Embedder-Policy": "credentialless"
+      }
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": [
+      "app",
+      "dmg",
+      "appimage",
+      "deb",
+      "rpm"
+    ],
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "android": {
+      "minSdkVersion": 26
+    },
+    "iOS": {
+      "minimumSystemVersion": "15.0"
+    },
+    "category": "Education",
+    "shortDescription": "Read a book, ask it anything, keep what it taught you.",
+    "fileAssociations": [
+      { "ext": ["epub"], "name": "EPUB Book", "mimeType": "application/epub+zip" },
+      { "ext": ["pdf"], "name": "PDF Document", "mimeType": "application/pdf" }
+    ],
+    "createUpdaterArtifacts": true,
+    "macOS": {
+      "signingIdentity": "-",
+      "minimumSystemVersion": "12.0"
+    }
+  },
+  "plugins": {
+    "updater": {
+      "requireSignedVersion": true,
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDIzQUJGNzFBQkM4QUY1NDkKUldSSjlZcThHdmVySTRoa0RJanF1aEUvWGNzV0dwNXdLTkVSTjlGUEYwcUNFTnNaM013bElEZTYK",
+      "endpoints": [
+        "https://github.com/luisfpal/vicaria/releases/latest/download/latest.json"
+      ]
+    }
+  }
+}

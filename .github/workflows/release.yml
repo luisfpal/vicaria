@@ -1,0 +1,181 @@
+name: Release
+# A tag like v1.2.1 builds every download: Mac (Apple silicon and Intel), Linux AppImage and .deb, the Android APK,
+# and latest.json for the desktop updater, then publishes both versioned and stable 1-click filenames on GitHub Releases.
+# Secrets (Settings > Secrets and variables > Actions):
+#   TAURI_SIGNING_PRIVATE_KEY, TAURI_SIGNING_PRIVATE_KEY_PASSWORD   the updater signing key (npx tauri signer generate)
+#   ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD   the APK keystore
+# Variable: UPDATER_PUBKEY   the public half of the updater key
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+permissions:
+  contents: write
+env:
+  CI: "true"
+jobs:
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-latest, target: aarch64-apple-darwin, arch: aarch64, bundles: "app,dmg" }
+          - { os: macos-15-intel, target: x86_64-apple-darwin, arch: x64, bundles: "app,dmg" }
+          - { os: ubuntu-24.04, target: x86_64-unknown-linux-gnu, arch: amd64, bundles: "appimage,deb,rpm" }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, cache: npm, cache-dependency-path: app/package-lock.json }
+      - uses: dtolnay/rust-toolchain@stable
+        with: { targets: "${{ matrix.target }}" }
+      - uses: swatinem/rust-cache@v2
+        with: { workspaces: app/src-tauri }
+      - if: startsWith(matrix.os, 'ubuntu')
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libfuse2t64 rpm
+      - run: npm ci
+        working-directory: app
+      - name: Build
+        working-directory: app
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+        run: |
+          # Tauri treats an empty APPLE_CERTIFICATE env var as a set .p12 certificate; unset when no secret is configured.
+          [ -z "${APPLE_CERTIFICATE:-}" ] && unset APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY
+          # Use a stable Developer ID identity when provided so macOS Keychain preserves ACLs across updates;
+          # otherwise keep ad-hoc signing ("-") from tauri.conf.json.
+          SIGN_CFG=""
+          if [ -n "${APPLE_SIGNING_IDENTITY:-}" ]; then
+            SIGN_CFG=",\"bundle\":{\"macOS\":{\"signingIdentity\":\"${APPLE_SIGNING_IDENTITY}\"}}"
+          fi
+          # Retry once on transient macOS bundle_dmg.sh hdiutil races
+          for attempt in 1 2; do
+            npx tauri build --target ${{ matrix.target }} --bundles ${{ matrix.bundles }} \
+              --config "{\"plugins\":{\"updater\":{\"pubkey\":\"${{ vars.UPDATER_PUBKEY }}\"}}${SIGN_CFG}}" && break
+            [ "$attempt" -eq 2 ] && exit 1
+            sleep 5
+          done
+      - name: Collect
+        shell: bash
+        run: |
+          set -e
+          B=app/src-tauri/target/${{ matrix.target }}/release/bundle
+          V=$(node -p "require('./app/package.json').version")
+          mkdir out
+          case "${{ matrix.os }}" in
+            macos*) cp $B/dmg/*.dmg out/Vicaria_${V}_${{ matrix.arch }}.dmg
+                    if [ "${{ matrix.arch }}" = "aarch64" ]; then
+                      cp $B/dmg/*.dmg out/Vicaria-Mac-AppleSilicon.dmg
+                    else
+                      cp $B/dmg/*.dmg out/Vicaria-Mac-Intel.dmg
+                    fi
+                    cp $B/macos/Vicaria.app.tar.gz out/Vicaria_${V}_${{ matrix.arch }}.app.tar.gz
+                    cp $B/macos/Vicaria.app.tar.gz.sig out/Vicaria_${V}_${{ matrix.arch }}.app.tar.gz.sig ;;
+            *)      cp $B/appimage/*.AppImage out/Vicaria_${V}_${{ matrix.arch }}.AppImage
+                    cp $B/appimage/*.AppImage out/Vicaria-Linux.AppImage
+                    cp $B/appimage/*.AppImage.sig out/Vicaria_${V}_${{ matrix.arch }}.AppImage.sig
+                    cp $B/deb/*.deb out/Vicaria_${V}_${{ matrix.arch }}.deb
+                    cp $B/deb/*.deb out/Vicaria-Linux.deb
+                    RPM=$(find "$B/rpm" -name '*.rpm' | head -1)
+                    cp "$RPM" out/Vicaria_${V}_${{ matrix.arch }}.rpm
+                    cp "$RPM" out/Vicaria-Linux.rpm ;;
+          esac
+      - uses: actions/upload-artifact@v4
+        with: { name: "desktop-${{ matrix.arch }}-${{ matrix.os }}", path: out/* }
+  android:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, cache: npm, cache-dependency-path: app/package-lock.json }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - name: Android SDK pieces (the runner image already has the SDK)
+        run: |
+          SDKM=$(ls "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager | head -1)
+          yes | "$SDKM" --licenses >/dev/null || true
+          "$SDKM" "platforms;android-36" "build-tools;36.0.0" "ndk;27.0.12077973"
+      - uses: dtolnay/rust-toolchain@stable
+        with: { targets: "aarch64-linux-android" }
+      - run: npm ci
+        working-directory: app
+      - name: Keystore
+        run: echo "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" | base64 -d > "$RUNNER_TEMP/vicaria.jks"
+      - name: Build
+        working-directory: app
+        env:
+          VIC_KEYSTORE: ${{ runner.temp }}/vicaria.jks
+          VIC_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          VIC_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          VIC_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          export NDK_HOME="$ANDROID_HOME/ndk/27.0.12077973"
+          ls "$NDK_HOME" >/dev/null
+          NDK_BIN="$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          export CC_aarch64_linux_android="$NDK_BIN/aarch64-linux-android24-clang"
+          export AR_aarch64_linux_android="$NDK_BIN/llvm-ar"
+          npx tauri android build --apk --aab --target aarch64
+      - name: Collect
+        run: |
+          V=$(node -p "require('./app/package.json').version")
+          mkdir out
+          cp app/src-tauri/gen/android/app/build/outputs/apk/universal/release/*.apk out/Vicaria_${V}_android.apk
+          cp app/src-tauri/gen/android/app/build/outputs/apk/universal/release/*.apk out/Vicaria-Android.apk
+          AAB=$(find app/src-tauri/gen/android/app/build/outputs/bundle -name '*.aab' | head -1)
+          [ -n "$AAB" ] && cp "$AAB" out/Vicaria_${V}_android.aab
+      - uses: actions/upload-artifact@v4
+        with: { name: android, path: out/* }
+  ios:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, cache: npm, cache-dependency-path: app/package-lock.json }
+      - uses: dtolnay/rust-toolchain@stable
+        with: { targets: "aarch64-apple-ios" }
+      - uses: swatinem/rust-cache@v2
+        with: { workspaces: app/src-tauri }
+      - run: npm ci
+        working-directory: app
+      - name: Build unsigned iPad and iPhone app
+        working-directory: app
+        run: |
+          npx tauri ios init --ci --skip-targets-install
+          npx tauri ios build --ci --target aarch64 --no-sign --archive-only
+      - name: Package IPA
+        shell: bash
+        run: |
+          set -e
+          V=$(node -p "require('./app/package.json').version")
+          APP=$(find app/src-tauri/gen/apple/build -name 'Vicaria.app' -type d | head -1)
+          [ -n "$APP" ] || { echo "Vicaria.app not found in iOS archive"; find app/src-tauri/gen/apple/build -maxdepth 5; exit 1; }
+          mkdir -p out tmp-ipa/Payload
+          cp -R "$APP" tmp-ipa/Payload/Vicaria.app
+          (cd tmp-ipa && zip -qr ../out/Vicaria_${V}_ios.ipa Payload)
+          cp out/Vicaria_${V}_ios.ipa out/Vicaria-iOS.ipa
+      - uses: actions/upload-artifact@v4
+        with: { name: ios, path: out/* }
+  publish:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [desktop, android, ios]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - uses: actions/download-artifact@v4
+        with: { path: out, merge-multiple: true }
+      - name: latest.json
+        run: |
+          V=$(node -p "require('./app/package.json').version")
+          [ "${GITHUB_REF_NAME#v}" = "$V" ] || { echo "tag $GITHUB_REF_NAME does not match package version $V"; exit 1; }
+          node app/scripts/latest-json.mjs "$V" out "https://github.com/${{ github.repository }}/releases/download/${GITHUB_REF_NAME}" > out/latest.json
+      - name: Publish
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          # a draft first: a maintainer reads the notes and presses Publish (pre-release tags stay pre-releases)
+          gh release create "$GITHUB_REF_NAME" out/* --draft --generate-notes $(echo "$GITHUB_REF_NAME" | grep -q -- '-' && echo --prerelease)

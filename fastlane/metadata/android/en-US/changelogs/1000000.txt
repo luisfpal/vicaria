@@ -1,0 +1,1 @@
+First public release. Read EPUBs, PDFs and saved articles; listen with an on-device voice; highlight, tag and tie passages to mental models in Ideas; ask a book with answers that cite their passages; sync your devices without an account. English and Spanish.
