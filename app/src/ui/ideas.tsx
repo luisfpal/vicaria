@@ -13,7 +13,7 @@ import {
 import type { GraphHandle } from "./graph";
 import { t, lang } from "../core/i18n";
 import { onDoc, readDoc, saveDoc } from "../core/docs";
-import { DISCIPLINES, asTies, setOwnModels, tieKey, treeOf, type Passage, type Tie, type Ties } from "../core/tree";
+import { DISCIPLINES, MODELS, asTies, modelInfo, setOwnModels, tieKey, treeOf, type Passage, type Tie, type Ties } from "../core/tree";
 
 type View = "tree" | "list" | "graph";
 const dark = () => document.documentElement.dataset.theme === "dark";
@@ -130,10 +130,21 @@ function TreeView({ q }: { q: string }) {
   );
   return (
     <div class="tree">
-      {!tree.length && !q ? (
+      {!tree.length ? (
         <div class="tree-empty">
           <p class="muted">{t("tree.empty")}</p>
-          <div class="row">{DISCIPLINES.map(d => <span key={d[0]} class="chip small">{L === "es" ? d[2] : d[1]}</span>)}</div>
+          {/* the trunk before any leaf: each discipline opens on its models and what each one means */}
+          <p class="small"><b>{t("tree.catalog", { n: MODELS.length })}</b></p>
+          {DISCIPLINES.map(d => {
+            // with nothing tied (or nothing tied matching the search) the search looks through the catalog
+            const f = q.trim().toLowerCase(), ms = MODELS.filter(m => m[1] === d[0]).filter(m => { const x = modelInfo(m[0], L)!; return !f || `${x.name} ${x.line}`.toLowerCase().includes(f); });
+            if (!ms.length) return null;
+            return (
+            <details key={d[0]} class="tcat" open={!!f}>
+              <summary><b>{L === "es" ? d[2] : d[1]}</b><span class="m">{ms.length}</span></summary>
+              {ms.map(m => { const x = modelInfo(m[0], L)!; return <p key={m[0]} class="small tcatrow"><b>{x.name}</b> <span class="muted">{x.line}</span></p>; })}
+            </details>
+          ); })}
         </div>
       ) : tree.map(d => (
         <details key={d.id} open={tree.length <= 2 || !!q}>
@@ -143,12 +154,39 @@ function TreeView({ q }: { q: string }) {
               <button type="button" class="tmrow" aria-expanded={open === m.id} onClick={() => setOpen(open === m.id ? null : m.id)}>
                 <span>{m.name}</span><span class="m">{m.kept.length}{m.suggested.length ? ` · ${t("tree.toReview", { n: m.suggested.length })}` : ""}</span>
               </button>
-              {open === m.id && <div class="tmbody"><p class="muted small">{m.line}</p>{m.kept.map(p => leaf(p, m.id, false))}{m.suggested.map(p => leaf(p, m.id, true))}</div>}
+              {open === m.id && <div class="tmbody"><p class="muted small">{m.line}</p>{m.kept.map(p => leaf(p, m.id, false))}{m.suggested.map(p => leaf(p, m.id, true))}
+                {new Set(m.kept.map(p => p.book)).size >= 2 && <Tensions model={m} />}</div>}
             </div>
           ))}
         </details>
       ))}
       {(ps?.length ?? 0) >= 3 && <p><button type="button" class="chip" disabled={!!ai} onClick={() => void suggest()}>{ai ? t("tree.suggesting", { n: ai[0], of: ai[1] }) : t("tree.suggest")}</button></p>}
+    </div>
+  );
+}
+
+// Where the reader's passages under one model disagree: asked of the AI on request (its passages only, never titles
+// alone), shown as pairs with what each side holds; "none disagree" is an answer too.
+function Tensions({ model }: { model: { name: string; line: string; kept: Passage[] } }) {
+  const [state, setState] = useState<"idle" | "busy" | "done">("idle");
+  const [pairs, setPairs] = useState<{ a: Passage; b: Passage; why: string }[]>([]);
+  async function ask() {
+    const { activeRoute } = await import("../ai/providers"), r = activeRoute();
+    if (!r) { toast(t("ideas.aiNeedKey")); return; }
+    setState("busy");
+    try {
+      const x = await import("../ai/ties"), byId = new Map(model.kept.map(p => [p.id, p]));
+      const found = await x.findTensions(r.route, r.key, model, model.kept, L);
+      setPairs(found.map(f => ({ a: byId.get(f.a)!, b: byId.get(f.b)!, why: f.why })));
+      setState("done");
+    } catch (e) { setState("idle"); toast(e instanceof Error && e.message ? e.message : t("ideas.aiFailed"), { ms: 6000 }); }
+  }
+  const quote = (p: Passage) => <blockquote>{p.text.length > 160 ? p.text.slice(0, 159) + "…" : p.text}<span class="muted small"> · {p.title}</span></blockquote>;
+  if (state !== "done") return <p><button type="button" class="chip small" disabled={state === "busy"} onClick={() => void ask()}>{state === "busy" ? t("tree.comparing") : t("tree.disagree")}</button></p>;
+  return (
+    <div class="tensions">
+      {pairs.length ? pairs.map((x, i) => <div key={i} class="tension">{quote(x.a)}{quote(x.b)}<p class="small"><b>{t("tree.tension")}</b> {x.why}</p></div>)
+        : <p class="muted small">{t("tree.noTension")}</p>}
     </div>
   );
 }

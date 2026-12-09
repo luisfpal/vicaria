@@ -33,7 +33,8 @@ async function importSharedUrl(url: string) {
   const id = toast(t("importer.adding", { name: url.replace(/^https?:\/\//, "").slice(0, 40) }), { sticky: true });
   try {
     const [{ fetchArticleEpub }, { invoke }] = await Promise.all([import("../core/article"), import("@tauri-apps/api/core")]);
-    const { bytes, filename } = await fetchArticleEpub(url, u => invoke<string>("native_fetch_text", { url: u }));
+    const { YOUTUBE_CLIENT } = await import("../core/article");
+    const { bytes, filename } = await fetchArticleEpub(url, u => invoke<string>("native_fetch_text", { url: u }), { player: id => invoke<string>("native_youtube_player", { videoId: id, clientVersion: YOUTUBE_CLIENT }) });
     const f = new File([bytes as BlobPart], filename, { type: "application/epub+zip" });
     await importFiles([f], true);
   } catch (e) {

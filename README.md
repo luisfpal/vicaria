@@ -49,7 +49,8 @@ then shows, under each idea, your passages from every book and article. An AI ca
 each one stays a suggestion until you keep it. The graph shows the tags your reading shares.
 
 **Find something to read.** **Discover** searches Project Gutenberg, Open Library and Wikisource, in English and
-Spanish, and adds a book in one tap. Paste a link to save an essay or a newsletter as a clean, offline article.
+Spanish, and adds a book in one tap. Paste a link to save an essay or a newsletter as a clean, offline article, or, in the apps, a YouTube talk
+as its transcript.
 
 New to reading, or out of practice? The first screen offers two short stories, about nine minutes each. Tap one to
 read it, or press **Listen**.
@@ -99,7 +100,8 @@ can be sideloaded with SideStore or AltStore. It is experimental.
 - Scanned PDFs (pages that are only images) can be read and highlighted, but not searched, read aloud or asked about.
 - The first PDF needs a connection once to fetch the PDF renderer (about 650 KB).
 - Read along and dictation download a speech model the first time you use them.
-- Links to videos and podcasts are not saved yet; written pages and pasted text are.
+- A YouTube link is saved as the video's transcript in the desktop and Android apps, when the video has captions.
+  Podcast links are not saved yet.
 
 ## Build
 

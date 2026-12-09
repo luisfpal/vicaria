@@ -105,11 +105,36 @@ More episodes like this: HomeSearchYour Library`;
     expect(parsed.doc.sections[0].html).not.toContain("utm_source");
   });
 
-  it("general import refuses Spotify and YouTube links with a clear message", async () => {
+  it("refuses a podcast link, and a video link where YouTube's player cannot be asked (the web version)", async () => {
     const never = async () => { throw new Error("must not fetch"); };
     await expect(fetchArticleEpub("https://open.spotify.com/episode/2NQjkLQl?si=abc", never)).rejects.toMatchObject({ problem: "media" });
-    await expect(fetchArticleEpub("https://www.youtube.com/watch?v=dQw4w9WgXcQ", never)).rejects.toMatchObject({ problem: "media" });
-    await expect(fetchArticleEpub("https://youtu.be/dQw4w9WgXcQ", never)).rejects.toMatchObject({ problem: "media" });
+    await expect(fetchArticleEpub("https://www.youtube.com/watch?v=dQw4w9WgXcQ", never)).rejects.toMatchObject({ problem: "video" });
+    await expect(fetchArticleEpub("https://youtu.be/dQw4w9WgXcQ", never)).rejects.toMatchObject({ problem: "video" });
+  });
+
+  it("a YouTube link becomes the transcript in the spoken language, read as prose", async () => {
+    const player = JSON.stringify({ videoDetails: { title: "Inside the Mind of a Master Procrastinator | Tim Urban | TED", author: "TED" }, captions: { playerCaptionsTracklistRenderer: { captionTracks: [
+      { baseUrl: "https://www.youtube.com/api/timedtext?v=arj7oStGLkU&lang=ar", languageCode: "ar" },
+      { baseUrl: "https://www.youtube.com/api/timedtext?v=arj7oStGLkU&lang=en", languageCode: "en" },
+      { baseUrl: "https://www.youtube.com/api/timedtext?v=arj7oStGLkU&lang=en&kind=asr", languageCode: "en", kind: "asr" },
+    ] } } });
+    const srv3 = `<?xml version="1.0" encoding="utf-8" ?><timedtext format="3"><body>
+      <p t="0" d="1500">[Music]</p><p t="12645" d="1370">So in college, (Laughter)</p><p t="15349" d="1564">I was a government major,</p>
+      <p t="16937" d="2462">which means I had to write
+a lot of papers.</p><p t="70000" d="2000">Now, when a normal student writes a paper, they spread the work out.</p></body></timedtext>`;
+    const asked: string[] = [];
+    const res = await fetchArticleEpub("https://youtu.be/arj7oStGLkU?si=share", async u => { asked.push(u); return srv3; }, { player: async id => { asked.push(`player:${id}`); return player; } });
+    expect(asked).toEqual(["player:arj7oStGLkU", "https://www.youtube.com/api/timedtext?v=arj7oStGLkU&lang=en"]); // the written English track, not Arabic or automatic
+    const parsed = parseEpubSync(res.bytes, "7788776655443322", Date.now());
+    expect(parsed.doc.meta.kind).toBe("video");
+    expect(parsed.doc.meta.title).toBe("Inside the Mind of a Master Procrastinator"); // "| Tim Urban | TED" read as speaker and channel
+    expect(parsed.doc.meta.author).toBe("Tim Urban");
+    expect(parsed.doc.meta.sourceUrl).toBe("https://www.youtube.com/watch?v=arj7oStGLkU");
+    const text = parsed.doc.sections[0].blocks.join(" ");
+    expect(text).toContain("So in college, I was a government major, which means I had to write a lot of papers.");
+    expect(text).not.toMatch(/\[Music\]|Laughter|\d:\d\d/); // no sound cues, no timestamps the voice would read out
+    // no caption track at all: refused, never saved as the description
+    await expect(fetchArticleEpub("https://youtu.be/arj7oStGLkU", async () => srv3, { player: async () => JSON.stringify({ videoDetails: { title: "x" } }) })).rejects.toMatchObject({ problem: "noCaptions" });
   });
 
   it("wraps <br><br>-delimited essays (Paul Graham style) into real <p data-b> blocks", () => {
@@ -223,7 +248,36 @@ import { articleProblem } from "../src/ui/article-problem";
 import { ArticleError } from "../src/core/article";
 describe("a link that cannot be saved", () => {
   it("is explained in the reader's language, never as a code or in English by default", () => {
-    expect(articleProblem(new ArticleError("media"))).toMatch(/^Video and podcast links/);
+    expect(articleProblem(new ArticleError("media"))).toMatch(/^Podcast links are not saved yet/);
+    expect(articleProblem(new ArticleError("video"))).toMatch(/desktop and Android apps/);
     expect(articleProblem(new Error(""))).toBe("The link could not be saved.");
+  });
+});
+
+describe("pages that carry more than the essay", () => {
+  it("a MediaWiki page keeps its content and footnotes, not the wiki's header, edit links, page numbers or hatnotes", () => {
+    const html = `<html lang="en"><head><title>Essays: First Series/Self-Reliance - Wikisource</title></head><body>
+      <div id="siteSub">From Wikisource</div>
+      <div class="mw-parser-output">
+        <div class="hatnote">For works with similar titles, see Self-Reliance.</div>
+        <div id="headertemplate" class="ws-header">Essays: First Series by Ralph Waldo Emerson</div>
+        <p><span class="pagenum ws-pagenum">25</span>"Ne te quaesiveris extra."<sup class="reference"><a href="#cite_note-1">[1]</a></sup></p>
+        <p>I read the other day some verses written by an eminent painter which were original and not conventional. The soul always hears an admonition in such lines, let the subject be what it may.</p>
+        <h2>Notes<span class="mw-editsection">[edit]</span></h2>
+        <ol class="references"><li><span class="reference-text">“Do not seek yourself outside yourself.”</span></li></ol>
+      </div><div class="catlinks">Hidden category</div></body></html>`;
+    const a = extractArticle(html, "https://en.wikisource.org/wiki/Essays:_First_Series/Self-Reliance");
+    const text = a.bodyHtml.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+    expect(text).toContain("Ne te quaesiveris extra");
+    expect(text).toContain("Do not seek yourself outside yourself");
+    for (const furniture of ["From Wikisource", "similar titles", "Essays: First Series by", "[edit]", "Hidden category", " 25 "]) expect(text).not.toContain(furniture);
+  });
+  it("an advertising line, a list of translations and a heading left at the end are dropped", () => {
+    const body = "To do something well you have to like it. That idea is not exactly novel, and doing what you love is complicated for most of us. ".repeat(3);
+    const html = `<html><body><article><p>Want to start a startup? Get funded by <a href="/yc">Y Combinator</a>.</p><p>${body}</p><p>Thanks to Trevor Blackwell for reading drafts of this.</p><p><a>Hebrew Translation</a> <a>Japanese Translation</a></p><h2>Related</h2></article></body></html>`;
+    const text = extractArticle(html, "https://paulgraham.com/love.html").bodyHtml.replace(/<[^>]+>/g, " ");
+    expect(text).toContain("To do something well");
+    expect(text).toContain("Thanks to Trevor Blackwell");
+    expect(text).not.toMatch(/Y Combinator|Translation|Related/);
   });
 });

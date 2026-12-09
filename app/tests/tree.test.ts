@@ -96,3 +96,28 @@ describe("the reader's own models", () => {
     expect(treeOf(ties, [P("m1"), P("m2")], "es").some(d => d.id === YOURS)).toBe(false);
   });
 });
+
+import { tensionsPrompt, parseTensions } from "../src/ai/ties";
+describe("where the reader's passages disagree", () => {
+  const a = P("ma", "meditations", "Our perturbations come only from the opinion which is within us, not from the things themselves.");
+  const b = P("mb", "self-reliance", "Nothing can bring you peace but yourself; trust thyself, and the world will arrange itself around you.");
+  const c = P("mc", "meditations", "Do not waste the remainder of thy life in thoughts about others, unless it serves the common good.");
+  it("asks from the passages and their sources, in the reader's language", () => {
+    const { system, user } = tensionsPrompt({ name: "What is in our control", line: "Separate what you can change from what you cannot." }, [a, b], "es");
+    expect(system).toContain('"What is in our control"');
+    expect(system).toContain("in Spanish");
+    expect(JSON.parse(user)).toEqual([{ id: "ma", source: "Book meditations", text: a.text }, { id: "mb", source: "Book self-reliance", text: b.text }]);
+  });
+  it("keeps only pairs of real passages from two different sources, once each, at most three", () => {
+    const text = JSON.stringify({ pairs: [
+      { a: "ma", b: "mb", why: "Marcus locates peace in judgment; Emerson in trusting oneself." },
+      { a: "mb", b: "ma", why: "the same pair again" },
+      { a: "ma", b: "mc", why: "same book" },
+      { a: "ma", b: "zz", why: "unknown passage" },
+      { a: "mb", b: "mc", why: "" },
+    ] });
+    expect(parseTensions("Sure: " + text, [a, b, c])).toEqual([{ a: "ma", b: "mb", why: "Marcus locates peace in judgment; Emerson in trusting oneself." }]);
+    expect(parseTensions('{"pairs":[]}', [a, b])).toEqual([]);
+    expect(parseTensions("not json", [a, b])).toEqual([]);
+  });
+});

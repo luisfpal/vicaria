@@ -629,7 +629,12 @@ input[type="range"] { accent-color: var(--ink); }
 .leaf blockquote { margin: 0 0 4px; font-family: var(--serif); }
 .leaf.sug blockquote { color: var(--muted); }
 .tree-empty .row { gap: 6px; flex-wrap: wrap; }
+.tcatrow { margin: 0 0 8px 12px; line-height: 1.45; }
 
 /* what an item is, before its author when it is not a book (library cards, Ideas rows and tree) */
 .kind-badge { display: inline-block; margin-right: 5px; padding: 0 5px; border-radius: 4px; font-size: 10px; font-weight: 600; line-height: 1.5; vertical-align: 1px; background: var(--surface); color: var(--ink); border: 1px solid var(--line); }
 .tiepick .tieadd { margin: 8px 0 2px; }
+
+/* pairs of the reader's passages that pull against each other, under a model of the Ideas tree */
+.tension { border-left: 3px solid var(--accent); padding: 4px 0 4px 10px; margin: 10px 0; }
+.tension blockquote { margin: 0 0 6px; }

@@ -156,21 +156,45 @@ if (!/virtue\s*3/.test(legend)) fail(`"virtue" should join the article, the vide
 const glabel = await p.locator(".sg").getAttribute("aria-label");
 if (!glabel?.startsWith("Graph of 8 items")) fail(`the graph is labelled "${glabel}"`);
 await shot("ideas-graph");
-// tie the article's passage to a model from its sheet, then find it in the tree as an article's
-await openTitle("The Patience of Gardeners");
-if (!await waitDrawn(p, () => true, 5000)) fail("the article's highlight is not drawn when it is opened again");
-await clickMark(p, {});
-await p.locator(".popover.sheet").first().waitFor({ timeout: 3000 }).catch(() => fail("tapping the article's highlight opened no sheet"));
-await p.locator(".popover.sheet .chip", { hasText: /^Ideas/ }).click();
-await p.locator(".tiepick input[type=search]").fill("Habit");
-await p.locator(".tiepick .tierow", { hasText: "Habit loops" }).first().click();
-await p.locator('.tiepick button[aria-label="Close"]').click();
-await p.locator(".popover.sheet .btn", { hasText: "Done" }).click();
+// tie the article's passage and the book's to one model from their sheets, then find them in the tree
+const tieTo = async (title, model) => {
+  await openTitle(title);
+  if (!await waitDrawn(p, () => true, 5000)) fail(`the highlight in "${title}" is not drawn when it is opened again`);
+  await clickMark(p, {});
+  await p.locator(".popover.sheet").first().waitFor({ timeout: 3000 }).catch(() => fail(`tapping the highlight in "${title}" opened no sheet`));
+  await p.locator(".popover.sheet .chip", { hasText: /^Ideas/ }).click();
+  await p.locator(".tiepick input[type=search]").fill(model.split(" ")[0]);
+  await p.locator(".tiepick .tierow", { hasText: model }).first().click();
+  await p.locator('.tiepick button[aria-label="Close"]').click();
+  await p.locator(".popover.sheet .btn", { hasText: "Done" }).click();
+};
+await tieTo("The Patience of Gardeners", "Habit loops");
+await tieTo("Meditations", "Habit loops");
+// the AI, mocked at its network boundary: it pairs the two passages it was sent
+await p.evaluate(() => localStorage.setItem("vic:aikey:deepseek", "sk-mock-not-a-real-key"));
+let compared = null;
+await ctx.route("https://api.deepseek.com/chat/completions", async route => {
+  const cors = { "access-control-allow-origin": "*", "access-control-allow-headers": "*", "access-control-allow-methods": "POST, OPTIONS" };
+  if (route.request().method() === "OPTIONS") return route.fulfill({ status: 204, headers: cors });
+  const body = JSON.parse(route.request().postData() || "{}"), last = body.messages.at(-1).content;
+  const sys = typeof body.messages[0].content === "string" ? body.messages[0].content : "";
+  // anything but the comparison (a key check, the daily thought) gets a plain answer
+  if (!/disagree about it/.test(sys)) return route.fulfill({ status: 200, headers: cors, contentType: "text/event-stream", body: `data: ${JSON.stringify({ choices: [{ delta: { content: "OK" } }] })}\n\ndata: [DONE]\n\n` });
+  compared = JSON.parse(last);
+  const answer = JSON.stringify({ pairs: [{ a: compared[0].id, b: compared[1].id, why: "One trains a habit by daily small acts; the other judges each act by reason first." }] });
+  return route.fulfill({ status: 200, headers: cors, contentType: "text/event-stream", body: `data: ${JSON.stringify({ choices: [{ delta: { content: answer } }] })}\n\ndata: [DONE]\n\n` });
+});
 await p.goto(BASE + "/ideas");
 await p.locator(".ideas .seg button", { hasText: "Tree" }).click().catch(() => {});
 await p.locator(".tmrow", { hasText: "Habit loops" }).click({ timeout: 10000 }).catch(() => fail("the tree has no Habit loops"));
 const leaf = await p.locator(".tmbody .leaf").first().innerText().catch(() => "");
 if (!leaf.includes("Article") || !leaf.includes("The Patience of Gardeners")) fail(`the article's passage in the tree does not say Article: ${JSON.stringify(leaf)}`);
+// two sources under one model: the tree offers to find where they disagree, and shows the pair it found
+await p.locator(".tmbody button", { hasText: "Where do these disagree?" }).click({ timeout: 5000 }).catch(() => fail("a model with passages from two sources offers no comparison"));
+await p.locator(".tension").first().waitFor({ timeout: 8000 }).catch(() => fail("the comparison shows no pair"));
+const tension = await p.locator(".tension").first().innerText().catch(() => "");
+if (!tension.includes("daily small acts") || !tension.includes("The Patience of Gardeners") || !tension.includes("Meditations")) fail(`the pair does not show both passages and why: ${JSON.stringify(tension)}`);
+if (compared?.length !== 2 || compared.some(x => !x.text || !x.source)) fail(`the AI was not sent the two passages with their sources: ${JSON.stringify(compared)}`);
 await shot("ideas-tree");
 
 // ---- Settings counts what is there ----
@@ -201,6 +225,13 @@ if (esIdeas !== "Buscar en 8 elementos") fail(`Spanish Ideas says "${esIdeas}"`)
 await checkFits(".ideas input[type=search]", "Spanish Ideas");
 await shot("ideas-es");
 
+// a phone: opening Discover must not raise the keyboard (its search took focus on every visit)
+{
+  const touch = await b.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true }), tp = await touch.newPage();
+  await tp.goto(BASE + "/discover"); await tp.locator("input[type=search]").first().waitFor(); await tp.waitForTimeout(300);
+  if (await tp.evaluate(() => document.activeElement?.matches("input[type=search]"))) fail("on a phone Discover focuses its search, raising the keyboard");
+  await touch.close();
+}
 if (errors.length) fail(`page errors: ${errors.join("; ")}`);
 await b.close(); rmSync(tmp, { recursive: true });
 if (failed) { console.error(`failures (${failed})`); process.exit(1); }

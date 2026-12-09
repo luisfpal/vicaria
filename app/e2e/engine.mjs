@@ -3,7 +3,7 @@
 // a persistent one in its own temporary folder: WebKit's default context is ephemeral like a private window, where
 // it refuses to store a Blob in IndexedDB ("Error preparing Blob/File data"), which a real Safari window does not.
 import { chromium as cr, firefox, webkit, devices } from "playwright";
-import { mkdtempSync, rmSync } from "node:fs"; import { tmpdir } from "node:os"; import { join } from "node:path";
+import { mkdtempSync, rmSync } from "node:fs"; import { execSync } from "node:child_process"; import { tmpdir } from "node:os"; import { join } from "node:path";
 const ipad = devices["iPad (gen 7)"];
 // VIC_ENGINE=firefox runs them in Playwright's Firefox (Gecko), the engine of the Linux browser most readers use.
 // Headless Firefox has no WebGL (the Ideas graph); VIC_HEADED=1 under xvfb-run gives it Mesa's software WebGL.
@@ -19,8 +19,17 @@ function quiet(pg) {
   pg.on = (ev, fn) => on(ev, ev === "pageerror" ? e => { if (!CANCELLED.test(String(e?.message ?? e))) fn(e); } : fn);
   return pg;
 }
+// On a Mac whose screen is locked, Playwright's WebKit hit-tests every click to <html> ("<html> intercepts pointer
+// events"), even on a page holding one button; the same runs pass while the screen is unlocked (2026-12-08 and 09).
+// Rather than an hour of timeouts that look like app bugs, a WebKit run on a locked Mac stops at once. l11 has no
+// such lock: run the WebKit suite there.
+function screenLocked() {
+  if (process.platform !== "darwin") return false;
+  try { return /<key>CGSSessionScreenIsLocked<\/key>\s*<true\/>/.test(execSync("ioreg -n Root -d1 -a", { encoding: "utf8" })); } catch { return false; }
+}
 export const chromium = process.env.VIC_ENGINE === "firefox" ? ff : process.env.VIC_ENGINE !== "webkit" ? cr : {
   async launch(o = {}) {
+    if (screenLocked()) { console.error("WebKit cannot click while this Mac's screen is locked: unlock it, or run the WebKit tests on l11."); process.exit(2); }
     const open = [];
     return {
       async newContext(opts = {}) {

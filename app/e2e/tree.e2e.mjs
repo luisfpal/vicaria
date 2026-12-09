@@ -24,6 +24,16 @@ await p.goto(BASE + "/");
 await p.locator('.lib-tools input[type="file"]').setInputFiles("public/classics/meditations.epub");
 await p.waitForURL(/\/book\/[0-9a-f]{16}/, { timeout: 30000 });
 await p.locator(".prose [data-b]").first().waitFor();
+// before any tie the tree is the catalog to learn: a discipline opens on its models and their lines
+const bookUrl = p.url();
+await p.goto(BASE + "/ideas");
+await p.locator(".tree-empty .tcat summary", { hasText: "Psychology" }).click({ timeout: 10000 }).catch(() => fail("the empty tree's disciplines do not open"));
+if (!await p.locator(".tree-empty .tcat[open] .tcatrow", { hasText: "Habit loops" }).count()) fail("an opened discipline does not list its models");
+await shot("catalog");
+await p.locator(".ideas input[type=search]").fill("sunk");
+if (await p.locator(".tree-empty .tcat[open] .tcatrow", { hasText: "Sunk cost" }).count() !== 1 || await p.locator(".tree-empty .tcatrow").count() !== 1) fail("searching the empty tree does not find the model in the catalog");
+await p.locator(".ideas input[type=search]").fill("");
+await p.goto(bookUrl); await p.locator(".prose [data-b]").first().waitFor();
 const blocks = await p.evaluate(() => [...document.querySelectorAll(".prose [data-b]")].filter(e => (e.textContent || "").length > 160).slice(0, 3).map(e => +e.dataset.b));
 const colors = ["yellow", "green", "blue"], models = ["What is in our control", "What is in our control", "Habit loops"];
 for (let i = 0; i < 3; i++) {

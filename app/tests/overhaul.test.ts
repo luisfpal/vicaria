@@ -66,8 +66,8 @@ describe("v1.2.4 real-device overhaul regressions", () => {
       `<transcript><text start="0" dur="5">First principles matter.</text><text start="50" dur="5">Second paragraph here.</text></transcript>`,
       { title: "Talk", author: "Speaker", lang: "en", sourceUrl: "https://youtu.be/dQw4w9WgXcQ" },
     );
-    expect(art.bodyHtml).toContain("[0:00] First principles matter.");
-    expect(art.bodyHtml).toContain("[0:50] Second paragraph here.");
+    // two paragraphs (50 s apart, the first ends a sentence), no timestamps for the voice to read out
+    expect(art.bodyHtml).toBe("<p>First principles matter.</p>\n<p>Second paragraph here.</p>");
   });
 
   it("podcast parser validates both solo and two-host book episodes strictly", () => {

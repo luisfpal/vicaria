@@ -2,7 +2,7 @@
 ## Sub-features
 Tree (default): disciplines, mental models, the reader's passages from every book and article; ties from a
 highlight's sheet (Ideas chip), the reader's own models ("Add ... as your own model" in the picker, branch "Your
-models"), AI suggestions kept or rejected. List: by topic, author or title, a filter per kind (books, articles,
+models"), AI suggestions kept or rejected, "Where do these disagree?" under a model with passages from two or more sources; with nothing tied, the catalog of 81 models by discipline. List: by topic, author or title, a filter per kind (books, articles,
 PDFs, videos, podcasts, posts). Graph: tags shared across what the reader read, typed links, Suggest links with AI,
 full screen, drag nodes.
 ## How to get to it (user POV)

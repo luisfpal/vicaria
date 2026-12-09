@@ -2,6 +2,21 @@
 
 Notable changes for readers and contributors. Newest first. Versions follow `app/package.json`.
 
+## 1.0.1 (2026-12-09)
+
+- **Videos as transcripts.** In the desktop and Android apps, a YouTube link is saved as the talk's transcript, in
+  the language spoken, read as prose (no timestamps or "(Laughter)" for the voice to read out), with the speaker as
+  author. A video without captions is refused rather than saved as its description. Podcast links are not saved yet.
+- **Where your passages disagree.** Under a mental model whose passages come from two or more books or articles, ask
+  which ones pull against each other; each pair comes with one sentence naming what each source holds.
+- **The catalog to learn.** Before anything is tied, the Ideas tree opens each discipline on its models and what each
+  one means, and its search looks through the catalog.
+- **Saved pages are the text.** A Wikisource or Wikipedia page keeps its text and footnotes without the wiki's
+  header, edit links and page numbers; advertising lines and lists of translations are dropped. Self-Reliance in
+  Discover now comes from Wikisource.
+- **Phones.** Discover no longer opens the keyboard on every visit; highlights shown in Ideas and Wiser drop the
+  page's footnote numbers.
+
 ## 1.0.0 (2026-12-09)
 
 The first public release.

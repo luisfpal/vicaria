@@ -246,39 +246,42 @@ async fn native_fetch_bytes(url: String) -> Result<Response, String> {
     Ok(Response::new(bytes))
 }
 
+// YouTube's player API, asked as its Android client asks: the answer lists caption tracks whose URLs work without the
+// token the watch page's own caption URLs now need. Only this endpoint, only a video id: not a general POST proxy.
+const YOUTUBE_PLAYER: &str = "https://www.youtube.com/youtubei/v1/player";
+fn youtube_player_body(video_id: &str, client_version: &str) -> Result<String, String> {
+    let id_ok = video_id.len() == 11 && video_id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+    let ver_ok = !client_version.is_empty() && client_version.len() <= 20 && client_version.chars().all(|c| c.is_ascii_digit() || c == '.');
+    if !id_ok || !ver_ok {
+        return Err("Not a YouTube video id.".into());
+    }
+    Ok(format!(r#"{{"context":{{"client":{{"clientName":"ANDROID","clientVersion":"{client_version}","hl":"en"}}}},"videoId":"{video_id}"}}"#))
+}
+
 #[tauri::command]
-async fn native_fetch_text(url: String) -> Result<String, String> {
-    let bytes = safe_fetch_limited(&url, MAX_ARTICLE_BYTES).await?;
+async fn native_youtube_player(video_id: String, client_version: String) -> Result<String, String> {
+    let body = youtube_player_body(&video_id, &client_version)?;
+    let resp = build_safe_client()?
+        .post(YOUTUBE_PLAYER)
+        .header("content-type", "application/json")
+        .body(body)
+        .send()
+        .await
+        .map_err(|e| format!("YouTube did not answer: {e}"))?;
+    if !resp.status().is_success() {
+        return Err(format!("HTTP {}", resp.status().as_u16()));
+    }
+    let bytes = resp.bytes().await.map_err(|e| format!("read response: {e}"))?;
+    if bytes.len() > MAX_ARTICLE_BYTES {
+        return Err("File is too large.".into());
+    }
     Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
 #[tauri::command]
-async fn native_probe_mirrors(hosts: Vec<String>) -> Option<String> {
-    let client = reqwest::Client::builder()
-        .user_agent("Vicaria/1.1")
-        .timeout(Duration::from_secs(4))
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .ok()?;
-    for host in hosts.into_iter().take(6) {
-        let clean = host.trim();
-        if clean.is_empty()
-            || !clean
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-')
-            || !is_public_host_str(clean)
-        {
-            continue;
-        }
-        let url = format!("https://{clean}/");
-        if let Ok(resp) = client.head(&url).send().await {
-            // Reachable mirror (even if behind standard front-door challenge) responds with HTTP status < 500
-            if resp.status().as_u16() < 500 {
-                return Some(clean.to_string());
-            }
-        }
-    }
-    None
+async fn native_fetch_text(url: String) -> Result<String, String> {
+    let bytes = safe_fetch_limited(&url, MAX_ARTICLE_BYTES).await?;
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
 #[tauri::command]
@@ -414,7 +417,7 @@ pub fn run() {
             native_read_incoming,
             native_fetch_bytes,
             native_fetch_text,
-            native_probe_mirrors,
+            native_youtube_player,
             native_web_search,
             native_ai_detect,
             native_ai_ask,
@@ -473,6 +476,27 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn youtube_player_takes_only_a_video_id_and_a_version() {
+        let body = youtube_player_body("arj7oStGLkU", "20.10.38").unwrap();
+        assert!(body.contains(r#""videoId":"arj7oStGLkU""#) && body.contains(r#""clientName":"ANDROID""#));
+        for bad in ["arj7oStGLk", "arj7oStGLkU1", "arj7oStG\"}x", "../../etc/pa"] {
+            assert!(youtube_player_body(bad, "20.10.38").is_err(), "{bad}");
+        }
+        assert!(youtube_player_body("arj7oStGLkU", "20\",\"x").is_err());
+        assert!(youtube_player_body("arj7oStGLkU", "").is_err());
+    }
+
+    // VIC_YT_LIVE=1 cargo test live_youtube -- --nocapture: asks YouTube for a TED talk's caption tracks
+    #[test]
+    fn live_youtube_player_lists_caption_tracks() {
+        if std::env::var("VIC_YT_LIVE").ok().as_deref() != Some("1") { return; }
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let text = rt.block_on(native_youtube_player("arj7oStGLkU".into(), "20.10.38".into())).unwrap();
+        assert!(text.contains("captionTracks") && text.contains("timedtext"), "no caption tracks in the answer");
+        println!("player answer: {} bytes, caption tracks present", text.len());
+    }
 
     #[test]
     fn blocks_ssrf_and_non_https_urls() {

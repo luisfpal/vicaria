@@ -196,7 +196,7 @@ export const ESSAY_PICKS: [string, string, string][] = [
   ["https://www.cs.virginia.edu/~robins/YouAndYourResearch.html", "You and Your Research", "Richard Hamming"],
   ["https://nav.al/rich", "How to Get Rich", "Naval Ravikant"],
   ["https://andymatuschak.org/books/", "Why Books Don't Work", "Andy Matuschak"],
-  ["https://emersoncentral.com/texts/essays-first-series/self-reliance/", "Self-Reliance", "Ralph Waldo Emerson"],
+  ["https://en.wikisource.org/wiki/Essays:_First_Series/Self-Reliance", "Self-Reliance", "Ralph Waldo Emerson"],
   ["https://paulgraham.com/love.html", "How to Do What You Love", "Paul Graham"],
   ["https://waitbutwhy.com/2015/12/the-tail-end.html", "The Tail End", "Tim Urban"],
   ["https://fs.blog/great-talks/psychology-human-misjudgment/", "Psychology of Human Misjudgment", "Charlie Munger"],
@@ -243,7 +243,16 @@ function ArticleCard() {
     try {
       const mod = await import("../core/article");
       // 1) General import is text-first: video and podcast links are not articles
-      if (mod.isMediaUrl(clean)) { toast(t("article.media"), { ms: 7000 }); return; }
+      // a YouTube link becomes its transcript in the apps, which can ask YouTube's player API; podcasts are not saved
+      if (mod.isMediaUrl(clean)) {
+        const yt = !!mod.youtubeIdFromUrl(clean);
+        if (!yt || !isNative()) { toast(t(yt ? "article.video" : "article.media"), { ms: 7000 }); return; }
+        const { invoke } = await import("@tauri-apps/api/core");
+        const r = await mod.fetchArticleEpub(clean, fetchText, { player: id => invoke<string>("native_youtube_player", { videoId: id, clientVersion: mod.YOUTUBE_CLIENT }) });
+        await importArticleBytes(r.title, r.bytes);
+        if (!overrideUrl) setUrl("");
+        return;
+      }
       // 2) X / Twitter post or article via public FxTwitter API
       const xPost = mod.xStatusFromUrl(clean);
       if (xPost) {
@@ -297,12 +306,12 @@ function ArticleCard() {
   return (
     <aside class="aacard artcard">
       <div class="row" style="justify-content:space-between">
-        <b>{t("discover.artCardTitle")}</b>
+        <b>{t(isNative() ? "discover.artCardTitleApp" : "discover.artCardTitle")}</b>
         <button type="button" class="link small" onClick={() => setPasteMode(!pasteMode)}>{t("discover.artPasteToggle")}</button>
       </div>
       <form class="row" onSubmit={e => { e.preventDefault(); void saveUrl(); }}>
         <input type="url" class="grow" placeholder={t("discover.artLinkPlaceholder")} aria-label={t("discover.artLinkLabel")} value={url} onInput={e => setUrl((e.target as HTMLInputElement).value)} disabled={busy} />
-        <button class="btn" disabled={busy || !url.trim()}>{busy ? t("discover.artSaving") : t("discover.artSave")}</button>
+        <button class="btn" disabled={busy || !url.trim()}>{busy ? t("discover.artSaving") : t("discover.artSaveLink")}</button>
       </form>
       <div class="row" style="margin-top:4px">
         <span class="muted small">{t("discover.essayPicks")}</span>
@@ -334,7 +343,8 @@ export function Discover() {
   const [ws, setWs] = useState<Item[] | "loading" | "error" | null>(null);
   const no = useRef(0);
   const input = useRef<HTMLInputElement>(null);
-  useEffect(() => { input.current?.focus(); }, []);
+  // ready to type with a keyboard; on a touch screen focusing would raise the keyboard over half the page on every visit
+  useEffect(() => { if (matchMedia("(pointer: fine)").matches) input.current?.focus(); }, []);
   const run = async (query: string) => {
     const n = ++no.current; setOl("loading"); setPg("loading"); setWs("loading");
     fromWikisource(query).then(l => n === no.current && setWs(ranked(query, l).slice(0, 8))).catch(() => n === no.current && setWs("error"));

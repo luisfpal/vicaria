@@ -42,6 +42,11 @@
     </screenshot>
   </screenshots>
   <releases>
+    <release version="1.0.1" date="2026-12-09">
+      <description>
+        <p>YouTube links saved as transcripts, where your passages disagree in Ideas, the catalog of models to learn, and cleaner saved pages.</p>
+      </description>
+    </release>
     <release version="1.0.0" date="2026-12-09">
       <description>
         <p>First public release: EPUB, PDF and saved articles, an on-device reading voice, highlights and notes, the Ideas tree and graph, answers that cite the book, and sync between your devices without an account.</p>

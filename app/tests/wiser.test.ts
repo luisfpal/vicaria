@@ -246,3 +246,12 @@ describe("lesson chat", () => {
     expect(m[0].content).toContain("BODY"); expect(m[1].content).toContain("Summary of the earlier conversation"); expect(m[m.length - 1]).toEqual({ role: "user", content: "and then?" });
   });
 });
+
+import { withoutNoteMarks } from "../src/wiser/source";
+describe("a passage without the page's footnote markers", () => {
+  it("drops digits glued to punctuation or a word's end, and keeps numbers that are words", () => {
+    expect(withoutNoteMarks("From my mother,3 piety and beneficence, and abstinence,4 not only")).toBe("From my mother, piety and beneficence, and abstinence, not only");
+    expect(withoutNoteMarks("he was a great teacher12 of men")).toBe("he was a great teacher of men");
+    for (const kept of ["In 1984 he wrote", "COVID-19 spread", "the B2 bomber", "an mp3 file", "Psalm 23 says", "chapter 3."]) expect(withoutNoteMarks(kept)).toBe(kept);
+  });
+});

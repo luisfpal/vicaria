@@ -51,3 +51,40 @@ export async function suggestTies(route: Route, key: string, ps: Passage[], lang
   onStep(ps.length, ps.length);
   return out;
 }
+
+// ---- where the reader's passages under one model disagree ----
+// Passages tied to the same model often come from authors who would argue: one says the habit is the self, another
+// that the self chooses its habits. The AI is asked which pairs pull against each other, from the passages alone,
+// and to say in one sentence what each side holds; none is a fine answer. Pairs must join two different items.
+export interface Tension { a: string; b: string; why: string }
+export const MAX_TENSION_PASSAGES = 24;
+export function tensionsPrompt(model: { name: string; line: string }, ps: Passage[], lang: Lang): { system: string; user: string } {
+  const system = [
+    `A reader tied these passages to the mental model "${model.name}" (${model.line}). They come from different books and articles.`,
+    "Find pairs of passages that disagree about it, pull in different directions, or limit each other: one claims what the other denies, or each holds a condition the other ignores. Agreement in different words is not a pair, and neither is a difference of topic.",
+    "Sharpest first: a pair whose claims cannot both be fully true beats a pair that differs in tone or emphasis. At most three pairs; each pair joins passages from two different sources. If none truly disagree, return no pairs.",
+    `For each pair give "why": one plain sentence of at most 30 words, in ${lang === "es" ? "Spanish" : "English"}, saying what each side holds and naming each by its source (the title), never by its id. No em dashes.`,
+    'Reply with JSON only: {"pairs":[{"a":"passage id","b":"passage id","why":"..."}]}',
+  ].join("\n");
+  const user = JSON.stringify(ps.slice(0, MAX_TENSION_PASSAGES).map(p => ({ id: p.id, source: p.title, text: p.text.slice(0, 500), ...(p.note ? { note: p.note.slice(0, 200) } : {}) })));
+  return { system, user };
+}
+export function parseTensions(text: string, ps: Passage[]): Tension[] {
+  const m = text.match(/\{[\s\S]*\}/); if (!m) return [];
+  let j: { pairs?: { a?: unknown; b?: unknown; why?: unknown }[] };
+  try { j = JSON.parse(m[0]); } catch { return []; }
+  const byId = new Map(ps.map(p => [p.id, p])), out: Tension[] = [];
+  for (const x of j.pairs ?? []) {
+    const a = byId.get(String(x.a ?? "")), b = byId.get(String(x.b ?? ""));
+    if (!a || !b || a.book === b.book || out.some(o => [o.a, o.b].sort().join() === [a.id, b.id].sort().join())) continue;
+    const why = String(x.why ?? "").replace(/\s+/g, " ").trim().slice(0, 240);
+    if (why) out.push({ a: a.id, b: b.id, why });
+    if (out.length === 3) break;
+  }
+  return out;
+}
+export async function findTensions(route: Route, key: string, model: { name: string; line: string }, ps: Passage[], lang: Lang, signal?: AbortSignal): Promise<Tension[]> {
+  const { system, user } = tensionsPrompt(model, ps, lang);
+  const res = await stream(route, key, [{ role: "system", content: system }, { role: "user", content: user }], { maxTokens: 700, json: true, signal });
+  return parseTensions(res.text, ps);
+}

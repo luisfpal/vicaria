@@ -350,6 +350,14 @@ function dropEndMatter(html: string): string {
   }
 }
 
+// classes matched as whole names: "reference" is a footnote marker, "reference-text" the note itself, which stays
+const MW_FURNITURE = /(?<![\w-])(ws-noexport|ws-header|wsbox-[\w-]+|noprint|mw-editsection|reference|ambox|navbox|headertemplate|hatnote|dablink|pagenum|ws-pagenum|shortdescription|infobox|mw-empty-elt|sistersitebox)(?![\w-])/;
+// a paragraph that advertises rather than says (Paul Graham's essays open with one, and end with a list of
+// translations) is dropped wherever it stands; so is a heading left at the very end with nothing under it
+const PROMOS = [/^Want to start a startup\? Get funded by Y Combinator\.?$/i, /^([A-Z][a-z]+ ){1,2}Translation( ([A-Z][a-z]+ ){1,2}Translation)*$/];
+function dropPromos(html: string): string {
+  return html.replace(/(<h[2-6]\b[^>]*>[\s\S]*?<\/h[2-6]>\s*)+$/, "").replace(/<p\b[^>]*>([\s\S]*?)<\/p>/g, (m, inner: string) => PROMOS.some(r => r.test(inner.replace(/<[^>]+>/g, "").replace(/\s+/g, " ").trim())) ? "" : m);
+}
 export function extractArticle(html: string, sourceUrl?: string): ExtractedArticle {
   const doc = parseDocument(html, { decodeEntities: true });
   const htmlEl = DomUtils.findOne(n => isEl(n) && n.name.toLowerCase() === "html", doc.children, true) as Element | null;
@@ -379,6 +387,15 @@ export function extractArticle(html: string, sourceUrl?: string): ExtractedArtic
     ""
   ).slice(0, 140);
 
+  // a MediaWiki page (Wikisource, Wikipedia): its content block, without the wiki's own furniture (the header
+  // template, "[edit]", hatnotes, page numbers, navigation boxes). A Wikisource essay began "From Wikisource For works
+  // with similar titles..." until 2026-12-09.
+  const wiki = DomUtils.findOne(n => isEl(n) && /\bmw-parser-output\b/.test(n.attribs.class || ""), doc.children, true) as Element | null;
+  if (wiki) {
+    const body = cleanFragment(DomUtils.getOuterHTML(wiki), MW_FURNITURE);
+    const wc = DomUtils.textContent(parseDocument(body)).split(/\s+/).filter(Boolean).length;
+    if (wc >= 15) return { title, author, lang: said || guessLang(DomUtils.textContent(parseDocument(body))), sourceUrl, bodyHtml: dropPromos(body), wordCount: wc };
+  }
   const main = findMainContainer(doc.children);
   let notes: string[] = [];
   let bodyHtml = main ? serializeClean(main.children, notes) : "";
@@ -387,7 +404,7 @@ export function extractArticle(html: string, sourceUrl?: string): ExtractedArtic
     const wholeNotes: string[] = [], whole = serializeClean(doc.children, wholeNotes);
     if (whole.length > bodyHtml.length) { bodyHtml = whole; notes = wholeNotes; }
   }
-  bodyHtml = dropEndMatter(bodyHtml) + notes.join("");
+  bodyHtml = dropPromos(dropEndMatter(bodyHtml)) + notes.join("");
   // the title once, as the page's own h1: a heading repeating it at the top of the body goes
   bodyHtml = bodyHtml.replace(new RegExp(`^<h2>${esc(title).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}</h2>`), "");
   const plainText = DomUtils.textContent(parseDocument(bodyHtml)).replace(/\s+/g, " ").trim();
@@ -533,53 +550,49 @@ export function xStatusFromUrl(url: string): { user: string; id: string } | null
   } catch { return null; }
 }
 
-export function parseYoutubeCaptionTrack(watchHtml: string): { title: string; author: string; captionUrl: string; lang: string } | null {
-  const titleMatch = watchHtml.match(/"title"\s*:\s*"((?:\\.|[^"\\])*)"/);
-  const authorMatch = watchHtml.match(/"author"\s*:\s*"((?:\\.|[^"\\])*)"/);
-  const capMatch = watchHtml.match(/"captionTracks"\s*:\s*(\[[\s\S]*?\])/);
-  if (!capMatch) return null;
-  try {
-    const tracks = JSON.parse(capMatch[1]) as { baseUrl?: string; languageCode?: string; kind?: string }[];
-    const pick = tracks.find(tr => tr.languageCode?.startsWith("en") && tr.kind !== "asr")
-      || tracks.find(tr => tr.languageCode?.startsWith("en"))
-      || tracks.find(tr => tr.languageCode?.startsWith("es"))
-      || tracks[0];
-    if (!pick?.baseUrl) return null;
-    const unesc = (s: string) => { try { return JSON.parse(`"${s}"`); } catch { return s; } };
-    return {
-      title: titleMatch ? unesc(titleMatch[1]) : "YouTube Talk",
-      author: authorMatch ? unesc(authorMatch[1]) : "YouTube",
-      captionUrl: pick.baseUrl,
-      lang: (pick.languageCode || "en").slice(0, 2),
-    };
-  } catch { return null; }
+// A caption track as prose: YouTube's older format (<text start="s">) and its newer one (<p t="ms">, words inside
+// <s>) alike. Paragraphs break at a sentence end once about 45 seconds have passed, so a transcript reads and is
+// read aloud like an essay; no timestamps in the text, which the voice would read out.
+const CUES = /\s*[\[(](?:music|laughter|laughs|applause|cheers|cheering|silence|risas|aplausos|música|musica|rires|musique)[\])]\s*/gi;
+// "Talk | Speaker | Channel": the talk as the title and the speaker as the author, not the channel (TED's form)
+export function videoTitleAuthor(title: string, channel: string): { title: string; author: string } {
+  const parts = title.split(/\s+\|\s+/).map(x => x.trim()).filter(Boolean);
+  if (parts.length >= 2 && parts[parts.length - 1].toLowerCase() === channel.toLowerCase()) {
+    parts.pop();
+    if (parts.length === 2) return { title: parts[0], author: parts[1] };
+    return { title: parts.join(" | "), author: channel };
+  }
+  return { title, author: channel };
 }
-
 export function youtubeXmlToArticle(xml: string, meta: { title: string; author: string; lang: string; sourceUrl: string }): ExtractedArticle {
   const doc = parseDocument(xml, { xmlMode: true });
-  const nodes = DomUtils.findAll(n => isEl(n) && n.name === "text", doc.children);
+  const cues = (DomUtils.findAll(n => isEl(n) && (n.name === "text" || n.name === "p"), doc.children) as Element[])
+    .map(e => ({ at: e.name === "p" ? Number(e.attribs.t || 0) / 1000 : Number(e.attribs.start || 0), text: DomUtils.textContent(e).replace(/\s+/g, " ").trim() }))
+    // sound cues are not words anyone said: "[Music]", "(Laughter)", "(Applause)" (the voice would read them out)
+    .map(c => ({ ...c, text: c.text.replace(CUES, "").replace(/\s+/g, " ").trim() }))
+    .filter(c => c.text);
   const paras: string[] = [];
-  let buf: string[] = [];
-  let bucketStart = -1;
-  const fmtTime = (sec: number) => `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, "0")}`;
-
-  for (const node of nodes) {
-    const start = Number((node as Element).attribs.start || 0);
-    const txt = DomUtils.textContent(node).replace(/\s+/g, " ").trim();
-    if (!txt) continue;
-    if (bucketStart < 0) bucketStart = start;
-    if (start - bucketStart >= 45 && buf.length) {
-      paras.push(`[${fmtTime(bucketStart)}] ${buf.join(" ")}`);
-      buf = [];
-      bucketStart = start;
-    }
-    buf.push(txt);
+  let buf: string[] = [], from = -1;
+  for (const c of cues) {
+    if (from < 0) from = c.at;
+    if (c.at - from >= 45 && buf.length && /[.?!…"”]$/.test(buf[buf.length - 1])) { paras.push(buf.join(" ")); buf = []; from = c.at; }
+    buf.push(c.text);
   }
-  if (buf.length) paras.push(`[${fmtTime(Math.max(0, bucketStart))}] ${buf.join(" ")}`);
+  if (buf.length) paras.push(buf.join(" "));
   if (!paras.length) throw new ArticleError("noCaptions");
   const bodyHtml = paras.map(p => `<p>${esc(p)}</p>`).join("\n");
   const wordCount = paras.join(" ").split(/\s+/).filter(Boolean).length;
   return { title: meta.title, author: meta.author, lang: meta.lang, sourceUrl: meta.sourceUrl, bodyHtml, wordCount };
+}
+
+// The caption track to read: one a person wrote in the language spoken in the video (the automatic track's language
+// is the spoken one), else a written English one, else the automatic track, else the first.
+export interface CaptionTrack { baseUrl: string; languageCode: string; kind?: string }
+export function pickCaptionTrack(tracks: CaptionTrack[]): CaptionTrack | null {
+  const spoken = tracks.find(t => t.kind === "asr")?.languageCode.split("-")[0];
+  const written = tracks.filter(t => t.kind !== "asr");
+  return (spoken && written.find(t => t.languageCode.split("-")[0] === spoken)) || written.find(t => t.languageCode.startsWith("en"))
+    || tracks.find(t => t.kind === "asr") || tracks[0] || null;
 }
 
 export function spotifyEpisodeFromUrl(url: string): string | null {
@@ -652,8 +665,10 @@ export function parseTranscriptToHtml(raw: string): string {
 }
 
 // Why a link could not be saved, as a code the screens turn into the reader's language (core holds no strings).
-export type ArticleProblem = "noText" | "empty" | "noCaptions" | "https" | "media" | "x";
+export type ArticleProblem = "noText" | "empty" | "noCaptions" | "https" | "media" | "video" | "x";
 export class ArticleError extends Error { constructor(public problem: ArticleProblem) { super(problem); } }
+// the Android client version YouTube's player API is asked as (src-tauri native_youtube_player)
+export const YOUTUBE_CLIENT = "20.10.38";
 export const isMediaUrl = (url: string) => !!youtubeIdFromUrl(url) || !!spotifyEpisodeFromUrl(url);
 
 // Link ingestion: X post/thread, Substack, or web essay -> clean EPUB bytes. General import is text-first, so
@@ -661,42 +676,30 @@ export const isMediaUrl = (url: string) => !!youtubeIdFromUrl(url) || !!spotifyE
 export async function fetchArticleEpub(
   rawUrl: string,
   fetchText: (u: string) => Promise<string>,
-  opts: { allowMedia?: boolean } = {},
+  // player: YouTube's player API answer for a video id, which only the apps can ask for (src-tauri native_youtube_player)
+  opts: { allowMedia?: boolean; player?: (videoId: string) => Promise<string> } = {},
 ): Promise<{ title: string; bytes: Uint8Array; filename: string; sourceKind: "youtube" | "podcast" | "x" | "essay" }> {
   const clean = cleanTrackingUrl(rawUrl);
   if (!/^https:\/\//i.test(clean)) throw new ArticleError("https");
-  if (!opts.allowMedia && isMediaUrl(clean)) throw new ArticleError("media");
+  if (youtubeIdFromUrl(clean) && !opts.player) throw new ArticleError("video");
+  if (spotifyEpisodeFromUrl(clean) && !opts.allowMedia) throw new ArticleError("media");
 
   const ytId = youtubeIdFromUrl(clean);
-  if (ytId) {
-    const html = await fetchText(`https://www.youtube.com/watch?v=${ytId}`);
-    const meta = parseYoutubeCaptionTrack(html);
-    if (meta) {
-      try {
-        const xml = await fetchText(meta.captionUrl);
-        const art = youtubeXmlToArticle(xml, { title: meta.title, author: meta.author, lang: meta.lang, sourceUrl: clean });
-        art.kind = "video";
-        art.platform = "YouTube";
-        const bytes = buildArticleEpub(art);
-        const slug = art.title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 48) || "youtube-talk";
-        return { title: art.title, bytes, filename: `${slug}.epub`, sourceKind: "youtube" };
-      } catch { /* fall through to video description fallback */ }
-    }
-    // Fallback when captions are unavailable: extract video title, channel, and structured description
-    const doc = parseDocument(html, { decodeEntities: true });
-    const title = metaContent(doc.children, ["og:title", "twitter:title"]) || "YouTube Video";
-    const desc = metaContent(doc.children, ["og:description", "description"]);
-    const authorMatch = html.match(/"author"\s*:\s*"((?:\\.|[^"\\])*)"/);
-    const author = authorMatch ? authorMatch[1].replace(/\\"/g, '"') : "YouTube";
-    if (!desc) throw new ArticleError("noCaptions");
-    const art: ExtractedArticle = {
-      title, author, lang: guessLang(desc), sourceUrl: clean, kind: "video", platform: "YouTube",
-      bodyHtml: `<p>${esc(desc)}</p>`,
-      wordCount: desc.split(/\s+/).length,
-    };
-    const bytes = buildArticleEpub(art);
+  if (ytId && opts.player) {
+    // the transcript: caption URLs from the player API work without the page's token, which the watch page's own
+    // caption URLs now require (they came back empty, and videos were saved as their description, 2026-12-09)
+    let j: { videoDetails?: { title?: string; author?: string }; captions?: { playerCaptionsTracklistRenderer?: { captionTracks?: CaptionTrack[] } } };
+    try { j = JSON.parse(await opts.player(ytId)); } catch { throw new ArticleError("noCaptions"); }
+    const track = pickCaptionTrack(j.captions?.playerCaptionsTracklistRenderer?.captionTracks ?? []);
+    if (!track) throw new ArticleError("noCaptions");
+    const named = videoTitleAuthor(j.videoDetails?.title || "YouTube video", j.videoDetails?.author || "YouTube");
+    const art = youtubeXmlToArticle(await fetchText(track.baseUrl), {
+      title: named.title.slice(0, 220), author: named.author.slice(0, 140),
+      lang: track.languageCode.split("-")[0] || "en", sourceUrl: `https://www.youtube.com/watch?v=${ytId}`,
+    });
+    art.kind = "video"; art.platform = "YouTube";
     const slug = art.title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 48) || "youtube-video";
-    return { title: art.title, bytes, filename: `${slug}.epub`, sourceKind: "youtube" };
+    return { title: art.title, bytes: buildArticleEpub(art), filename: `${slug}.epub`, sourceKind: "youtube" };
   }
 
   const spId = spotifyEpisodeFromUrl(clean);
