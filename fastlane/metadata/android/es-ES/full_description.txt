@@ -14,6 +14,6 @@ Abre cualquier EPUB o PDF sin DRM, o pega un enlace público de Substack o un en
 
 Clásicos gratuitos de Project Gutenberg, Open Library y Wikisource a un toque. En inglés y español.
 
-Para preguntar necesitas una clave de IA propia (OpenRouter, DeepSeek, OpenAI, Anthropic, Google o xAI). Leer, subrayar, repasar, guardar artículos y escuchar funcionan sin ella.
+Para preguntar, inicia sesión con el plan de ChatGPT que ya pagas, o usa una clave de IA propia (OpenRouter, DeepSeek, OpenAI, Anthropic, Google o xAI). Leer, subrayar, repasar, guardar artículos y escuchar funcionan sin ella.
 
 Código abierto, AGPL-3.0.

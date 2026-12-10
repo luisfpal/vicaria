@@ -13,8 +13,8 @@ export default async ({ page, ctx, base, shot, words }) => {
   await page.goto(base + "/"); await page.waitForTimeout(1500);
   r.words.push(await words("main")); r.firstScreen = await page.locator("main").innerText(); await shot("first-screen");
   r.jargon = /\bEPUB\b|\bPDF\b/.test(r.firstScreen);
-  // the shortest way to something read aloud: a story on the first screen (before Start here: Discover, then an essay)
-  await tap("The Gift of the Magi", () => page.locator(".startcard", { hasText: "The Gift of the Magi" }).click());
+  // the shortest way to something read aloud: a book on the first screen (before Start here: Discover, then an essay)
+  await tap("On the Shortness of Life", () => page.locator(".startcard", { hasText: "On the Shortness of Life" }).click());
   r.opened = await page.waitForURL(/\/book\//, { timeout: 30000 }).then(() => true, () => false);
   if (!r.opened) { await shot("not-opened"); return; }
   await page.locator("[data-b]").first().waitFor(); await shot("opened");

@@ -14,6 +14,6 @@ Open any DRM-free EPUB or PDF, or paste a public Substack or essay link to read 
 
 Free classics from Project Gutenberg, Open Library and Wikisource are one tap away. English and Spanish.
 
-Asking needs an AI key of your own (OpenRouter, DeepSeek, OpenAI, Anthropic, Google, or xAI). Reading, highlights, daily review, offline articles, and listening work without one.
+To ask, sign in with the ChatGPT plan you already pay for, or use an AI key of your own (OpenRouter, DeepSeek, OpenAI, Anthropic, Google, or xAI). Reading, highlights, daily review, offline articles, and listening work without one.
 
 Open source, AGPL-3.0.

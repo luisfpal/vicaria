@@ -1,0 +1,1 @@
+Inicia sesión con ChatGPT en Ajustes para preguntar al libro con tu plan de ChatGPT y sin clave de API. El primer inicio ofrece Cómo hacer un gran trabajo de Paul Graham, Meditaciones de Marco Aurelio y Sobre la brevedad de la vida de Séneca. Las portadas generadas ajustan mejor el título.

@@ -1,4 +1,4 @@
-import { books, setLibrary, toast, go, BASE, progressStore, setPrefs } from "./state";
+import { books, setLibrary, toast, go, progressStore, setPrefs } from "./state";
 import { listBooks, type LibraryBook } from "../core/read";
 import { busy, whileBusy } from "../core/busy";
 import { t } from "../core/i18n";
@@ -88,17 +88,6 @@ export async function moveLegacy(): Promise<LegacyResult | null> {
     }
     return r;
   } catch (e) { progressStore.set(null); console.warn("moving the previous library failed:", e); return null; }
-}
-
-// A classic waits on the shelf the first time. It is imported in the background after the first frame.
-export const CLASSIC = { id: "", title: "Meditations", author: "Marcus Aurelius", url: `${BASE}/classics/meditations.epub` };
-let classic: Promise<LibraryBook | null> | null = null;
-export function ensureClassic(): Promise<LibraryBook | null> {
-  if (localStorage.getItem("vic:classic") === "done") return Promise.resolve(null);
-  return classic ??= books.call("importUrl", [new URL(CLASSIC.url, location.href).href]).then(async b => {
-    localStorage.setItem("vic:classic", "done"); localStorage.setItem("vic:classic-id", b.id);
-    setLibrary(await listBooks()); return b;
-  }).catch(e => { console.warn("the starter book did not import:", e); classic = null; return null; });
 }
 
 let asked = false;

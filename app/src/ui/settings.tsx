@@ -9,6 +9,8 @@ import { Devices } from "./sync-ui";
 import { OnDevice } from "./ondevice";
 import { WiserSettings } from "./wiser-settings";
 import { ROUTES, LOCAL_ROUTES, getKey, setKey, hasKey, setModel, setActive, routeById, activeRoute, listModelInfo, listLocalModels, cachedModels, saveModels, modelsFresh, pickModel, pickPlanModel, stream, AiError, detectRouteFromKey, detectLocalTools, getLocalEnabled, setLocalEnabled, type Route, type DetectedLocalTool, type ModelInfo } from "../ai/providers";
+import { CHATGPT } from "../ai/providers";
+import { chatgptAvailable, chatgptStatus, chatgptModels, signInChatGPT, signOutChatGPT, cancelSignIn, type ChatGPTStatus } from "../ai/chatgpt";
 import { startConnect as orStart, pendingCode as orPending, finishConnect as orFinish } from "../ai/openrouter";
 import { isNative } from "./nativeupdate";
 import { Link } from "./app";
@@ -221,7 +223,7 @@ function BeforeUpdate() {
 type ListState = "ok" | "loading" | "failed";
 function ModelMenu({ id, field, models, list, retry, again }: { id: string; field: string; models: ModelInfo[]; list: ListState; retry: () => void; again: () => void }) {
   const r = routeById(id)!, listed = models.some(m => m.id === r.model);
-  const usual = LOCAL_ROUTES.some(x => x.id === id && x.model === r.model);
+  const usual = LOCAL_ROUTES.some(x => x.id === id && x.model === r.model) || !r.model;
   const label = (m: ModelInfo) => `${m.name}${m.vision === false ? ` · ${t("settings.textOnly")}` : ""}`;
   return (
     <>
@@ -231,6 +233,53 @@ function ModelMenu({ id, field, models, list, retry, again }: { id: string; fiel
         {models.map(m => <option key={m.id} value={m.id}>{label(m)}</option>)}
       </select>
       {list === "failed" && !models.length && <button type="button" class="link small" onClick={retry}>{t("settings.modelsRetry")}</button>}
+    </>
+  );
+}
+
+
+// Sign in with ChatGPT (ai/chatgpt.ts): the reader's ChatGPT plan, no key, in the desktop and Android apps. The sign-in
+// happens in the system browser; this waits for the reader to come back.
+function ChatGPTPlan({ again }: { again: () => void }) {
+  const [st, setSt] = useState<ChatGPTStatus | null>(null);
+  const [waiting, setWaiting] = useState(false);
+  const [msg, setMsg] = useState("");
+  const [models, setModels] = useState<ModelInfo[]>(() => cachedModels(CHATGPT.id));
+  const [list, setList] = useState<ListState>("ok");
+  async function learn() {
+    setList("loading");
+    const got = await chatgptModels().catch(() => [] as ModelInfo[]);
+    if (!got.length) { setList("failed"); return; }
+    setList("ok"); saveModels(CHATGPT.id, got); setModels(got);
+    const r = routeById(CHATGPT.id)!, pick = pickPlanModel(got, r.model, r.cheap);
+    if (pick !== r.model) setModel(CHATGPT.id, pick);
+    again();
+  }
+  useEffect(() => { void chatgptStatus().then(x => { setSt(x); if (x.signedIn && !modelsFresh(CHATGPT.id)) void learn(); again(); }); }, []);
+  if (!st) return null;
+  const on = activeRoute()?.route.id === CHATGPT.id;
+  if (!st.signedIn) return (
+    <div class="row">
+      {waiting
+        ? <><span class="muted small" role="status">{t("settings.chatgptWaiting")}</span><button type="button" class="link" onClick={() => { void cancelSignIn(); setWaiting(false); }}>{t("settings.cancelSignIn")}</button></>
+        : <button type="button" class="btn" onClick={async () => {
+            setWaiting(true); setMsg("");
+            try { const s2 = await signInChatGPT(); setSt(s2); setActive(CHATGPT.id); void learn(); }
+            catch (e) { const err = e as AiError; if (err.kind !== "cancelled") setMsg(err.message); }
+            finally { setWaiting(false); again(); }
+          }}>{t("settings.chatgptSignIn")}</button>}
+      {msg && <p class="muted small" role="status">{msg}</p>}
+    </div>
+  );
+  return (
+    <>
+      <div class="row">
+        <button type="button" class={`chip ${on ? "on" : ""}`} aria-pressed={on} onClick={() => { setActive(on ? "" : CHATGPT.id); again(); }}>{on ? "✓ " : ""}{t("settings.usePlan", { name: "ChatGPT" })}</button>
+        {(st.name || st.email) && <span class="muted small">{t("settings.chatgptAs", { who: st.name || st.email || "" })}</span>}
+        <button type="button" class="link small" onClick={async () => { await signOutChatGPT(); setSt({ signedIn: false }); saveModels(CHATGPT.id, []); setModels([]); again(); }}>{t("settings.signOut")}</button>
+      </div>
+      {on && <div class="row"><ModelMenu id={CHATGPT.id} field="gptmodel" models={models} list={list} retry={() => void learn()} again={again} /></div>}
+      {on && <p class="muted small">{t("settings.chatgptNote")}</p>}
     </>
   );
 }
@@ -310,6 +359,8 @@ function AiKey() {
   return (
     <>
       <h2 id="ai">{t("settings.aiHeading")}</h2>
+      {(chatgptAvailable() || localTools.length > 0) && <h3 class="small">{t("settings.plansHeading")}</h3>}
+      {chatgptAvailable() && <ChatGPTPlan again={again} />}
       {localTools.length > 0 && (
         <div class="row" role="group" aria-label={t("settings.yourPlans")}>
           {localTools.map(tool => {
@@ -325,6 +376,8 @@ function AiKey() {
         </div>
       )}
       {plan && <div class="row"><ModelMenu id={plan} field="planmodel" models={planModels} list={planList} retry={() => void learnPlan(plan)} again={again} /></div>}
+      <details class="keys" open={!chatgptAvailable() || ROUTES.some(x => hasKey(x.id))}>
+      <summary>{t("settings.orKey")}</summary>
       <label class="row">{t("settings.provider")} <select value={id} onChange={e => { setId((e.target as HTMLSelectElement).value); setVal(""); setState(""); }}>
         {ROUTES.slice(0, 2).map(x => <option key={x.id} value={x.id}>{hasKey(x.id) ? "✓ " : ""}{x.name}</option>)}
         <optgroup label={t("settings.direct")}>{ROUTES.slice(2).map(x => <option key={x.id} value={x.id}>{hasKey(x.id) ? "✓ " : ""}{x.name}</option>)}</optgroup>
@@ -349,6 +402,7 @@ function AiKey() {
       )}
       {id === "openrouter" && !has && !isNative() && <p><button class="btn ghost" onClick={() => void orStart(location.origin + BASE + "/settings")}>{t("settings.signInOpenRouter")}</button></p>}
       {state && <p class="muted small" role="status">{state}</p>}
+      </details>
     </>
   );
 }

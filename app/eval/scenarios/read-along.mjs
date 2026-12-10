@@ -16,7 +16,8 @@ export default async ({ page, ctx, base, shot }) => {
   await page.goto(`${base}/settings#models`); await page.waitForTimeout(1500);
   await page.locator("text=Dictation").locator("xpath=ancestor::*[.//button][1]").getByRole("button", { name: "Download" }).click().catch(() => {});
   for (let i = 0; i < 120; i++) { await page.waitForTimeout(1000); if (/Remove|Quitar/.test(await page.locator("main").innerText())) break; }
-  await page.goto(base + "/"); await page.locator(".startcard", { hasText: "The Gift of the Magi" }).click();
+  // the recorded clips read this story's opening; it is no longer a first-launch pick, so it is added as a file
+  await page.goto(base + "/"); await page.locator('.lib-tools input[type="file"]').setInputFiles(new URL("../../public/classics/gift-of-the-magi.epub", import.meta.url).pathname);
   await page.waitForURL(/\/book\//); await page.locator("[data-b]").first().waitFor();
   await page.getByRole("button", { name: "Listen", exact: true }).first().click();
   await page.waitForTimeout(1500);

@@ -13,8 +13,8 @@ async function leaks(p, label) {
   const ctx = await b.newContext({ locale: "es-EC", viewport: { width: 1100, height: 800 } }); const p = await ctx.newPage();
   const errors = []; p.on("pageerror", e => errors.push(String(e)));
   await p.goto(BASE + "/"); await p.getByRole("button", { name: "Añadir tu propio libro" }).first().waitFor({ timeout: 15000 }).catch(() => fail("es: shelf not in Spanish"));
-  // a first launch in Spanish offers Spanish stories
-  if (!(await p.locator(".startcard", { hasText: "El almohadón de pluma" }).count())) fail("es: the first stories are not in Spanish");
+  // a first launch in Spanish offers the books in Spanish
+  if (!(await p.locator(".startcard", { hasText: "De la brevedad de la vida" }).count())) fail("es: the first books are not in Spanish");
   if (await p.evaluate(() => document.documentElement.lang) !== "es") fail("es: html lang");
   for (const [path, word] of [["/", "Biblioteca"], ["/ideas", "Ideas"], ["/places", "Lugares"], ["/discover", "Descubrir"], ["/settings", "Ajustes"]]) {
     await p.goto(BASE + path); await p.waitForTimeout(500);

@@ -10,7 +10,7 @@ export function imageUrl(book: string, path: string): Promise<string | null> {
 
 const hue = (s: string) => { let h = 0; for (const c of s) h = (h * 31 + c.charCodeAt(0)) % 360; return h; };
 
-// a title with a long word ("Programmer") takes a smaller size, so the word fits the card instead of breaking
+// the length of a title's longest word: the cover sizes the title so that word fits (styles.css .book-card .cover strong)
 const longWord = (t: string) => Math.max(0, ...t.split(/\s+/).map(w => w.length));
 export function Cover(p: { id?: string; cover?: string | null; title: string; author: string }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -23,7 +23,7 @@ export function Cover(p: { id?: string; cover?: string | null; title: string; au
   }, [p.id, p.cover]);
   return (
     <div ref={ref} class="cover" aria-hidden="true" style={{ background: `hsl(${hue(p.title + p.author)} 28% 32%)` }}>
-      <strong class={longWord(p.title) > 9 ? "long" : undefined}>{p.title}</strong><em>{p.author}</em>
+      <strong style={{ "--w": Math.max(8, longWord(p.title)) }}>{p.title}</strong><em>{p.author}</em>
       {src && <img src={src} alt="" onLoad={e => (e.target as HTMLImageElement).classList.add("ok")} />}
     </div>
   );

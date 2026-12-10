@@ -7,7 +7,7 @@ export interface Msg { role: "system" | "user" | "assistant"; content: string | 
 export interface Route {
   id: string;
   name: string;
-  kind: "openai" | "anthropic" | "cli";
+  kind: "openai" | "anthropic" | "cli" | "chatgpt";
   base: string;        // e.g. https://api.deepseek.com
   model: string;
   vision: boolean;     // accepts images
@@ -29,8 +29,14 @@ export const LOCAL_ROUTES: Route[] = [
   { id: "local-claude", name: "Claude (local)", kind: "cli", base: "", model: "claude", vision: false, keyUrl: "", cheap: /^haiku/ },
   { id: "local-codex", name: "ChatGPT / Codex (local)", kind: "cli", base: "", model: "codex", vision: false, keyUrl: "" },
   { id: "local-gemini", name: "Google Gemini (local)", kind: "cli", base: "", model: "gemini", vision: false, keyUrl: "" },
+  { id: "local-grok", name: "Grok (local)", kind: "cli", base: "", model: "grok", vision: false, keyUrl: "" },
   { id: "local-ollama", name: "Ollama (local)", kind: "cli", base: "http://127.0.0.1:11434", model: "local", vision: false, keyUrl: "" },
 ];
+
+// The reader's ChatGPT plan through Sign in with ChatGPT (ai/chatgpt.ts, src-tauri/src/siwc.rs): no key, in the desktop
+// and Android apps. Its models come from the plan's own list after the sign-in.
+export const CHATGPT: Route = { id: "chatgpt", name: "ChatGPT", kind: "chatgpt", base: "", model: "", vision: true, keyUrl: "" };
+const chatgptSignedIn = () => lsGet("vic:ai:chatgpt") === "1";
 
 // Infer the right provider from an API key's prefix so readers never have to hunt through a dropdown.
 export function detectRouteFromKey(raw: string): string | null {
@@ -104,6 +110,16 @@ function anthropicBody(r: Route, msgs: Msg[], o: StreamOpts) {
 
 export async function stream(r: Route, key: string, msgs: Msg[], o: StreamOpts = {}): Promise<Result> {
   const t0 = performance.now();
+  if (r.kind === "chatgpt") {
+    const m = await import("./chatgpt");
+    let model = r.model;
+    if (!model) { // signed in on another screen, or the list never came: the plan's usual model
+      const list = await m.chatgptModels(); model = pickPlanModel(list, "", r.cheap);
+      if (!model) throw new AiError("ChatGPT lists no model for this plan.", "provider");
+      setModel(r.id, model);
+    }
+    return m.streamChatGPT({ ...r, model }, msgs, o, t0);
+  }
   if (r.kind === "cli") {
     const sys = msgs.filter(m => m.role === "system").map(m => typeof m.content === "string" ? m.content : m.content.map(p => p.type === "text" ? p.text : "").join("")).join("\n\n");
     const prompt = msgs.filter(m => m.role !== "system").map(m => {
@@ -183,7 +199,7 @@ const lsGet = (k: string) => { try { return localStorage.getItem(k) || ""; } cat
 const lsSet = (k: string, v: string) => { try { if (v) localStorage.setItem(k, v); else localStorage.removeItem(k); } catch { /* private mode: the setting lasts until the page closes */ } };
 export const getKey = (id: string) => lsGet(KEY(id));
 export const setKey = (id: string, key: string) => lsSet(KEY(id), key.trim());
-export const baseRoute = (id: string) => ROUTES.find(r => r.id === id) ?? LOCAL_ROUTES.find(r => r.id === id);
+export const baseRoute = (id: string) => id === CHATGPT.id ? CHATGPT : ROUTES.find(r => r.id === id) ?? LOCAL_ROUTES.find(r => r.id === id);
 // a route with the reader's own model applied
 export function routeById(id: string): Route | undefined {
   const r = baseRoute(id); if (!r) return undefined;
@@ -204,6 +220,7 @@ export const hasKey = (id: string) => !!getKey(id);
 // the provider in use: the one the reader chose (local CLI or API key), else the first configured
 export function activeRoute(): { route: Route; key: string } | null {
   const pref = lsGet("vic:ai:active");
+  if (chatgptSignedIn() && (pref === CHATGPT.id || !pref)) return { route: routeById(CHATGPT.id)!, key: "chatgpt" };
   const localId = getLocalEnabled();
   if (localId && (pref === localId || !pref)) {
     const lr = routeById(localId);

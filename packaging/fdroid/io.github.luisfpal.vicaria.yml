@@ -14,5 +14,5 @@ Repo: https://github.com/luisfpal/vicaria.git
 
 AutoUpdateMode: Version
 UpdateCheckMode: Tags
-CurrentVersion: 1.0.1
-CurrentVersionCode: 10001
+CurrentVersion: 1.0.2
+CurrentVersionCode: 1000002

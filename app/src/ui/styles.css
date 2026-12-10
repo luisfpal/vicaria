@@ -100,8 +100,10 @@ html:has(header.bar) { scroll-padding-top: calc(76px + var(--sat)); } /* not the
 @media (hover: hover) { .book-card:hover .cover { transform: translateY(-2px); box-shadow: 0 6px 16px rgba(0,0,0,.16), 0 12px 24px rgba(0,0,0,.08); } }
 /* a made-up cover starts its title below the card's ⋯ button, and a long word wraps instead of running off the edge */
 .cover strong { font-size: 16px; line-height: 1.2; overflow-wrap: break-word; hyphens: auto; }
-.book-card .cover strong { font-size: 15px; margin-top: 24px; }
-@media (max-width: 520px) { .book-card .cover strong.long { font-size: 13px; } }
+/* the title's longest word fits the cover's own width ("Procrastinator" broke mid-word on a phone): --w is that word's
+   length in characters, a bold serif letter is about 0.6em wide, and 100cqw is the cover's inner width */
+.book-card .cover { container-type: inline-size; }
+.book-card .cover strong { font-size: min(15px, calc(100cqw / (var(--w, 8) * 0.6))); margin-top: 24px; }
 .cover em { font-size: 12px; font-style: normal; opacity: .85; }
 .cover img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity .2s; }
 .cover img.ok { opacity: 1; }
@@ -638,3 +640,7 @@ input[type="range"] { accent-color: var(--ink); }
 /* pairs of the reader's passages that pull against each other, under a model of the Ideas tree */
 .tension { border-left: 3px solid var(--accent); padding: 4px 0 4px 10px; margin: 10px 0; }
 .tension blockquote { margin: 0 0 6px; }
+/* Settings, Ask about what you read: the plans first; keys fold under them */
+details.keys { margin-top: 16px; }
+details.keys > summary { cursor: pointer; padding: 6px 0; color: var(--muted); }
+details.keys[open] > summary { margin-bottom: 8px; }

@@ -2,6 +2,19 @@
 
 Notable changes for readers and contributors. Newest first. Versions follow `app/package.json`.
 
+## 1.0.2 (2026-12-09)
+
+- **Sign in with ChatGPT.** In the desktop and Android apps, sign in with your ChatGPT plan in Settings and ask the
+  book with no API key. Tokens stay in one local file on the device and never reach the web layer. API keys remain
+  available right underneath.
+- **Grok on computers.** On Mac and Linux, Vicaria now detects a signed-in Grok CLI alongside Claude, Codex, Gemini
+  and Ollama.
+- **New first-launch picks.** First launch offers Paul Graham's *How to Do Great Work*, Marcus Aurelius' *Meditations*
+  and Seneca's *On the Shortness of Life*, in English and Spanish, cleanly formatted from the first sentence to the
+  last.
+- **Cleaner made-up covers.** Generated covers size their title so the longest word fits without awkward mid-word
+  breaks.
+
 ## 1.0.1 (2026-12-09)
 
 - **Videos as transcripts.** In the desktop and Android apps, a YouTube link is saved as the talk's transcript, in

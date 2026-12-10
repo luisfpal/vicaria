@@ -68,6 +68,7 @@ class MainActivity : TauriActivity() {
     webView.addJavascriptInterface(UpdateBridge(), "VicariaUpdater")
     webView.addJavascriptInterface(InsetsBridge(), "VicariaInsets")
     webView.addJavascriptInterface(IncomingBridge(), "VicariaIncoming")
+    webView.addJavascriptInterface(LinksBridge(), "VicariaLinks")
     ViewCompat.requestApplyInsets(window.decorView)
     webView.postDelayed({ pushInsetsToWebView() }, 250)
     webView.postDelayed({ pushInsetsToWebView() }, 1000)
@@ -81,6 +82,19 @@ class MainActivity : TauriActivity() {
           appWebView?.evaluateJavascript("window.__vicMediaAction && window.__vicMediaAction('$cmd')", null)
         }
       }
+    }
+  }
+
+  // Opens an https page in the system browser: sign-in pages (Sign in with ChatGPT) refuse an embedded web view.
+  inner class LinksBridge {
+    @JavascriptInterface
+    fun open(url: String): Boolean {
+      val uri = Uri.parse(url)
+      if (uri.scheme != "https" || uri.host.isNullOrEmpty()) return false
+      return try {
+        startActivity(Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        true
+      } catch (e: Exception) { false }
     }
   }
 

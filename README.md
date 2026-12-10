@@ -52,15 +52,17 @@ each one stays a suggestion until you keep it. The graph shows the tags your rea
 Spanish, and adds a book in one tap. Paste a link to save an essay or a newsletter as a clean, offline article, or, in the apps, a YouTube talk
 as its transcript.
 
-New to reading, or out of practice? The first screen offers two short stories, about nine minutes each. Tap one to
-read it, or press **Listen**.
+New to Vicaria? The first screen offers Paul Graham's *How to Do Great Work*, Marcus Aurelius' *Meditations* and
+Seneca's *On the Shortness of Life*. Tap one to read it, or press **Listen**.
 
 ## AI, only if you want it
 
 Reading, listening, highlights and sync need no AI. For questions about a book, pick one in **Settings**:
 
-- On a computer, Vicaria finds the Claude, Codex or Gemini command-line app you are already signed in to, or Ollama,
-  and uses that, with a menu of the models your plan includes. No key needed.
+- In the desktop and Android apps, **Sign in with ChatGPT** and ask with the ChatGPT plan you already pay for. No key
+  needed.
+- On a computer, Vicaria finds the Claude, Codex, Gemini or Grok command-line app you are already signed in to, or
+  Ollama, and uses that, with a menu of the models your plan includes. No key needed.
 - On any device, paste an API key from OpenRouter, DeepSeek, OpenAI, Anthropic, Google or xAI. Vicaria lists the
   models your key can use.
 

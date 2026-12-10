@@ -35,7 +35,7 @@ fn search_dirs() -> Vec<PathBuf> {
     }
     if let Ok(home) = std::env::var("HOME") {
         let h = PathBuf::from(&home);
-        for rel in [".local/bin", ".cargo/bin", ".npm-global/bin", "bin", ".gemini/bin"] {
+        for rel in [".local/bin", ".cargo/bin", ".npm-global/bin", "bin", ".gemini/bin", ".grok/bin"] {
             dirs.push(h.join(rel));
         }
         // Include newest nvm node bin if present (common on macOS/Linux)
@@ -100,10 +100,38 @@ pub async fn detect() -> Vec<DetectedTool> {
         let via = if find_bin("agy").is_some() { "Antigravity" } else { "the Gemini CLI" };
         out.push(DetectedTool { id: "local-gemini".into(), name: "Gemini".into(), detail: format!("Your Google plan, through {via}"), model: None });
     }
+    // Grok Build lists its models without a model call; signed out, it says so, and the plan is not offered
+    if let Some(bin) = find_bin("grok") {
+        let mut cmd = Command::new(&bin);
+        cmd.arg("models").env("PATH", path_env_with_bin(&bin)).stdin(Stdio::null()).kill_on_drop(true);
+        if let Ok(Ok(o)) = tokio::time::timeout(Duration::from_secs(8), cmd.output()).await {
+            let text = String::from_utf8_lossy(&o.stdout).to_string() + &String::from_utf8_lossy(&o.stderr);
+            if grok_signed_in(&text) {
+                out.push(DetectedTool { id: "local-grok".into(), name: "Grok".into(), detail: "Your SuperGrok or X Premium plan, through Grok Build".into(), model: None });
+            }
+        }
+    }
     if let Some(ol) = detect_ollama().await {
         out.push(ol);
     }
     out
+}
+
+fn grok_signed_in(models_output: &str) -> bool {
+    !models_output.to_lowercase().contains("not authenticated") && !parse_grok_models(models_output).is_empty()
+}
+// "  * grok-4.6 (default)" and "  - grok-4.5" under "Available models:"
+fn parse_grok_models(text: &str) -> Vec<ModelChoice> {
+    text.lines()
+        .filter_map(|l| {
+            let t = l.trim();
+            let (mark, rest) = (t.chars().next()?, t.get(1..)?.trim());
+            if mark != '*' && mark != '-' { return None; }
+            let id = rest.split_whitespace().next()?;
+            if !id.starts_with("grok") { return None; }
+            Some(choice(id, id, "", rest.contains("(default)")))
+        })
+        .collect()
 }
 
 /// One model a client offers: what Vicaria passes back (`id`), what the reader sees (`name`, `detail`), and whether
@@ -217,7 +245,7 @@ pub async fn models(tool: &str, root: &Path) -> Result<Vec<ModelChoice>, String>
         return Ok(v.get("models").and_then(|m| m.as_array()).map(|a| a.iter().filter_map(|m| m.get("name").and_then(|n| n.as_str())).map(|n| choice(n, n, "", false)).collect()).unwrap_or_default());
     }
     let has_agy = find_bin("agy").is_some();
-    let bin_name = match tool { "local-claude" => "claude", "local-codex" => "codex", "local-gemini" if has_agy => "agy", "local-gemini" => "gemini", _ => return Err(format!("Unknown local AI tool: {tool}")) };
+    let bin_name = match tool { "local-claude" => "claude", "local-codex" => "codex", "local-gemini" if has_agy => "agy", "local-gemini" => "gemini", "local-grok" => "grok", _ => return Err(format!("Unknown local AI tool: {tool}")) };
     let bin = find_bin(bin_name).ok_or_else(|| format!("{bin_name} was not found on this computer."))?;
     let (home, work) = private_home(root, tool)?;
     let list = match bin_name {
@@ -230,6 +258,7 @@ pub async fn models(tool: &str, root: &Path) -> Result<Vec<ModelChoice>, String>
               serde_json::json!({ "method": "model/list", "id": 1, "params": {} })],
             |v| v.get("id").and_then(|i| i.as_i64()) == Some(1)).await?),
         "agy" => parse_agy_models(&run_text(&bin, &["models"], "HOME", &home, &work).await?),
+        "grok" => parse_grok_models(&run_text(&bin, &["models"], "", &home, &work).await?),
         _ => parse_gemini_models(&run_text(&bin, &["models", "list", "--output-format", "json"], "", &home, &work).await?),
     };
     if list.is_empty() { Err(format!("Sign in to {bin_name} on this computer first (open it once in a terminal).")) } else { Ok(list) }
@@ -317,6 +346,7 @@ struct Plan {
 }
 
 const LONG_ARG: usize = 100_000;
+const GROK_REQUEST: &str = "question.txt";
 const READ_REQUEST: &str = "--print=Read the file request.md in this folder and do exactly what it asks, following all of its instructions.";
 
 fn plan(tool: &str, model: Option<&str>, system: &str, prompt: &str, has_agy: bool) -> Result<Plan, String> {
@@ -324,7 +354,7 @@ fn plan(tool: &str, model: Option<&str>, system: &str, prompt: &str, has_agy: bo
     let s = |x: &str| x.to_string();
     // the model the reader chose from the client's own list; the route's placeholder ("codex", "gemini") means the
     // client's usual one
-    let chosen = model.map(str::trim).filter(|m| !m.is_empty() && !["claude", "codex", "gemini", "local"].contains(m));
+    let chosen = model.map(str::trim).filter(|m| !m.is_empty() && !["claude", "codex", "gemini", "grok", "local"].contains(m));
     let with_model = |flag: &str, mut args: Vec<String>, at: usize| { if let Some(m) = chosen { args.splice(at..at, [s(flag), s(m)]); } args };
     match tool {
         // a plain chat: no tools, no session saved, a fast model unless the reader chose one, tokens streamed
@@ -355,6 +385,16 @@ fn plan(tool: &str, model: Option<&str>, system: &str, prompt: &str, has_agy: bo
             home_var: "HOME",
         }),
         "local-gemini" => Ok(Plan { bin: "gemini", args: with_model("-m", vec![s("-p"), combined], 0), stdin: None, home_var: "" }),
+        // Grok Build: the question from a file in the empty working folder (any length), its own system prompt
+        // replaced by the reader's, no tools, one turn, answers in the Messages format Claude Code also streams
+        "local-grok" => Ok(Plan {
+            bin: "grok",
+            args: with_model("-m", vec![s("--prompt-file"), s(GROK_REQUEST), s("--output-format"), s("streaming-messages-json"), s("--include-partial-messages"),
+                s("--tools"), s(""), s("--no-subagents"), s("--disable-web-search"), s("--max-turns"), s("1"), s("--system-prompt-override"),
+                s(if system.trim().is_empty() { "You answer questions about what the reader is reading." } else { system })], 0),
+            stdin: None,
+            home_var: "",
+        }),
         _ => Err(format!("Unknown local AI tool: {tool}")),
     }
 }
@@ -367,7 +407,7 @@ fn parse_line(tool: &str, line: &str) -> (Option<String>, Option<String>) {
     };
     let str_at = |p: &str| v.pointer(p).and_then(|x| x.as_str()).map(|x| x.to_string());
     match tool {
-        "local-claude" => {
+        "local-claude" | "local-grok" => {
             if str_at("/type").as_deref() == Some("result") { return (None, str_at("/result")); }
             if str_at("/event/delta/type").as_deref() == Some("text_delta") { return (str_at("/event/delta/text"), None); }
             (None, None)
@@ -448,6 +488,10 @@ async fn run_cli(tool: &str, model: Option<&str>, system: &str, prompt: &str, ro
     let p = plan(tool, model, system, prompt, has_agy)?;
     let bin = find_bin(p.bin).ok_or_else(|| format!("{} was not found on this computer.", p.bin))?;
     let (home, work) = private_home(root, tool)?;
+    let _ = std::fs::remove_file(work.join(GROK_REQUEST));
+    if tool == "local-grok" {
+        std::fs::write(work.join(GROK_REQUEST), prompt).map_err(|e| format!("ai request: {e}"))?;
+    }
     if p.args.first().map(|a| a == READ_REQUEST).unwrap_or(false) {
         let combined = if system.trim().is_empty() { prompt.to_string() } else { format!("{system}\n\n---\n\n{prompt}") };
         std::fs::write(work.join("request.md"), combined).map_err(|e| format!("ai request: {e}"))?;
@@ -493,8 +537,8 @@ async fn run_cli(tool: &str, model: Option<&str>, system: &str, prompt: &str, ro
         let err = stderr_task.await.unwrap_or_default();
         let answer = last.filter(|x| !x.trim().is_empty()).unwrap_or(streamed.clone());
         if streamed.is_empty() && !answer.is_empty() { on_delta(&answer); }
-        if answer.trim().is_empty() || answer.contains("Not logged in") {
-            let why = if answer.contains("Not logged in") || err.to_lowercase().contains("log") { format!("Sign in to {} on this computer first (open it once in a terminal).", p.bin) }
+        if answer.trim().is_empty() || answer.contains("Not logged in") || err.contains("Not signed in") {
+            let why = if answer.contains("Not logged in") || err.contains("Not signed in") || err.to_lowercase().contains("log") { format!("Sign in to {} on this computer first (open it once in a terminal).", p.bin) }
                 else if !err.is_empty() { format!("{}: {err}", p.bin) }
                 else { format!("{} exited with {status} and no answer.", p.bin) };
             return Err(why);
@@ -558,6 +602,21 @@ mod tests {
         // a question starting with a dash stays text; a very long one goes through a file
         assert!(plan("local-gemini", None, "", "-x", true).unwrap().args[0].starts_with("--print=-x"));
         assert_eq!(plan("local-gemini", None, "", &"a".repeat(LONG_ARG + 1), true).unwrap().args[0], READ_REQUEST);
+    }
+
+    #[test]
+    fn grok_runs_as_a_plain_chat_and_lists_its_models() {
+        let g = plan("local-grok", Some("grok-4.5"), "SYS", "Q", false).unwrap();
+        assert_eq!(g.bin, "grok");
+        let a = g.args.join(" ");
+        assert!(a.starts_with("-m grok-4.5 --prompt-file question.txt --output-format streaming-messages-json"), "{a}");
+        assert!(a.contains("--tools  --no-subagents --disable-web-search --max-turns 1 --system-prompt-override SYS"), "{a}");
+        assert_eq!(parse_line("local-grok", r#"{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"4"}}}"#), (Some("4".into()), None));
+        assert_eq!(parse_line("local-grok", r#"{"type":"result","subtype":"success","result":"4"}"#), (None, Some("4".into())));
+        let out = "Default model: grok-4.6\n\nAvailable models:\n  * grok-4.6 (default)\n  - grok-4.5\n";
+        assert_eq!(parse_grok_models(out), vec![choice("grok-4.6", "grok-4.6", "", true), choice("grok-4.5", "grok-4.5", "", false)]);
+        assert!(grok_signed_in(out));
+        assert!(!grok_signed_in(&format!("You are not authenticated.\n\n{out}")));
     }
 
     #[test]

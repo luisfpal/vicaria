@@ -42,6 +42,11 @@
     </screenshot>
   </screenshots>
   <releases>
+    <release version="1.0.2" date="2026-12-09">
+      <description>
+        <p>Sign in with ChatGPT in the desktop and Android apps with no API key, Grok CLI detection on computers, updated first-launch picks (How to Do Great Work, Meditations and On the Shortness of Life), and cleaner generated covers.</p>
+      </description>
+    </release>
     <release version="1.0.1" date="2026-12-09">
       <description>
         <p>YouTube links saved as transcripts, where your passages disagree in Ideas, the catalog of models to learn, and cleaner saved pages.</p>

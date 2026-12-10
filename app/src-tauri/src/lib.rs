@@ -1,5 +1,6 @@
 #[cfg(desktop)]
 mod ai_cli;
+mod siwc;
 mod web_rag;
 #[cfg(not(any(target_os = "ios", all(target_os = "macos", target_arch = "x86_64"))))]
 mod stt;
@@ -408,6 +409,40 @@ async fn native_stt_transcribe(app: AppHandle, samples: Vec<f32>, langs: Option<
     stt::transcribe(app, samples, langs.unwrap_or_default()).await
 }
 
+// Sign in with ChatGPT (siwc.rs): the reader's ChatGPT plan, on every platform the app runs on
+#[tauri::command]
+async fn chatgpt_begin(app: AppHandle) -> Result<String, String> {
+    siwc::app_begin(&app).await
+}
+#[tauri::command]
+async fn chatgpt_finish(app: AppHandle) -> Result<siwc::Status, String> {
+    siwc::finish(&siwc::Ctx::of(&app)?).await
+}
+#[tauri::command]
+async fn chatgpt_cancel() {
+    siwc::cancel().await
+}
+#[tauri::command]
+async fn chatgpt_status(app: AppHandle) -> Result<siwc::Status, String> {
+    Ok(siwc::status(&siwc::Ctx::of(&app)?).await)
+}
+#[tauri::command]
+async fn chatgpt_sign_out(app: AppHandle) -> Result<(), String> {
+    siwc::sign_out(&siwc::Ctx::of(&app)?).await
+}
+#[tauri::command]
+async fn chatgpt_models(app: AppHandle) -> Result<Vec<siwc::Model>, String> {
+    siwc::models(&siwc::Ctx::of(&app)?).await
+}
+#[tauri::command]
+async fn chatgpt_ask(app: AppHandle, req_id: String, model: String, instructions: String, input: serde_json::Value, json: bool) -> Result<String, String> {
+    siwc::app_ask(app, req_id, model, instructions, input, json).await
+}
+#[tauri::command]
+fn chatgpt_stop(req_id: String) {
+    siwc::stop(req_id)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = tauri::Builder::default()
@@ -422,6 +457,14 @@ pub fn run() {
             native_ai_detect,
             native_ai_ask,
             native_ai_models,
+            chatgpt_begin,
+            chatgpt_finish,
+            chatgpt_cancel,
+            chatgpt_status,
+            chatgpt_sign_out,
+            chatgpt_models,
+            chatgpt_ask,
+            chatgpt_stop,
             native_tts_status,
             native_tts_download,
             native_tts_pause,

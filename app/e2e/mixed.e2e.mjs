@@ -50,7 +50,7 @@ const items = [
   ["essay-en.epub", Object.assign(A.articleFromText("The Patience of Gardeners", EN, "Ana Ruiz", "https://example.org/patience"), { kind: "article" })],
   ["essay-es.epub", Object.assign(A.articleFromText("La paciencia del jardinero", ES, "Lucía Paredes", "https://ejemplo.org/paciencia"), { kind: "article" })],
   ["video.epub", Object.assign(A.articleFromText("Compound Interest, Slowly", VIDEO, "Money Basics", "https://www.youtube.com/watch?v=dQw4w9WgXcQ"), { kind: "video", platform: "YouTube" })],
-  ["podcast.epub", Object.assign(A.articleFromText("The Body's Own Calendar", PODCAST, "Sleep Talks", "https://open.spotify.com/episode/4rOoJ6Egrf8K2IrywzwOMk"), { kind: "podcast", platform: "Spotify" })],
+  ["podcast.epub", Object.assign(A.articleFromText("Chronobiology and the Body", PODCAST, "Sleep Talks", "https://open.spotify.com/episode/4rOoJ6Egrf8K2IrywzwOMk"), { kind: "podcast", platform: "Spotify" })],
   ["post.epub", Object.assign(A.articleFromText("Post by @slowwork", POST, "Slow Work", "https://x.com/slowwork/status/1790000000000000000"), { kind: "post", platform: "X" })],
 ];
 if (A.articleFromText("x", ES).lang !== "es") fail("a pasted Spanish article is not saved as Spanish");
@@ -116,11 +116,18 @@ if (libPh !== "Search 8 items") fail(`the library says "${libPh}"`);
 await checkFits(".lib-tools input[type=search]", "library");
 const chips = (await p.locator(".lib-tools ~ * .chip, .shelfbar .chip, .chips .chip").allInnerTexts().catch(() => [])).join(" | ") || (await p.locator("main").innerText());
 for (const c of ["All (8)", "Books (2)", "Articles (2)", "PDFs (1)", "Videos (1)", "Podcasts (1)", "Posts (1)"]) if (!chips.includes(c)) fail(`the library has no "${c}" filter`);
-for (const [title, badge] of [["Compound Interest, Slowly", "Video"], ["The Body's Own Calendar", "Podcast"], ["Post by @slowwork", "Post"], ["The Patience of Gardeners", "Article"]]) {
+for (const [title, badge] of [["Compound Interest, Slowly", "Video"], ["Chronobiology and the Body", "Podcast"], ["Post by @slowwork", "Post"], ["The Patience of Gardeners", "Article"]]) {
   // read from the DOM: a locator's innerText of a card below the fold came back empty in WebKit
   const card = await p.evaluate(t => [...document.querySelectorAll(".book-card")].map(e => e.textContent || "").find(x => x.includes(t)) || "", title);
   if (!card.includes(badge)) fail(`the card of "${title}" does not say ${badge}: ${JSON.stringify(card)}`);
 }
+// a made-up cover's title fits its longest word ("Procrastinator" broke mid-word on a phone)
+const broken = await p.evaluate(() => [...document.querySelectorAll(".book-card .cover strong")].map(el => {
+  const cs = getComputedStyle(el), c = document.createElement("canvas").getContext("2d"); c.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+  const word = el.textContent.split(/\s+/).sort((a, b) => b.length - a.length)[0];
+  return { word, width: Math.round(c.measureText(word).width), room: el.clientWidth };
+}).filter(x => x.width > x.room + 1));
+if (broken.length) fail(`cover titles whose longest word does not fit: ${JSON.stringify(broken)}`);
 await shot("library");
 await p.locator("button.chip", { hasText: /^Videos \(1\)$/ }).click();
 if (await p.locator(".book-card").count() !== 1) fail("the Videos filter does not show only the video");
