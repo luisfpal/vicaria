@@ -32,6 +32,40 @@ EPUB2に、先頭ページに表紙（カバ",
 }
 `;
 
+exports[`corpus > idpf-kusamakura-japanese-vertical-writing.epub: summary snapshot 1`] = `
+{
+  "author": "夏目 漱石",
+  "dir": "ltr",
+  "firstPassages": [
+    "2:0 [一] 一
+山路やまみちを登りながら、こう考えた。
+智ちに働けば角かどが立つ。情じょうに棹さおさせば流される。意地を通とおせば窮",
+    "3:0 [二] 二
+「おい」と声を掛けたが返事がない。
+軒下のきしたから奥を覗のぞくと煤すすけた障子しょうじが立て切ってある。向う側は見",
+    "4:0 [三] 三
+昨夕ゆうべは妙な気持ちがした。
+宿へ着いたのは夜の八時頃であったから、家の具合ぐあい庭の作り方は無論、東西の区別さえ",
+  ],
+  "language": "ja-jp",
+  "math": 0,
+  "noterefs": 0,
+  "notes": 0,
+  "resolved": 0,
+  "sections": 16,
+  "start": 2,
+  "title": "草枕",
+  "toc": [
+    "0:一@2.0",
+    "0:二@3.0",
+    "0:三@4.0",
+    "0:四@5.0",
+    "0:五@6.0",
+  ],
+  "vertical": true,
+}
+`;
+
 exports[`corpus > idpf-linear-algebra.epub: summary snapshot 1`] = `
 {
   "author": "Robert A. Beezer",
