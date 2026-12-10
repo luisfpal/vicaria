@@ -1,7 +1,7 @@
 // The data model. Originals (EPUB bytes) are the source of truth; a BookDoc is derived from them and can be rebuilt
 // whenever PARSER_VERSION rises. User data (ops) is small and versioned by SCHEMA_VERSION with explicit migrations.
 
-export const PARSER_VERSION = 5; // 5: infer article kind and source URL from legacy urn:vicaria:article, dc:type, dc:source, and web essay metadata; 4: wrap bare text and <br><br> paragraph runs in data-b blocks for essays without <p> tags; 3: an author who also has other roles (Standard Ebooks: aut, ann, ill) is kept; 2: Gutenberg books open at chapter one, boilerplate left out of passages, cleaner author names
+export const PARSER_VERSION = 6; // 6: split multi-chapter spine files (e.g. Project Gutenberg) at TOC chapter boundaries so each chapter is isolated; 5: infer article kind and source URL from legacy urn:vicaria:article, dc:type, dc:source, and web essay metadata; 4: wrap bare text and <br><br> paragraph runs in data-b blocks for essays without <p> tags; 3: an author who also has other roles (Standard Ebooks: aut, ann, ill) is kept; 2: Gutenberg books open at chapter one, boilerplate left out of passages, cleaner author names
 export const SCHEMA_VERSION = 1;
 
 export type SectionKind = "cover" | "front" | "body" | "back" | "notes" | "toc";

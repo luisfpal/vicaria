@@ -13,7 +13,11 @@ import {
 import type { GraphHandle } from "./graph";
 import { t, lang } from "../core/i18n";
 import { onDoc, readDoc, saveDoc } from "../core/docs";
-import { DISCIPLINES, MODELS, asTies, modelInfo, setOwnModels, tieKey, treeOf, type Passage, type Tie, type Ties } from "../core/tree";
+import {
+  YOURS, allDisciplines, allModels, asTies, disciplineName, ownDisciplineId, ownDisciplines, ownId, ownModels,
+  setOwnDisciplines, setOwnModels, tieKey, treeOf,
+  type OwnDisciplines, type OwnModels, type Passage, type Tie, type Ties,
+} from "../core/tree";
 
 type View = "tree" | "list" | "graph";
 const dark = () => document.documentElement.dataset.theme === "dark";
@@ -85,21 +89,53 @@ const L = lang === "es" ? "es" : "en";
 function TreeView({ q }: { q: string }) {
   const lib = use(library), kinds = useMemo(() => new Map(lib.map(b => [b.id, kindOf(b)])), [lib]);
   const kindAt = (id: string) => kinds.get(id) ?? "book";
-  const [ties, setTies] = useState<Ties>(() => { setOwnModels(readDoc("mymodels")); return asTies(readDoc("ties")); });
-  // ties and the reader's own models changed on another device: the tree is rebuilt from both
-  useEffect(() => onDoc(k => { if (k === "mymodels") setOwnModels(readDoc("mymodels")); if (k === "ties" || k === "mymodels") setTies(asTies(readDoc("ties"))); }), []);
+  const [ties, setTies] = useState<Ties>(() => {
+    setOwnDisciplines(readDoc("mydisciplines"));
+    setOwnModels(readDoc("mymodels"));
+    return asTies(readDoc("ties"));
+  });
+  const [myModels, setMyModels] = useState<OwnModels>(() => ownModels());
+  const [myDiscs, setMyDiscs] = useState<OwnDisciplines>(() => ownDisciplines());
+  const [addMode, setAddMode] = useState<null | "model" | "disc">(null);
+  const [newName, setNewName] = useState("");
+  const [newLine, setNewLine] = useState("");
+  const [newDisc, setNewDisc] = useState("math");
+  // ties, custom disciplines and custom models changed on another device: rebuild from all three
+  useEffect(() => onDoc(k => {
+    if (k === "mydisciplines") { setOwnDisciplines(readDoc("mydisciplines")); setMyDiscs({ ...ownDisciplines() }); }
+    if (k === "mymodels") { setOwnModels(readDoc("mymodels")); setMyModels({ ...ownModels() }); }
+    if (k === "ties" || k === "mymodels" || k === "mydisciplines") setTies(asTies(readDoc("ties")));
+  }), []);
   const [ps, setPs] = useState<Passage[] | null>(null);
   useEffect(() => { books.call("wiserSource").then(s => setPs(s.items)).catch(() => setPs([])); }, []);
   const [open, setOpen] = useState<string | null>(null);
   const [ai, setAi] = useState<[number, number] | null>(null);
+  const discs = useMemo(() => allDisciplines(L), [myDiscs]);
+  const everyModel = useMemo(() => allModels(L), [myModels, myDiscs]);
   const tree = useMemo(() => {
     const all = ps ? treeOf(ties, ps, L) : [], f = q.trim().toLowerCase();
     if (!f) return all;
     const hit = (p: Passage) => `${p.text} ${p.note} ${p.title}`.toLowerCase().includes(f);
     return all.map(d => ({ ...d, models: d.models.filter(m => `${m.name} ${m.line}`.toLowerCase().includes(f) || m.kept.some(hit) || m.suggested.some(hit)) })).filter(d => d.models.length);
-  }, [ties, ps, q]);
+  }, [ties, ps, q, myModels, myDiscs]);
   const save = (next: Ties) => { const prev = ties; setTies(next); saveDoc("ties", next, prev).catch(() => toast(t("reader.saveFailed"))); };
   const set = (mark: string, model: string, v: Tie) => save({ ...ties, [tieKey(mark, model)]: v });
+  const submitNew = (e: Event) => {
+    e.preventDefault();
+    const name = newName.trim().slice(0, 60);
+    if (!name) return;
+    if (addMode === "disc") {
+      const id = ownDisciplineId(name), prev = myDiscs, next = { ...prev, [id]: { name } };
+      setOwnDisciplines(next); setMyDiscs(next); setNewDisc(id);
+      saveDoc("mydisciplines", next, prev).catch(() => toast(t("reader.saveFailed")));
+    } else if (addMode === "model") {
+      const id = ownId(name), prev = myModels, line = newLine.trim().slice(0, 160);
+      const next = { ...prev, [id]: { name, ...(line ? { line } : {}), d: newDisc } };
+      setOwnModels(next); setMyModels(next);
+      saveDoc("mymodels", next, prev).catch(() => toast(t("reader.saveFailed")));
+    }
+    setNewName(""); setNewLine(""); setAddMode(null);
+  };
   async function suggest() {
     const { activeRoute } = await import("../ai/providers"), r = activeRoute();
     if (!r) { toast(t("ideas.aiNeedKey")); return; }
@@ -128,23 +164,49 @@ function TreeView({ q }: { q: string }) {
       </div>
     </div>
   );
+  const catalogDiscs = useMemo(() => {
+    const list = [...discs];
+    if (everyModel.some(m => m.d === YOURS)) list.push({ id: YOURS, name: disciplineName(YOURS, L) });
+    return list;
+  }, [discs, everyModel]);
   return (
     <div class="tree">
+      <div class="row small" style="gap:8px;margin-bottom:10px;flex-wrap:wrap">
+        <button type="button" class={`chip small ${addMode === "model" ? "on" : ""}`} onClick={() => setAddMode(addMode === "model" ? null : "model")}>{t("tree.addModel")}</button>
+        <button type="button" class={`chip small ${addMode === "disc" ? "on" : ""}`} onClick={() => setAddMode(addMode === "disc" ? null : "disc")}>{t("tree.addDiscipline")}</button>
+        {(ps?.length ?? 0) >= 3 && <button type="button" class="chip small" disabled={!!ai} onClick={() => void suggest()}>{ai ? t("tree.suggesting", { n: ai[0], of: ai[1] }) : t("tree.suggest")}</button>}
+      </div>
+      {addMode && (
+        <form class="row small" style="gap:8px;margin-bottom:12px;flex-wrap:wrap" onSubmit={submitNew}>
+          <input type="text" required placeholder={addMode === "disc" ? t("tree.disciplineName") : t("tree.modelName")} value={newName} onInput={e => setNewName((e.target as HTMLInputElement).value)} />
+          {addMode === "model" && (
+            <>
+              <input type="text" placeholder={t("tree.modelLine")} value={newLine} onInput={e => setNewLine((e.target as HTMLInputElement).value)} />
+              <select aria-label={t("tree.discipline")} value={newDisc} onChange={e => setNewDisc((e.target as HTMLSelectElement).value)}>
+                {discs.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}
+                <option value={YOURS}>{disciplineName(YOURS, L)}</option>
+              </select>
+            </>
+          )}
+          <button type="submit" class="btn small">{t("tree.add")}</button>
+        </form>
+      )}
       {!tree.length ? (
         <div class="tree-empty">
           <p class="muted">{t("tree.empty")}</p>
           {/* the trunk before any leaf: each discipline opens on its models and what each one means */}
-          <p class="small"><b>{t("tree.catalog", { n: MODELS.length })}</b></p>
-          {DISCIPLINES.map(d => {
-            // with nothing tied (or nothing tied matching the search) the search looks through the catalog
-            const f = q.trim().toLowerCase(), ms = MODELS.filter(m => m[1] === d[0]).filter(m => { const x = modelInfo(m[0], L)!; return !f || `${x.name} ${x.line}`.toLowerCase().includes(f); });
-            if (!ms.length) return null;
+          <p class="small"><b>{t("tree.catalog", { n: everyModel.length })}</b></p>
+          {catalogDiscs.map(d => {
+            const f = q.trim().toLowerCase();
+            const ms = everyModel.filter(m => m.d === d.id).filter(m => !f || `${m.name} ${m.line} ${d.name}`.toLowerCase().includes(f));
+            if (!ms.length && !d.custom) return null;
             return (
-            <details key={d[0]} class="tcat" open={!!f}>
-              <summary><b>{L === "es" ? d[2] : d[1]}</b><span class="m">{ms.length}</span></summary>
-              {ms.map(m => { const x = modelInfo(m[0], L)!; return <p key={m[0]} class="small tcatrow"><b>{x.name}</b> <span class="muted">{x.line}</span></p>; })}
-            </details>
-          ); })}
+              <details key={d.id} class="tcat" open={!!f || !!d.custom}>
+                <summary><b>{d.name}</b><span class="m">{ms.length}</span></summary>
+                {ms.map(x => <p key={x.id} class="small tcatrow"><b>{x.name}</b> {x.line && <span class="muted">{x.line}</span>}</p>)}
+              </details>
+            );
+          })}
         </div>
       ) : tree.map(d => (
         <details key={d.id} open={tree.length <= 2 || !!q}>
@@ -160,7 +222,6 @@ function TreeView({ q }: { q: string }) {
           ))}
         </details>
       ))}
-      {(ps?.length ?? 0) >= 3 && <p><button type="button" class="chip" disabled={!!ai} onClick={() => void suggest()}>{ai ? t("tree.suggesting", { n: ai[0], of: ai[1] }) : t("tree.suggest")}</button></p>}
     </div>
   );
 }

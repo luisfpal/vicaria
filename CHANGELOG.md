@@ -2,6 +2,19 @@
 
 Notable changes for readers and contributors. Newest first. Versions follow `app/package.json`.
 
+## 1.0.3 (2026-12-10)
+
+- **Isolated chapters for multi-chapter EPUBs.** Books that pack several chapters into one spine file (such as Project
+  Gutenberg's *Autobiography of Benjamin Franklin*) now split at chapter boundaries so every chapter opens on its own
+  page and Next/Previous advance one chapter at a time.
+- **Listen resumes where you left off.** Pausing or stopping mid-essay and tapping Listen again now resumes at your
+  saved spot (with a short rewind after a break) instead of restarting from sentence one. Tapping the Listen button
+  while paused resumes directly.
+- **On-the-spot voice picker and preview.** Pick a voice right from the Listen bar without leaving the book, and tap
+  Preview to hear any voice before selecting it (in both the Listen bar and Settings).
+- **Dynamic Ideas tree.** Add your own disciplines and mental models right in the Ideas tree; your custom models sync
+  across devices and are included when the AI suggests connections to your highlights.
+
 ## 1.0.2 (2026-12-09)
 
 - **Sign in with ChatGPT.** In the desktop and Android apps, sign in with your ChatGPT plan in Settings and ask the

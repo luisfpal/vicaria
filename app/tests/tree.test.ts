@@ -79,7 +79,7 @@ describe("AI suggestions", () => {
   });
 });
 
-import { setOwnModels, ownId, YOURS } from "../src/core/tree";
+import { setOwnModels, setOwnDisciplines, ownId, ownDisciplineId, allDisciplines, allModels, YOURS } from "../src/core/tree";
 describe("the reader's own models", () => {
   it("sit in a branch of their own, in the reader's words, and are tied like any other", () => {
     const id = ownId("Antifragilidad");
@@ -94,6 +94,23 @@ describe("the reader's own models", () => {
     expect(DOCS.mymodels.mirror).toBe("vic:mymodels:v1");
     setOwnModels({}); // a model deleted on another device: its ties drop out of the tree
     expect(treeOf(ties, [P("m1"), P("m2")], "es").some(d => d.id === YOURS)).toBe(false);
+  });
+  it("supports custom disciplines, custom models under any discipline, and includes them in AI prompts", () => {
+    const did = ownDisciplineId("Strategy");
+    const mid = ownId("Asymmetric bets");
+    setOwnDisciplines({ [did]: { name: "Strategy" } });
+    setOwnModels({ [mid]: { name: "Asymmetric bets", line: "Risk small downside for large upside.", d: did } });
+    expect(allDisciplines("en").some(d => d.id === did && d.name === "Strategy")).toBe(true);
+    expect(allModels("en").some(m => m.id === mid && m.d === did)).toBe(true);
+    const ties: Ties = { [tieKey("m1", mid)]: { s: "kept", by: "reader" } };
+    const tree = treeOf(ties, [P("m1")], "en");
+    expect(tree[0]).toMatchObject({ id: did, name: "Strategy", count: 1 });
+    expect(tree[0].models[0].name).toBe("Asymmetric bets");
+    const { system } = tiesPrompt([P("m1")], "en");
+    expect(system).toContain(`${mid}: Asymmetric bets (${did}): Risk small downside for large upside.`);
+    expect(DOCS.mydisciplines.mirror).toBe("vic:mydisciplines:v1");
+    setOwnModels({});
+    setOwnDisciplines({});
   });
 });
 

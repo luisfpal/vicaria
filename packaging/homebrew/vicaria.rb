@@ -1,7 +1,7 @@
 cask "vicaria" do
   arch arm: "AppleSilicon", intel: "Intel"
 
-  version "1.0.2"
+  version "1.0.3"
   sha256 :no_check
 
   url "https://github.com/luisfpal/vicaria/releases/download/v#{version}/Vicaria-Mac-#{arch}.dmg"

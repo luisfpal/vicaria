@@ -7,12 +7,11 @@ exports[`corpus > idpf-internallinks.epub: summary snapshot 1`] = `
   "firstPassages": [
     "1:0 [EPUBリーダの数式サポート―iBooks3.0のMathML表示がかなり進化] 1 EPUBリーダの数式サポート―iBooks3.0のMathML表示がかなり進化
 10月の主要EPUBリーダの新版登場",
-    "2:0 [EPUBのベストプラクティス linear 属性の設定方法] 2 EPUBのベストプラクティス linear 属性の設定方法
+    "2:0 [EPUBリーダの数式サポート―iBooks3.0のMathML表示がかなり進化 / iBooks3.0による表示例] 1–1 iBooks3.0による表示例
+(1) 図1･1 サンプル数式のiBooks3.0による表示１の一番上の数式では",
+    "3:0 [EPUBのベストプラクティス linear 属性の設定方法] 2 EPUBのベストプラクティス linear 属性の設定方法
 2–1 EPUB2
 EPUB2に、先頭ページに表紙（カバ",
-    "3:0 [EPUBのベストプラクティス EPUB2用の目次NCXの出力はまだ必要か？] 3 EPUBのベストプラクティス EPUB2用の目次NCXの出力はまだ必要か？
-3–1 EPUB2
-EPUB2では、目次",
   ],
   "language": "ja",
   "math": 0,
@@ -24,46 +23,12 @@ EPUB2では、目次",
   "title": "IDに漢字などを使用したサンプル",
   "toc": [
     "0:EPUBリーダの数式サポート―iBooks3.0のMathML表示がかなり進化@1.0",
-    "1:iBooks3.0による表示例@1.15",
-    "1:ReadiumによるMathMLの表示@1.22",
-    "1:総合的にみて@1.28",
-    "0:EPUBのベストプラクティス linear 属性の設定方法@2.0",
+    "1:iBooks3.0による表示例@2.0",
+    "1:ReadiumによるMathMLの表示@2.7",
+    "1:総合的にみて@2.13",
+    "0:EPUBのベストプラクティス linear 属性の設定方法@3.0",
   ],
   "vertical": false,
-}
-`;
-
-exports[`corpus > idpf-kusamakura-japanese-vertical-writing.epub: summary snapshot 1`] = `
-{
-  "author": "夏目 漱石",
-  "dir": "ltr",
-  "firstPassages": [
-    "2:0 [一] 一
-山路やまみちを登りながら、こう考えた。
-智ちに働けば角かどが立つ。情じょうに棹さおさせば流される。意地を通とおせば窮",
-    "3:0 [二] 二
-「おい」と声を掛けたが返事がない。
-軒下のきしたから奥を覗のぞくと煤すすけた障子しょうじが立て切ってある。向う側は見",
-    "4:0 [三] 三
-昨夕ゆうべは妙な気持ちがした。
-宿へ着いたのは夜の八時頃であったから、家の具合ぐあい庭の作り方は無論、東西の区別さえ",
-  ],
-  "language": "ja-jp",
-  "math": 0,
-  "noterefs": 0,
-  "notes": 0,
-  "resolved": 0,
-  "sections": 16,
-  "start": 2,
-  "title": "草枕",
-  "toc": [
-    "0:一@2.0",
-    "0:二@3.0",
-    "0:三@4.0",
-    "0:四@5.0",
-    "0:五@6.0",
-  ],
-  "vertical": true,
 }
 `;
 
@@ -187,11 +152,13 @@ exports[`corpus > pg132.epub: summary snapshot 1`] = `
   "author": "Sunzi",
   "dir": "ltr",
   "firstPassages": [
-    "2:0 [Preface to the Project Gutenberg Etext] Preface to the Project Gutenberg Etext
+    "2:0 [Sun Tzŭ on The Art of War] Sun Tzŭ on The Art of War
+THE OLDEST MILITARY TREATISE IN TH",
+    "3:0 [Contents] Contents
+Preface to the Project Gutenberg Etext
+Preface by L",
+    "4:0 [Preface to the Project Gutenberg Etext] Preface to the Project Gutenberg Etext
 When Lionel Giles beg",
-    "2:4 [Preface to the Project Gutenberg Etext] The Giles’ edition of the Art of War, as stated above, was a",
-    "3:0 [Preface by Lionel Giles] Preface by Lionel Giles
-The seventh volume of Mémoires conce",
   ],
   "language": "en",
   "math": 0,
@@ -199,14 +166,14 @@ The seventh volume of Mémoires conce",
   "notes": 0,
   "resolved": 0,
   "sections": 24,
-  "start": 10,
+  "start": 13,
   "title": "The Art of War",
   "toc": [
-    "0:Sun Tzŭ on The Art of War@1.10",
-    "0:Contents@1.18",
-    "0:Preface to the Project Gutenberg Etext@2.0",
-    "0:Preface by Lionel Giles@3.0",
-    "0:INTRODUCTION Sun Wu and his Book@4.0",
+    "0:Sun Tzŭ on The Art of War@2.0",
+    "0:Contents@3.0",
+    "0:Preface to the Project Gutenberg Etext@4.0",
+    "0:Preface by Lionel Giles@5.0",
+    "0:INTRODUCTION Sun Wu and his Book@6.0",
   ],
   "vertical": false,
 }
@@ -217,10 +184,10 @@ exports[`corpus > pg2000.epub: summary snapshot 1`] = `
   "author": "Miguel de Cervantes Saavedra",
   "dir": "ltr",
   "firstPassages": [
-    "1:9 [El ingenioso hidalgo don Quijote de la Mancha] El ingenioso hidalgo don Quijote de la Mancha
+    "2:0 [El ingenioso hidalgo don Quijote de la Mancha] El ingenioso hidalgo don Quijote de la Mancha
 por Miguel de ",
-    "1:37 [por Miguel de Cervantes Saavedra] De la jamás vista ni oída aventura que con más poco peligro ",
-    "1:60 [por Miguel de Cervantes Saavedra] Donde se cuenta la agradable historia del mozo de mulas, con",
+    "2:28 [por Miguel de Cervantes Saavedra] De la jamás vista ni oída aventura que con más poco peligro ",
+    "2:51 [por Miguel de Cervantes Saavedra] Donde se cuenta la agradable historia del mozo de mulas, con",
   ],
   "language": "es",
   "math": 0,
@@ -228,14 +195,14 @@ por Miguel de ",
   "notes": 0,
   "resolved": 0,
   "sections": 15,
-  "start": 2,
+  "start": 9,
   "title": "Don Quijote",
   "toc": [
-    "0:El ingenioso hidalgo don Quijote de la Mancha@1.9",
-    "0:por Miguel de Cervantes Saavedra@1.10",
     "0:El ingenioso hidalgo don Quijote de la Mancha@2.0",
-    "1:TASA@2.1",
-    "1:TESTIMONIO DE LAS ERRATAS@2.4",
+    "0:por Miguel de Cervantes Saavedra@2.1",
+    "0:El ingenioso hidalgo don Quijote de la Mancha@3.0",
+    "1:TASA@3.1",
+    "1:TESTIMONIO DE LAS ERRATAS@4.0",
   ],
   "vertical": false,
 }

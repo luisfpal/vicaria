@@ -1,0 +1,1 @@
+Capítulos aislados para EPUBs con varios capítulos en un archivo, Listen retoma donde dejaste la lectura en ensayos y libros, selector de voz en la barra de Listen con prueba de audio antes de elegir (y en Ajustes), y disciplinas y modelos mentales propios en el árbol de Ideas.

@@ -98,9 +98,158 @@ const MATH_TAGS = new Set(["math", "mi", "mn", "mo", "ms", "mtext", "mspace", "m
 const KEEP_ATTR = new Set(["lang", "dir", "colspan", "rowspan", "alt", "title", "start", "reversed", "value", "datetime", "abbr", "scope", "span"]);
 const PG_START = /\*\*\*\s*START OF (THE|THIS) PROJECT GUTENBERG/i;
 const PG_END = /\*\*\*\s*END OF (THE|THIS) PROJECT GUTENBERG/i;
-const CHAPTER_ONE = /^\s*(chapter|chap\.|cap[ií]tulo|chapitre|kapitel|capitolo|hoofdstuk|book|libro|livre|buch|part|parte|letter|carta|canto|stave)\s+(1|i|one|first|primero|primera|uno|premier|première|erste[sr]?|primo)\b/i;
+const CHAPTER_ONE = /^\s*((chapter|chap\.|cap[ií]tulo|chapitre|kapitel|capitolo|hoofdstuk|book|libro|livre|buch|part|parte|letter|carta|canto|stave)\s+(1|i|one|first|primero|primera|uno|premier|première|erste[sr]?|primo)\b|(?:I|1)(?:\.|:)?\s+[A-ZÁÉÍÓÚ])/i;
 
 // Library catalogs write names as "Dickens, Charles, 1812-1870" or "active 6th century B.C. Sunzi".
+function firstBlockIn(n: AnyNode): number {
+  if (!isEl(n)) return -1;
+  if (n.attribs["data-b"] != null) return +n.attribs["data-b"];
+  for (const c of n.children) {
+    const b = firstBlockIn(c);
+    if (b >= 0) return b;
+  }
+  return -1;
+}
+
+function serializeHtmlNode(n: AnyNode, shift: number): string {
+  if (n.type === "text") return esc(n.data);
+  if (!isEl(n)) return "";
+  const name = n.name;
+  const attrs = Object.entries(n.attribs).map(([k, v]) => {
+    const val = k === "data-b" ? String(Math.max(0, +v - shift)) : v;
+    return ` ${k}="${escA(val)}"`;
+  }).join("");
+  if (name === "br" || name === "hr" || name === "img" || name === "wbr" || name === "col") return `<${name}${attrs}>`;
+  return `<${name}${attrs}>${n.children.map(c => serializeHtmlNode(c, shift)).join("")}</${name}>`;
+}
+
+function splitMultiChapterSections(
+  sections: Section[],
+  toc: TocEntry[],
+  notes: Record<string, Note>,
+  writers: SectionWriter[],
+  sectionOf: Map<string, number>,
+) {
+  const newSections: Section[] = [];
+  const newWriters: SectionWriter[] = [];
+  // Map old section index -> list of { startBlock, newIdx } sorted by startBlock
+  const remap = new Map<number, { start: number; idx: number }[]>();
+  let anySplit = false;
+
+  for (let oldIdx = 0; oldIdx < sections.length; oldIdx++) {
+    const s = sections[oldIdx];
+    const w = writers[oldIdx];
+    const entries = toc.filter(t => t.section === oldIdx && t.block > 0 && t.block < s.blocks.length && t.depth <= 1);
+    let cuts: number[] = [];
+    if (!s.fixed && s.kind === "body" && s.blocks.length >= 6 && entries.length >= 1) {
+      const candidates = [...new Set(entries.map(e => e.block))].sort((a, b) => a - b);
+      // Keep only cuts that separate genuine chapters (>= 250 chars on each side)
+      let prev = 0;
+      for (const b of candidates) {
+        const beforeLen = s.blocks.slice(prev, b).join(" ").trim().length;
+        const afterLen = s.blocks.slice(b).join(" ").trim().length;
+        if (beforeLen >= 250 && afterLen >= 250) {
+          cuts.push(b);
+          prev = b;
+        }
+      }
+    }
+
+    if (!cuts.length) {
+      const idx = newSections.length;
+      s.idx = idx;
+      newSections.push(s);
+      newWriters.push(w);
+      remap.set(oldIdx, [{ start: 0, idx }]);
+      continue;
+    }
+
+    // Partition top-level DOM nodes of s.html by their first data-b index
+    const doc = parseDocument(s.html);
+    let containerNodes: AnyNode[] = doc.children;
+    while (containerNodes.length === 1 && isEl(containerNodes[0]) && !containerNodes[0].attribs["data-b"] && containerNodes[0].children.some(c => firstBlockIn(c) >= 0)) {
+      containerNodes = containerNodes[0].children;
+    }
+    const allCuts = [0, ...cuts];
+    const buckets: AnyNode[][] = allCuts.map(() => []);
+    let curBucket = 0;
+    for (const node of containerNodes) {
+      const fb = firstBlockIn(node);
+      if (fb >= 0) {
+        while (curBucket + 1 < allCuts.length && fb >= allCuts[curBucket + 1]) curBucket++;
+      }
+      buckets[curBucket].push(node);
+    }
+    // Safety: if partitioning failed to place blocks in multiple buckets, keep section intact
+    if (buckets.filter(b => b.length > 0).length < 2) {
+      const idx = newSections.length;
+      s.idx = idx;
+      newSections.push(s);
+      newWriters.push(w);
+      remap.set(oldIdx, [{ start: 0, idx }]);
+      continue;
+    }
+
+    anySplit = true;
+    const parts: { start: number; idx: number }[] = [];
+    for (let c = 0; c < allCuts.length; c++) {
+      const b0 = allCuts[c];
+      const b1 = c + 1 < allCuts.length ? allCuts[c + 1] : s.blocks.length;
+      const idx = newSections.length;
+      const tocMatch = toc.find(t => t.section === oldIdx && t.block === b0);
+      const partBlocks = s.blocks.slice(b0, b1);
+      const partHtml = buckets[c].map(n => serializeHtmlNode(n, b0)).join("");
+      newSections.push({
+        idx,
+        href: c === 0 ? s.href : `${s.href}#part-${c}`,
+        title: tocMatch?.title || (c === 0 ? s.title : ""),
+        kind: s.kind,
+        linear: s.linear,
+        html: partHtml,
+        blocks: partBlocks,
+      });
+      const pw = Object.create(SectionWriter.prototype) as SectionWriter;
+      pw.out = [];
+      pw.blocks = partBlocks;
+      pw.blockOfId = new Map();
+      pw.noterefs = w.noterefs.filter(r => r.block >= b0 && r.block < b1).map(r => ({ ...r, block: r.block - b0 }));
+      pw.math = 0; pw.imgs = 0; pw.links = 0;
+      newWriters.push(pw);
+      parts.push({ start: b0, idx });
+    }
+    remap.set(oldIdx, parts);
+  }
+
+  if (!anySplit) return;
+
+  const mapPos = (oldSec: number, oldBlock: number): { section: number; block: number } => {
+    const parts = remap.get(oldSec);
+    if (!parts || !parts.length) return { section: oldSec, block: oldBlock };
+    let chosen = parts[0];
+    for (const p of parts) if (oldBlock >= p.start) chosen = p;
+    return { section: chosen.idx, block: Math.max(0, oldBlock - chosen.start) };
+  };
+
+  sections.length = 0;
+  sections.push(...newSections);
+  writers.length = 0;
+  writers.push(...newWriters);
+  for (const t of toc) {
+    const m = mapPos(t.section, t.block);
+    t.section = m.section;
+    t.block = m.block;
+  }
+  for (const n of Object.values(notes)) {
+    const m = mapPos(n.section, n.block);
+    n.section = m.section;
+    n.block = m.block;
+  }
+  for (const [href, oldSec] of [...sectionOf.entries()]) {
+    const parts = remap.get(oldSec);
+    if (parts?.[0]) sectionOf.set(href, parts[0].idx);
+  }
+}
+
 export function cleanAuthor(raw: string): string {
   let s = raw.replace(/\s+/g, " ").trim();
   s = s.replace(/\([^)]*\d[^)]*\)/g, " ");                                               // (1812-1870)
@@ -608,17 +757,34 @@ export function parseEpubSync(bytes: Uint8Array, hash: string, addedAt: number):
   if (!toc.length) toc = sections.filter(s => s.title && s.kind !== "toc").map(s => ({ title: s.title, section: s.idx, block: 0, depth: 0 }));
   toc = toc.filter(t => t.title);
 
+  // Some EPUB builders (notably Project Gutenberg) pack several chapters into one spine file by byte size.
+  // Split any multi-chapter spine section at its top-level TOC chapter boundaries so every chapter opens on its own page.
+  splitMultiChapterSections(sections, toc, notes, writers, sectionOf);
+
   // Project Gutenberg wraps every book in a license header and footer. They stay in the text (it is their book),
   // but the book opens at chapter one and the boilerplate is left out of search and AI passages.
   const skip = new Map<number, number>(); // section -> blocks before this index are boilerplate
   let pgStart: { section: number; block: number } | null = null;
+  let pgEndSection = -1;
   for (const s of sections) {
     const hb = s.blocks.findIndex(b => PG_START.test(b));
     if (hb >= 0 && !pgStart) { pgStart = { section: s.idx, block: hb + 1 }; skip.set(s.idx, hb + 1); }
     const fb = s.blocks.findIndex(b => PG_END.test(b));
-    if (fb >= 0 && pgStart) { if (fb <= 1) { skip.set(s.idx, s.blocks.length); s.kind = "back"; } else skip.set(-s.idx - 1, fb); }
+    if (fb >= 0 && pgStart && pgEndSection < 0) {
+      pgEndSection = s.idx;
+      if (fb <= 1) { skip.set(s.idx, s.blocks.length); s.kind = "back"; } else skip.set(-s.idx - 1, fb);
+    }
   }
   if (pgStart) {
+    for (const s of sections) {
+      if (s.idx < pgStart.section) {
+        skip.set(s.idx, s.blocks.length);
+        if (s.kind === "body") s.kind = "front";
+      } else if (pgEndSection >= 0 && s.idx > pgEndSection) {
+        skip.set(s.idx, s.blocks.length);
+        if (s.kind === "body") s.kind = "back";
+      }
+    }
     const s0 = sections[pgStart.section];
     if (s0.kind === "body" && s0.blocks.slice(pgStart.block).join(" ").length < 1500) s0.kind = "front";
   }

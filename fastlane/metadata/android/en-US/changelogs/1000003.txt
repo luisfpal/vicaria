@@ -1,0 +1,1 @@
+Isolated chapters for multi-chapter EPUBs (such as Benjamin Franklin's Autobiography), Listen resume that keeps your place mid-essay, an on-the-spot voice picker with voice previews in the Listen bar and Settings, and custom disciplines and mental models in the Ideas tree.

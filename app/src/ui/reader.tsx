@@ -554,7 +554,11 @@ export function Reader({ id }: { id: string }) {
   const startListen = async () => {
     const m = Listen ?? await import("./listen"); setListen(() => m);
     const el = prose.current; if (!el) return;
-    if (m.player.listen.on) { m.player.stop(); return; }
+    if (m.player.listen.on) {
+      if (m.player.listen.playing) m.player.pause();
+      else m.player.resume();
+      return;
+    }
     void m.player.start(el, currentBlock(), listenMeta(), listenEnd());
   };
   const title = (s: { idx: number; title: string }) => h?.toc.find(x => x.section === s.idx)?.title || s.title || t("reader.part", { n: s.idx + 1 });

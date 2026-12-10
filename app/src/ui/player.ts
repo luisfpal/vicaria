@@ -6,7 +6,7 @@ import "../core/i18n-more";
 import { normalizeForSpeech, tidyPunctuation } from "../core/tts-normalize";
 import { sentences, rankVoices } from "../core/speech";
 import { encodeWav } from "../core/wav";
-import { saveListenMark, loadListenMark, computeSmartRewind, skipBySeconds } from "../core/listen-state";
+import { saveListenMark, loadListenMark, computeSmartRewind, skipBySeconds, type ListenMark } from "../core/listen-state";
 import { client } from "../workers/rpc";
 import { progressOf, startModel, isWanted, onProgress, checkModels, metered } from "../models/client";
 import { VOICES } from "../models/catalog";
@@ -172,7 +172,103 @@ const neuralReady = (lang: string) => {
   return !!id && progressOf(id)?.status === "done";
 };
 const synth = () => (typeof speechSynthesis !== "undefined" ? speechSynthesis : null);
-function systemVoice(lang: string): SpeechSynthesisVoice | null { const s = synth(); return s ? rankVoices(s.getVoices(), lang)[0] ?? null : null; }
+const SYS_VOICE_KEY = "vicaria.sys.voice";
+let preferredSysVoice = (() => { try { return localStorage.getItem(SYS_VOICE_KEY) || ""; } catch { return ""; } })();
+export function getSystemVoiceName(): string { return preferredSysVoice; }
+export function setSystemVoiceName(name: string) {
+  preferredSysVoice = name;
+  try { if (name) localStorage.setItem(SYS_VOICE_KEY, name); else localStorage.removeItem(SYS_VOICE_KEY); } catch { /* ignore */ }
+  if (listen.playing && listen.engine === "system") void play(i); else emit();
+}
+export function listSystemVoices(lang: string): SpeechSynthesisVoice[] {
+  const s = synth(); if (!s) return [];
+  return rankVoices(s.getVoices(), lang).slice(0, 12);
+}
+function systemVoice(lang: string): SpeechSynthesisVoice | null {
+  const s = synth(); if (!s) return null;
+  const ranked = rankVoices(s.getVoices(), lang);
+  if (preferredSysVoice) {
+    const picked = ranked.find(v => v.name === preferredSysVoice) || s.getVoices().find(v => v.name === preferredSysVoice);
+    if (picked) return picked;
+  }
+  return ranked[0] ?? null;
+}
+
+const PREVIEW_SAMPLE: Record<string, string> = {
+  es: "Los mejores libros te acompañan mucho después de la última página.",
+  fr: "Les meilleurs livres vous accompagnent bien après la dernière page.",
+  de: "Die besten Bücher begleiten dich lange nach der letzten Seite.",
+  pt: "Os melhores livros ficam com você muito depois da última página.",
+  it: "I migliori libri restano con te molto dopo l'ultima pagina.",
+};
+let previewToken = 0;
+let previewEl: HTMLAudioElement | null = null;
+let previewUrl: string | null = null;
+let previewSource: AudioBufferSourceNode | null = null;
+
+export function stopPreview() {
+  previewToken++;
+  if (previewEl) { try { previewEl.pause(); previewEl.src = ""; } catch { /* ignore */ } }
+  if (previewUrl) { try { URL.revokeObjectURL(previewUrl); } catch { /* ignore */ } previewUrl = null; }
+  if (previewSource) { try { previewSource.stop(); } catch { /* ignore */ } previewSource = null; }
+  try { synth()?.cancel(); } catch { /* ignore */ }
+}
+
+// Hear a short sample of any Studio or system voice before selecting it, without losing the current reading position.
+export async function previewVoice(voiceId: string, lang = "en", mode: "studio" | "system" = isNativeTts() ? "studio" : "system"): Promise<void> {
+  if (listen.playing) pause();
+  stopPreview();
+  const my = ++previewToken;
+  const code = base(lang || "en");
+  const sample = PREVIEW_SAMPLE[code] || "The best books stay with you long after the last page.";
+  if (mode === "studio" && isNativeTts() && nativeTtsProgress().status === "done") {
+    try {
+      const r = await speakNativeTts(sample, code, 1, voiceId);
+      if (my !== previewToken || !r?.pcm?.length) return;
+      const url = typeof URL !== "undefined" && typeof Blob !== "undefined"
+        ? URL.createObjectURL(new Blob([encodeWav(r.pcm, r.sampleRate)], { type: "audio/wav" }))
+        : "";
+      if (url && typeof Audio !== "undefined") {
+        previewUrl = url;
+        previewEl ??= new Audio();
+        previewEl.src = url;
+        await new Promise<void>(resolve => {
+          const done = () => {
+            if (previewUrl === url) { try { URL.revokeObjectURL(url); } catch { /* ignore */ } previewUrl = null; }
+            resolve();
+          };
+          previewEl!.onended = done;
+          previewEl!.onerror = done;
+          previewEl!.play().catch(done);
+        });
+        return;
+      }
+      ctx ??= new AudioContext();
+      if (ctx.state === "suspended") await ctx.resume();
+      if (my !== previewToken) return;
+      const b = ctx.createBuffer(1, r.pcm.length, r.sampleRate);
+      b.copyToChannel(r.pcm as Float32Array<ArrayBuffer>, 0);
+      previewSource = ctx.createBufferSource();
+      previewSource.buffer = b;
+      previewSource.connect(ctx.destination);
+      await new Promise<void>(resolve => {
+        previewSource!.onended = () => resolve();
+        previewSource!.start();
+      });
+    } catch { /* ignore preview errors */ }
+    return;
+  }
+  const s = synth(); if (!s) return;
+  await new Promise<void>(resolve => {
+    const ut = new SpeechSynthesisUtterance(sample);
+    const v = s.getVoices().find(x => x.name === voiceId) || systemVoice(lang);
+    if (v) ut.voice = v;
+    ut.lang = v?.lang || lang || "en";
+    ut.onend = () => resolve();
+    ut.onerror = () => resolve();
+    try { s.speak(ut); } catch { resolve(); }
+  });
+}
 
 let list: Utt[] = [], i = 0, meta: Meta = { title: "", author: "", chapter: "", lang: "en" };
 let sentenceAt = 0; // when the sentence being read was started
@@ -436,10 +532,41 @@ function stopSound() {
 
 // Where reading begins: the top of the chapter when the reader is at the top (or asks for block 0), otherwise the
 // first sentence at or after the block on screen. A block past the end falls back to the start, never to the middle.
-export function startIndex(full: Utt[], block: number, scrollY: number): number {
+export function startIndex(full: { block: number }[], block: number, scrollY: number): number {
   if (block <= 0 || scrollY < 40) return 0;
   const k = full.findIndex(u => u.block >= block);
   return k < 0 ? 0 : k;
+}
+
+export function resolveResumeIndex(
+  full: { block: number; text: string }[],
+  block: number,
+  scrollY: number,
+  saved: ListenMark | null,
+  section: number | undefined,
+  rate: number,
+  now = Date.now(),
+): { index: number; rewound: boolean } {
+  const baseIdx = startIndex(full, block, scrollY);
+  if (!saved || section === undefined || saved.section !== section || !full.length) {
+    return { index: baseIdx, rewound: false };
+  }
+  // Resume from the saved listening position when reopening at the top of the chapter/essay
+  // or when still near where the reader left off. Only ignore the saved mark if the reader
+  // deliberately scrolled far away (> 8 blocks) to start somewhere else.
+  const atTop = block <= 0 || scrollY < 40;
+  const nearSaved = Math.abs(saved.block - block) <= 8;
+  if ((atTop && (saved.sentence > 0 || saved.block > 0)) || nearSaved) {
+    let candidate = Math.min(Math.max(0, saved.sentence), full.length - 1);
+    if (full[candidate]?.block !== saved.block) {
+      const byBlock = full.findIndex(u => u.block >= saved.block);
+      if (byBlock >= 0) candidate = byBlock;
+      else return { index: baseIdx, rewound: false };
+    }
+    const awayMs = Math.max(0, now - saved.updatedAt);
+    return computeSmartRewind(full, candidate, rate, awayMs);
+  }
+  return { index: baseIdx, rewound: false };
 }
 
 // Start reading in an element from a block. If the reader was listening to this section before
@@ -451,22 +578,10 @@ export async function start(el: HTMLElement, block: number, m: Meta, onSectionEn
   const my = ++token; stopSound(); expectSound(my);
   const full = utterances(el, 0, m.lang, m.author);
   const y = typeof window !== "undefined" ? window.scrollY : 0;
-  let startIdx = startIndex(full, block, y);
-
-  let rewound = false;
-  if (m.bookId && m.section !== undefined && full.length) {
-    const saved = loadListenMark(m.bookId);
-    if (saved && saved.section === m.section && Math.abs(saved.block - block) <= 2) {
-      const candidate = Math.min(saved.sentence, full.length - 1);
-      // the mark counts only if it still points at the same block (a translated chapter splits sentences differently)
-      if (full[candidate]?.block === saved.block) {
-        const awayMs = Date.now() - saved.updatedAt;
-        const r = computeSmartRewind(full, candidate, listen.rate, awayMs);
-        startIdx = r.index;
-        rewound = r.rewound;
-      }
-    }
-  }
+  const saved = m.bookId ? loadListenMark(m.bookId) : null;
+  const resolved = resolveResumeIndex(full, block, y, saved, m.section, listen.rate);
+  const startIdx = resolved.index;
+  const rewound = resolved.rewound;
 
   list = full;
   listen.on = true;

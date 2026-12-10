@@ -98,20 +98,50 @@ export const MODELS: [id: string, d: string, en: Two, es: Two][] = [
 ];
 
 const byId = new Map(MODELS.map(m => [m[0], m]));
-// The reader's own models (a document of the op log, docs.ts "mymodels"): when the catalog lacks the idea a passage
-// shows, the reader names it. They sit in a discipline of their own, "yours", in the reader's words in any language.
+// The reader's own models and disciplines (documents of the op log, docs.ts "mymodels" and "mydisciplines"):
+// the starter catalog is only the seed; readers can add new disciplines and new models under any discipline.
 export const YOURS = "yours";
-export type OwnModels = Record<string, { name: string; line?: string }>;
+export type OwnModels = Record<string, { name: string; line?: string; d?: string }>;
+export type OwnDisciplines = Record<string, { name: string }>;
 let own: OwnModels = {};
+let ownDiscs: OwnDisciplines = {};
 export const setOwnModels = (m: unknown) => { own = m && typeof m === "object" && !Array.isArray(m) ? m as OwnModels : {}; };
 export const ownModels = () => own;
-export const ownId = (name: string) => "u-" + (name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 32) || "model") + "-" + Math.random().toString(36).slice(2, 6);
+export const setOwnDisciplines = (d: unknown) => { ownDiscs = d && typeof d === "object" && !Array.isArray(d) ? d as OwnDisciplines : {}; };
+export const ownDisciplines = () => ownDiscs;
+const slug = (name: string, fallback: string) => name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 32) || fallback;
+export const ownId = (name: string) => "u-" + slug(name, "model") + "-" + Math.random().toString(36).slice(2, 6);
+export const ownDisciplineId = (name: string) => "d-" + slug(name, "discipline") + "-" + Math.random().toString(36).slice(2, 6);
 const isModel = (id: string) => byId.has(id) || !!own[id]?.name;
+const disciplineOfModel = (id: string): string => {
+  const m = byId.get(id); if (m) return m[1];
+  const o = own[id];
+  if (!o?.d) return YOURS;
+  if (DISCIPLINES.some(x => x[0] === o.d) || ownDiscs[o.d]?.name) return o.d;
+  return YOURS;
+};
 export const modelInfo = (id: string, lang: Lang) => {
   const m = byId.get(id); if (m) return { id, d: m[1], name: m[lang === "es" ? 3 : 2][0], line: m[lang === "es" ? 3 : 2][1] };
-  const o = own[id]; return o?.name ? { id, d: YOURS, name: o.name, line: o.line ?? "" } : null;
+  const o = own[id]; return o?.name ? { id, d: disciplineOfModel(id), name: o.name, line: o.line ?? "" } : null;
 };
-export const disciplineName = (id: string, lang: Lang) => id === YOURS ? (lang === "es" ? "Tus modelos" : "Your models") : DISCIPLINES.find(d => d[0] === id)?.[lang === "es" ? 2 : 1] ?? id;
+export const disciplineName = (id: string, lang: Lang) => {
+  if (id === YOURS) return lang === "es" ? "Tus modelos" : "Your models";
+  const built = DISCIPLINES.find(d => d[0] === id);
+  if (built) return built[lang === "es" ? 2 : 1];
+  return ownDiscs[id]?.name ?? id;
+};
+export function allDisciplines(lang: Lang): { id: string; name: string; custom?: boolean }[] {
+  const out: { id: string; name: string; custom?: boolean }[] = DISCIPLINES.map(d => ({ id: d[0], name: lang === "es" ? d[2] : d[1] }));
+  for (const [id, v] of Object.entries(ownDiscs)) if (v?.name) out.push({ id, name: v.name, custom: true });
+  return out;
+}
+export function allModels(lang: Lang): { id: string; d: string; name: string; line: string; custom?: boolean }[] {
+  const out: { id: string; d: string; name: string; line: string; custom?: boolean }[] = MODELS.map(m => ({
+    id: m[0], d: m[1], name: m[lang === "es" ? 3 : 2][0], line: m[lang === "es" ? 3 : 2][1],
+  }));
+  for (const [id, o] of Object.entries(own)) if (o?.name) out.push({ id, d: disciplineOfModel(id), name: o.name, line: o.line ?? "", custom: true });
+  return out;
+}
 
 // ---- ties: one entry per (passage, model), keyed "<mark>~<model>" ----
 export type TieState = "kept" | "suggested" | "rejected";
@@ -143,8 +173,9 @@ export function treeOf(ties: Ties, passages: Passage[], lang: Lang): TreeDiscipl
     let m = models.get(model); if (!m) models.set(model, m = { id: model, name: info.name, line: info.line, kept: [], suggested: [] });
     if (v.s === "kept") m.kept.push(p); else m.suggested.push({ ...p, why: v.why });
   }
-  return [...DISCIPLINES.map(d => d[0]), YOURS].map(id => {
-    const ms = [...models.values()].filter(m => (byId.get(m.id)?.[1] ?? YOURS) === id).sort((a, b) => b.kept.length - a.kept.length || b.suggested.length - a.suggested.length || a.name.localeCompare(b.name));
+  const discIds = [...DISCIPLINES.map(d => d[0]), ...Object.keys(ownDiscs).filter(id => !!ownDiscs[id]?.name), YOURS];
+  return discIds.map(id => {
+    const ms = [...models.values()].filter(m => disciplineOfModel(m.id) === id).sort((a, b) => b.kept.length - a.kept.length || b.suggested.length - a.suggested.length || a.name.localeCompare(b.name));
     return { id, name: disciplineName(id, lang), models: ms, count: ms.reduce((s, m) => s + m.kept.length, 0) };
   }).filter(d => d.models.length).sort((a, b) => b.count - a.count || b.models.length - a.models.length);
 }

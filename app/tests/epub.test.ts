@@ -175,6 +175,38 @@ describe("author roles", () => {
     const story = new Uint8Array(readFileSync("public/classics/almohadon-de-pluma.epub"));
     expect((await parseEpub(story)).doc.meta.kind).toBeUndefined();
   });
+  it("splits multi-chapter Gutenberg spine files into isolated chapters", async () => {
+    const body = (n: number) =>
+      `<h2 id="c${n}">Chapter ${n}</h2><p>${`This is the full body text of chapter ${n} with plenty of prose so that it counts as a real chapter. `.repeat(6)}</p>`;
+    const navDoc = `<?xml version="1.0" encoding="utf-8"?><html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><body><nav epub:type="toc"><ol><li><a href="part1.xhtml#top">Autobiography</a><ol>`
+      + [1, 2, 3, 4, 5].map(n => `<li><a href="part1.xhtml#c${n}">Chapter ${n}</a></li>`).join("")
+      + [6, 7, 8, 9].map(n => `<li><a href="part2.xhtml#c${n}">Chapter ${n}</a></li>`).join("")
+      + `</ol></li></ol></nav></body></html>`;
+    const base = makeEpub({
+      "part1.xhtml": `<h1 id="top">Autobiography</h1>${body(1)}${body(2)}${body(3)}${body(4)}${body(5)}`,
+      "part2.xhtml": `${body(6)}${body(7)}${body(8)}${body(9)}`,
+    }, { title: "Autobiography of Benjamin Franklin", extra: { "OEBPS/toc.xhtml": navDoc } });
+    const z = unzipSync(base);
+    const opf = new TextDecoder().decode(z["OEBPS/content.opf"]);
+    z["OEBPS/content.opf"] = new TextEncoder().encode(
+      opf.replace("</manifest>", `<item id="nav" href="toc.xhtml" media-type="application/xhtml+xml" properties="nav"/></manifest>`),
+    );
+    const { doc } = await parseEpub(zipSync(z));
+    const chToc = doc.toc.filter(t => /^Chapter \d+$/.test(t.title));
+    expect(chToc).toHaveLength(9);
+    // Every chapter must live in its own distinct section (no two chapters intertwined)
+    const sectionIds = new Set(chToc.map(t => t.section));
+    expect(sectionIds.size).toBe(9);
+    // Pressing Next from Chapter 1 advances strictly to Chapter 2, ..., Chapter 9
+    for (let i = 1; i < chToc.length; i++) {
+      expect(chToc[i].section).toBe(chToc[i - 1].section + 1);
+    }
+    // Every section has cleanly renumbered data-b indices starting at 0
+    for (const s of doc.sections) {
+      expect(s.blocks.length).toBeGreaterThan(0);
+      expect(s.html).toContain('data-b="0"');
+    }
+  });
 });
 
 describe("fuzz", () => {

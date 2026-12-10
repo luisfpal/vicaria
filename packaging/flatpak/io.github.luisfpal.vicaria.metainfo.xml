@@ -42,6 +42,11 @@
     </screenshot>
   </screenshots>
   <releases>
+    <release version="1.0.3" date="2026-12-10">
+      <description>
+        <p>Isolated chapters for multi-chapter EPUBs, Listen resume that keeps your place in essays and books, on-the-spot voice picker with sample previews in the Listen bar and Settings, and custom disciplines and mental models in the Ideas tree.</p>
+      </description>
+    </release>
     <release version="1.0.2" date="2026-12-09">
       <description>
         <p>Sign in with ChatGPT in the desktop and Android apps with no API key, Grok CLI detection on computers, updated first-launch picks (How to Do Great Work, Meditations and On the Shortness of Life), and cleaner generated covers.</p>

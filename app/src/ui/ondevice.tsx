@@ -112,6 +112,7 @@ function NativeSttRow() {
 function StudioVoiceRow() {
   const p = nativeTtsProgress();
   const [sure, setSure] = useState(false);
+  const [testing, setTesting] = useState(false);
   const busy = p.status === "downloading";
   const pct = Math.floor(100 * p.got / Math.max(1, p.total));
   let state = `${mb(p.total)}`;
@@ -119,6 +120,14 @@ function StudioVoiceRow() {
   else if (busy) state = t("ondevice.downloading", { pct, size: mb(p.total) });
   else if (p.status === "error") state = t("ondevice.failed");
   else if (p.status === "paused" && p.got > 0) state = t("ondevice.paused", { pct, size: mb(p.total) });
+  const hear = () => {
+    const vid = getStudioVoice();
+    void import("./player").then(m => {
+      if (testing) { m.stopPreview(); setTesting(false); return; }
+      setTesting(true);
+      void m.previewVoice(vid, "en", "studio").finally(() => setTesting(false));
+    });
+  };
   return (
     <li data-model="studio-voice">
       <span>
@@ -127,12 +136,15 @@ function StudioVoiceRow() {
         <span class="muted small" role="status">{state}</span>
         {busy && <progress max={100} value={pct} aria-label={t("ondevice.downloadLabel", { name: t("ondevice.studioTitle") })} />}
         {p.status === "done" && (
-          <label class="row small" style="margin-top:6px">
-            <span class="muted">{t("listen.voice")}</span>
-            <select value={getStudioVoice()} onChange={e => setStudioVoice((e.target as HTMLSelectElement).value)}>
-              {STUDIO_VOICES.map(v => <option key={v.id} value={v.id}>{v.name} ({v.tone})</option>)}
-            </select>
-          </label>
+          <div class="row small" style="margin-top:6px;gap:8px;align-items:center">
+            <label class="row small">
+              <span class="muted">{t("listen.voice")}</span>
+              <select value={getStudioVoice()} onChange={e => setStudioVoice((e.target as HTMLSelectElement).value)}>
+                {STUDIO_VOICES.map(v => <option key={v.id} value={v.id}>{v.name} ({v.tone})</option>)}
+              </select>
+            </label>
+            <button class="btn ghost small" type="button" onClick={hear}>{testing ? `■ ${t("listen.previewing")}` : `▶ ${t("listen.preview")}`}</button>
+          </div>
         )}
       </span>
       <span class="row">

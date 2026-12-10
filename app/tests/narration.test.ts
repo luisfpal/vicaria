@@ -150,3 +150,38 @@ describe("startIndex", () => {
     expect(player.startIndex(full, 99, 500)).toBe(0);
   });
 });
+
+describe("resolveResumeIndex", () => {
+  const mk = (n: number) => Array.from({ length: n }, (_, k) => ({ block: k, text: "A short sentence of prose here." }));
+  it("resumes mid-essay even when scrolled to the top instead of restarting from sentence 0", () => {
+    const full = mk(40);
+    const now = 1_000_000;
+    const saved = { bookId: "b1", section: 0, block: 22, sentence: 22, snippet: "", updatedAt: now - 5_000 };
+    const r = player.resolveResumeIndex(full, 0, 0, saved, 0, 1, now);
+    expect(r.index).toBe(22);
+    expect(r.rewound).toBe(false);
+  });
+  it("resumes with smart rewind when returning after being away", () => {
+    const full = mk(40);
+    const now = 1_000_000;
+    const saved = { bookId: "b1", section: 0, block: 22, sentence: 22, snippet: "", updatedAt: now - 60_000 };
+    const r = player.resolveResumeIndex(full, 20, 900, saved, 0, 1, now);
+    expect(r.index).toBeLessThan(22);
+    expect(r.index).toBeGreaterThan(10);
+    expect(r.rewound).toBe(true);
+  });
+  it("falls back to saved block when sentence indexing shifted (e.g. after translation)", () => {
+    const full = [0, 0, 1, 2, 5, 5, 10, 10, 15].map(block => ({ block, text: "Oración traducida." }));
+    const now = 1_000_000;
+    const saved = { bookId: "b1", section: 0, block: 10, sentence: 3, snippet: "", updatedAt: now - 2_000 };
+    const r = player.resolveResumeIndex(full, 0, 0, saved, 0, 1, now);
+    expect(r.index).toBe(6);
+  });
+  it("honors scrolling far away to start somewhere else", () => {
+    const full = mk(40);
+    const now = 1_000_000;
+    const saved = { bookId: "b1", section: 0, block: 5, sentence: 5, snippet: "", updatedAt: now - 2_000 };
+    const r = player.resolveResumeIndex(full, 30, 1200, saved, 0, 1, now);
+    expect(r.index).toBe(30);
+  });
+});

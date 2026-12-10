@@ -5,7 +5,7 @@ import "../core/i18n-more";
 import { useMemo, useState } from "preact/hooks";
 import { t, lang } from "../core/i18n";
 import { readDoc, saveDoc } from "../core/docs";
-import { DISCIPLINES, MODELS, YOURS, asTies, disciplineName, modelInfo, ownId, ownModels, setOwnModels, tieKey, tiesOf, type OwnModels, type Ties } from "../core/tree";
+import { YOURS, allDisciplines, allModels, asTies, disciplineName, modelInfo, ownId, ownModels, setOwnDisciplines, setOwnModels, tieKey, tiesOf, type OwnModels, type Ties } from "../core/tree";
 import { toast } from "./state";
 
 const L = lang === "es" ? "es" : "en";
@@ -13,7 +13,7 @@ const fold = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCa
 
 export function TiePicker(p: { mark: string; onClose: () => void }) {
   const [ties, setTies] = useState<Ties>(() => asTies(readDoc("ties")));
-  const [mineList, setMineList] = useState<OwnModels>(() => { setOwnModels(readDoc("mymodels")); return ownModels(); });
+  const [mineList, setMineList] = useState<OwnModels>(() => { setOwnDisciplines(readDoc("mydisciplines")); setOwnModels(readDoc("mymodels")); return ownModels(); });
   const [q, setQ] = useState("");
   const mine = tiesOf(ties, p.mark);
   const save = (next: Ties) => { const prev = ties; setTies(next); saveDoc("ties", next, prev).catch(() => toast(t("reader.saveFailed"))); };
@@ -21,10 +21,11 @@ export function TiePicker(p: { mark: string; onClose: () => void }) {
   const toggle = (model: string) => set(model, mine.kept.includes(model) ? null : { s: "kept", by: "reader" });
   const groups = useMemo(() => {
     const f = fold(q.trim());
-    const ids = (d: string) => d === YOURS ? Object.keys(mineList) : MODELS.filter(m => m[1] === d).map(m => m[0]);
-    return [YOURS, ...DISCIPLINES.map(x => x[0])].map(d => ({
+    const every = allModels(L);
+    const discs = [YOURS, ...allDisciplines(L).map(x => x.id)];
+    return discs.map(d => ({
       d, name: disciplineName(d, L),
-      models: ids(d).map(id => modelInfo(id, L)).filter(m => !!m).filter(m => !f || fold(`${m.name} ${m.line}`).includes(f) || fold(disciplineName(d, L)).includes(f)),
+      models: every.filter(m => m.d === d).filter(m => !f || fold(`${m.name} ${m.line}`).includes(f) || fold(disciplineName(d, L)).includes(f)),
     })).filter(g => g.models.length);
   }, [q, mineList]);
   // a name the catalog lacks becomes the reader's own model, tied at once

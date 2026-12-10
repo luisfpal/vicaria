@@ -3,13 +3,13 @@
 // has already tied, or whose suggestions they rejected, is not asked about again. Answers are checked: only passages
 // and models that exist, at most two models a passage, a short reason.
 import { stream, type Route } from "./providers";
-import { MODELS, modelInfo, splitKey, tieKey, type Lang, type Passage, type Ties } from "../core/tree";
+import { allModels, modelInfo, splitKey, tieKey, type Lang, type Passage, type Ties } from "../core/tree";
 
 export const BATCH = 30, MAX_PASSAGES = 90;
 export function tiesPrompt(ps: Passage[], lang: Lang): { system: string; user: string } {
   // each model with its one line: given names alone, the AI matched how a name sounds ("the golden mean" for a
-  // passage on taking the short way; measured 2026-12-08, 2 of 5 suggestions held up)
-  const catalog = MODELS.map(m => { const x = modelInfo(m[0], "en")!; return `${m[0]}: ${x.name} (${m[1]}): ${x.line}`; }).join("\n");
+  // passage on taking the short way; measured 2026-12-08, 2 of 5 suggestions held up). Includes reader-created models too.
+  const catalog = allModels("en").map(x => `${x.id}: ${x.name} (${x.d}): ${x.line || x.name}`).join("\n");
   const system = [
     "You tie a reader's passages to the mental models they show. Each passage is something the reader highlighted or noted in a book.",
     "Tie a passage only when the passage itself shows the model at work, as the model's line defines it: its mechanism, an example of it, or an argument for or against it. A shared word is not enough, and neither is a tie you can only reach through \"implies\", \"suggests\" or a metaphor. Most passages show none; give those no tie.",
