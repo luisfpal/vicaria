@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { extractArticle, articleFromText, buildArticleEpub, cleanTrackingUrl, formatPodcastShowNotes, parseTranscriptToHtml, fetchArticleEpub } from "../src/core/article";
+import { extractArticle, articleFromText, buildArticleEpub, cleanTrackingUrl, formatPodcastShowNotes, parseTranscriptToHtml, fetchArticleEpub, xStatusFromUrl, xArticleBlocksToHtml } from "../src/core/article";
 import { parseEpubSync } from "../src/core/epub";
 
 describe("Substack and web article offline EPUB importer", () => {
@@ -279,5 +279,101 @@ describe("pages that carry more than the essay", () => {
     expect(text).toContain("To do something well");
     expect(text).toContain("Thanks to Trevor Blackwell");
     expect(text).not.toMatch(/Y Combinator|Translation|Related/);
+  });
+});
+
+describe("X posts, X Articles, and quoted posts", () => {
+  it("recognizes both /status/ and /article/ X URLs", () => {
+    expect(xStatusFromUrl("https://x.com/EricJorgenson/article/2121318166517199338")).toEqual({ user: "EricJorgenson", id: "2121318166517199338", isArticle: true });
+    expect(xStatusFromUrl("https://x.com/poteto/status/2121417335055831368")).toEqual({ user: "poteto", id: "2121417335055831368" });
+  });
+  it("renders full X Article blocks (headings, paragraphs, lists, quotes) and imports X Articles as readable offline EPUBs", async () => {
+    const html = xArticleBlocksToHtml([
+      { type: "header-two", text: "The Core Principle" },
+      { type: "unstyled", text: "Live by the sword, die by the sword." },
+      { type: "blockquote", text: "You can just do things." },
+      { type: "unordered-list-item", text: "First point" },
+      { type: "unordered-list-item", text: "Second point" },
+    ]);
+    expect(html).toContain("<h2>The Core Principle</h2>");
+    expect(html).toContain("<blockquote><p>You can just do things.</p></blockquote>");
+    expect(html).toContain("<ul>\n<li>First point</li>\n<li>Second point</li>\n</ul>");
+
+    const fxPayload = JSON.stringify({
+      tweet: {
+        author: { name: "Eric Jorgenson", screen_name: "EricJorgenson" },
+        text: "https://x.com/i/article/123",
+        article: {
+          title: "Who Do You Have to Become to Win?",
+          content: {
+            blocks: [
+              { type: "header-two", text: "Opening" },
+              { type: "unstyled", text: "My father used to say this a lot about compounding habits." },
+            ],
+          },
+        },
+        quote: {
+          author: { name: "Lauris", screen_name: "lauris" },
+          text: "Do the thing and come back with a demo.",
+        },
+      },
+    });
+    const res = await fetchArticleEpub("https://x.com/EricJorgenson/article/2121318166517199338", async () => fxPayload);
+    expect(res.title).toBe("Who Do You Have to Become to Win?");
+    const { doc } = parseEpubSync(res.bytes, "xarticle12345678", Date.now());
+    expect(doc.meta.kind).toBe("article");
+    const allText = doc.sections[0].blocks.join(" ");
+    expect(allText).toContain("My father used to say this a lot");
+    expect(allText).toContain("Do the thing and come back with a demo.");
+  });
+
+  it("embeds Vision-transcribed slide text as searchable figcaptions on X photo carousels", async () => {
+    const png1x1 = new Uint8Array([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+      0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x02, 0x00, 0x00, 0x00, 0x90, 0x77, 0x53,
+      0xde, 0x00, 0x00, 0x00, 0x0c, 0x49, 0x44, 0x41, 0x54, 0x08, 0xd7, 0x63, 0xf8, 0xcf, 0xc0, 0x00,
+      0x00, 0x03, 0x01, 0x01, 0x00, 0x18, 0xdd, 0x8d, 0xb0, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e,
+      0x44, 0xae, 0x42, 0x60, 0x82,
+    ]);
+    const fxPayload = JSON.stringify({
+      code: 200,
+      tweet: {
+        text: "4 mental models from Charlie Munger:",
+        author: { name: "Book Note", screen_name: "BookNoteApp" },
+        media: {
+          photos: [
+            { url: "https://pbs.twimg.com/media/slide1.png" },
+            { url: "https://pbs.twimg.com/media/slide2.png" },
+          ],
+        },
+      },
+    });
+    const prevFetch = globalThis.fetch;
+    globalThis.fetch = (async () => ({
+      ok: true,
+      headers: { get: () => "image/png" },
+      arrayBuffer: async () => png1x1.buffer,
+    })) as unknown as typeof fetch;
+    try {
+      const res = await fetchArticleEpub(
+        "https://x.com/BookNoteApp/status/2121318166517199339",
+        async () => fxPayload,
+        {
+          describeImages: async (imgs) => {
+            expect(imgs).toHaveLength(2);
+            return [
+              "Inversion: avoid stupidity before seeking brilliance.",
+              "Circle of competence: know the perimeter of what you understand.",
+            ];
+          },
+        },
+      );
+      const { doc } = parseEpubSync(res.bytes, "xslides123456789", Date.now());
+      const allText = doc.sections[0].blocks.join(" ");
+      expect(allText).toContain("Inversion: avoid stupidity before seeking brilliance.");
+      expect(allText).toContain("Circle of competence: know the perimeter of what you understand.");
+    } finally {
+      globalThis.fetch = prevFetch;
+    }
   });
 });

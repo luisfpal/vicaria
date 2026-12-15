@@ -253,18 +253,13 @@ function ArticleCard() {
         if (!overrideUrl) setUrl("");
         return;
       }
-      // 2) X / Twitter post or article via public FxTwitter API
+      // 2) X / Twitter post, X Article, quote post, or photo carousel (with Vision slide transcription when configured)
       const xPost = mod.xStatusFromUrl(clean);
       if (xPost) {
-        const raw = await fetchText(`https://api.fxtwitter.com/${xPost.user}/status/${xPost.id}`);
-        const data = JSON.parse(raw) as { tweet?: { text?: string; author?: { name?: string; screen_name?: string }; article?: { title?: string; preview_text?: string } } };
-        const tw = data.tweet;
-        const body = tw?.article?.preview_text || tw?.text;
-        if (!body) throw new Error(t("discover.xUnreadable"));
-        const title = tw?.article?.title || `Post by @${tw?.author?.screen_name || xPost.user}`;
-        const author = tw?.author?.name || `@${xPost.user}`;
-        const art = mod.articleFromText(title, body, author, clean);
-        await importArticleBytes(art.title, mod.buildArticleEpub(art));
+        const r = await mod.fetchArticleEpub(clean, fetchText, {
+          describeImages: (imgs, ctx) => import("../ai/ties").then(m => m.transcribeSlides(imgs, ctx, lang === "es" ? "es" : "en")),
+        });
+        await importArticleBytes(r.title, r.bytes);
         if (!overrideUrl) setUrl("");
         return;
       }

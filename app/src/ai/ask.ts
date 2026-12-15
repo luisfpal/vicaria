@@ -60,8 +60,29 @@ export function systemPrompt(b: BookInfo, s: Scope, chapter?: string, way: Way =
     "- Write math in LaTeX: $...$ inline, $$...$$ for a display formula.",
     "- Add a ```diagram block ONLY when visual geometry teaches more than prose (never for a plain list or hub-and-spoke). Inside the fence, one valid JSON object (double-quoted keys and strings), nothing else; the fence line must read ```diagram. Pick the geometry that matches the idea: cause (branching causes), process (ordered steps), cycle (a feedback loop), map (named relationships): {\"type\":\"process\",\"title\":\"...\",\"nodes\":[{\"id\":\"a\",\"label\":\"...\",\"note\":\"...\",\"role\":\"input\"}],\"edges\":[{\"from\":\"a\",\"to\":\"b\",\"label\":\"...\"}]} with 3 to 7 short concrete labels (role is input, process or outcome); compare: {\"type\":\"compare\",\"title\":\"...\",\"sides\":[\"A\",\"B\"],\"rows\":[{\"aspect\":\"...\",\"a\":\"...\",\"b\":\"...\"}]}; timeline: {\"type\":\"timeline\",\"title\":\"...\",\"steps\":[{\"at\":\"...\",\"label\":\"...\",\"note\":\"...\"}]}; plot: {\"type\":\"plot\",\"title\":\"...\",\"xLabel\":\"...\",\"yLabel\":\"...\",\"domain\":[0,10],\"series\":[{\"label\":\"...\",\"fn\":\"x^2\"}]}. Every edge must be a relationship the book states or clearly shows. Never cite ids inside a diagram.",
     "- Reply in the language the reader writes in, even when the book is in another language (quote the book in its own language, then explain in the reader's).",
+    ...(way === "explain" ? ["- At the very end, on its own line, add \"FOLLOWUPS:\" followed by 3 short, specific follow-up questions separated by \" | \" that deepen understanding of this text."] : []),
     ...(way === "think" ? THINK : []),
   ].join("\n");
+}
+
+// Parse an optional trailing "FOLLOWUPS: q1 | q2 | q3" line from an assistant reply so the UI can show
+// clickable follow-up chips at zero extra API cost.
+export function extractFollowUps(raw: string): { body: string; followUps: string[] } {
+  const m = raw.match(/(?:\r?\n)+\s*FOLLOWUPS:\s*(.+?)\s*$/i);
+  if (!m) return { body: raw, followUps: [] };
+  const body = raw.slice(0, m.index).trimEnd();
+  const followUps = m[1]
+    .split(/\s*\|\s*/)
+    .map(q => q.replace(/^[-•*\d.)\s]+/, "").replace(/^["“]|["”]$/g, "").trim())
+    .filter(q => q.length >= 6 && q.length <= 140)
+    .slice(0, 3);
+  return { body, followUps };
+}
+
+export function tldrPrompt(lang: string): string {
+  return lang === "es"
+    ? "Dame un resumen directo y sin relleno desde primeros principios en prosa narrativa (sin marcas de tiempo): cual es la tesis central, el mecanismo detras y las reglas o modelos mentales mas aplicables?"
+    : "Give me a crisp, no-fluff summary from first principles in connected narrative prose (no timestamps, no filler): what is the core thesis, the underlying mechanism, and the most actionable rules or mental models?";
 }
 export function material(ps: Passage[]): string {
   return ps.map(p => `[${cite(p)}] (${p.chapter || "untitled"})\n${p.text}`).join("\n\n");

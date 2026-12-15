@@ -2,8 +2,8 @@
 // or tags), in batches. Every suggestion stays "suggested" until the reader keeps or rejects it; a passage the reader
 // has already tied, or whose suggestions they rejected, is not asked about again. Answers are checked: only passages
 // and models that exist, at most two models a passage, a short reason.
-import { stream, type Route } from "./providers";
-import { allModels, modelInfo, splitKey, tieKey, type Lang, type Passage, type Ties } from "../core/tree";
+import { activeRoute, stream, type Part, type Route } from "./providers";
+import { allDisciplines, allModels, modelInfo, splitKey, tieKey, type Lang, type Passage, type Ties } from "../core/tree";
 
 export const BATCH = 30, MAX_PASSAGES = 90;
 export function tiesPrompt(ps: Passage[], lang: Lang): { system: string; user: string } {
@@ -87,4 +87,186 @@ export async function findTensions(route: Route, key: string, model: { name: str
   const { system, user } = tensionsPrompt(model, ps, lang);
   const res = await stream(route, key, [{ role: "system", content: system }, { role: "user", content: user }], { maxTokens: 700, json: true, signal });
   return parseTensions(res.text, ps);
+}
+
+// ---- AI discovery of NEW mental models and disciplines from the reader's highlights & library ----
+export interface ProposedModel {
+  name: string;
+  line: string;
+  disciplineId?: string;
+  newDiscipline?: string;
+  why: string;
+  passages: string[];
+}
+
+const normName = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+
+export function proposeModelsPrompt(
+  ps: Passage[],
+  books: { title: string; author: string }[],
+  lang: Lang,
+): { system: string; user: string } {
+  const discs = allDisciplines(lang).map(d => `${d.id}: ${d.name}`).join(", ");
+  const existing = allModels(lang).map(m => m.name).join(", ");
+  const system = [
+    "You help a reader expand their personal Lattice of Mental Models beyond the starter catalog.",
+    "Read the reader's highlights (and library titles if highlights are few) and propose 3 to 6 genuinely distinct mental models, frameworks, or recurring principles that are NOT already in the existing catalog.",
+    `Respond in ${lang === "es" ? "Spanish" : "English"}. No em dashes.`,
+    "For each proposed model:",
+    '- "name": short memorable name (2 to 5 words).',
+    '- "line": one plain sentence defining the mechanism (under 110 characters).',
+    '- "disciplineId": one existing discipline id from the list below if it fits cleanly; otherwise omit it and set "newDiscipline" to a crisp 1-2 word discipline name (e.g. Strategy, Design, Medicine, Investing, Law).',
+    '- "why": one plain sentence saying why this model fits the reader\'s library or highlights.',
+    '- "passages": array of matching passage ids from the input (may be empty if derived from the books list).',
+    'Return ONLY JSON: {"models":[{"name":"...","line":"...","disciplineId":"...","newDiscipline":"...","why":"...","passages":["..."]}]}',
+    `Existing disciplines: ${discs}`,
+    `Existing models (do NOT repeat these): ${existing}`,
+  ].join("\n");
+  const payload = {
+    passages: ps.slice(0, 40).map(p => ({ id: p.id, title: p.title, text: p.text.slice(0, 320), ...(p.note ? { note: p.note.slice(0, 160) } : {}) })),
+    books: books.slice(0, 30).map(b => ({ title: b.title, author: b.author })),
+  };
+  return { system, user: JSON.stringify(payload) };
+}
+
+export function parseProposedModels(text: string, validPassages: Set<string>, lang: Lang): ProposedModel[] {
+  const m = text.match(/\{[\s\S]*\}/); if (!m) return [];
+  let j: { models?: { name?: unknown; line?: unknown; disciplineId?: unknown; newDiscipline?: unknown; why?: unknown; passages?: unknown }[] };
+  try { j = JSON.parse(m[0]); } catch { return []; }
+  const existingNames = new Set(allModels(lang).map(x => normName(x.name)));
+  const validDiscs = new Set(allDisciplines(lang).map(d => d.id));
+  const seen = new Set<string>();
+  const out: ProposedModel[] = [];
+  for (const x of j.models ?? []) {
+    const name = String(x.name ?? "").replace(/\s+/g, " ").trim().slice(0, 60);
+    const line = String(x.line ?? "").replace(/\s+/g, " ").trim().slice(0, 160);
+    if (!name || !line) continue;
+    const key = normName(name);
+    if (!key || existingNames.has(key) || seen.has(key)) continue;
+    seen.add(key);
+    const rawDid = String(x.disciplineId ?? "").trim();
+    const rawNew = String(x.newDiscipline ?? "").replace(/\s+/g, " ").trim().slice(0, 40);
+    const disciplineId = validDiscs.has(rawDid) ? rawDid : undefined;
+    const newDiscipline = !disciplineId && rawNew ? rawNew : undefined;
+    const why = String(x.why ?? "").replace(/\s+/g, " ").trim().slice(0, 200);
+    const passages = Array.isArray(x.passages)
+      ? [...new Set(x.passages.map(String).filter(id => validPassages.has(id)))].slice(0, 8)
+      : [];
+    out.push({ name, line, ...(disciplineId ? { disciplineId } : {}), ...(newDiscipline ? { newDiscipline } : {}), why, passages });
+    if (out.length >= 6) break;
+  }
+  return out;
+}
+
+export async function proposeNewModels(
+  route: Route,
+  key: string,
+  ps: Passage[],
+  books: { title: string; author: string }[],
+  lang: Lang,
+  signal?: AbortSignal,
+): Promise<ProposedModel[]> {
+  const { system, user } = proposeModelsPrompt(ps, books, lang);
+  const res = await stream(route, key, [{ role: "system", content: system }, { role: "user", content: user }], { maxTokens: 1600, json: true, signal });
+  return parseProposedModels(res.text, new Set(ps.map(p => p.id)), lang);
+}
+
+// ---- Deep explanation & Q&A for any mental model, grounded in the reader's own library ----
+export async function askAboutModel(
+  route: Route,
+  key: string,
+  model: { name: string; line: string; discipline: string },
+  tiedPassages: Passage[],
+  libraryBooks: { title: string; author: string }[],
+  history: { role: "user" | "assistant"; content: string }[],
+  question: string,
+  lang: Lang,
+  onDelta?: (chunk: string) => void,
+  signal?: AbortSignal,
+): Promise<string> {
+  const ctxLines: string[] = [
+    `Mental model: ${model.name} (${model.discipline})`,
+    model.line ? `Definition: ${model.line}` : "",
+  ];
+  if (tiedPassages.length) {
+    ctxLines.push("Reader's tied passages from their library:");
+    for (const p of tiedPassages.slice(0, 12)) {
+      ctxLines.push(`- [${p.title}]: "${p.text.slice(0, 260)}"${p.note ? ` (Note: ${p.note.slice(0, 140)})` : ""}`);
+    }
+  } else if (libraryBooks.length) {
+    ctxLines.push("Books/articles in the reader's library (connect to relevant ones if genuinely applicable):");
+    ctxLines.push(libraryBooks.slice(0, 20).map(b => `${b.title}${b.author ? ` (${b.author})` : ""}`).join("; "));
+  }
+  const system = [
+    "You are a sharp, concise thinking partner helping a reader deeply understand and apply a mental model.",
+    `Answer in ${lang === "es" ? "Spanish" : "English"}. Use plain, clear prose with concrete examples and practical limits. No em dashes.`,
+    "Ground your answer in the reader's tied passages and library books whenever relevant, and clearly distinguish examples from the reader's library vs. general examples.",
+    ctxLines.filter(Boolean).join("\n"),
+  ].join("\n\n");
+  const msgs: { role: "system" | "user" | "assistant"; content: string }[] = [
+    { role: "system", content: system },
+    ...history.slice(-6),
+    { role: "user", content: question },
+  ];
+  const res = await stream(route, key, msgs, { maxTokens: 900, onText: onDelta, signal });
+  return res.text;
+}
+
+// ---- Vision extraction for infographic / book-note slides (X carousels & figures) ----
+// Turns pixel-only slides into clean, searchable, highlightable prose so Search, Listen,
+// and the Mental Models Lattice (Tree & Graph) can extract ideas from visual posts too.
+function bytesToBase64(bytes: Uint8Array): string {
+  let bin = "";
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    bin += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(bin);
+}
+
+export function parseSlideNotes(text: string, expected: number): string[] {
+  const m = text.match(/\{[\s\S]*\}/);
+  if (!m) return [];
+  try {
+    const j = JSON.parse(m[0]) as { slides?: unknown[] };
+    if (!Array.isArray(j.slides)) return [];
+    return j.slides.slice(0, expected).map(x => String(x ?? "").replace(/\s+/g, " ").trim().slice(0, 900));
+  } catch {
+    return [];
+  }
+}
+
+export async function transcribeSlides(
+  imgs: { mime: string; bytes: Uint8Array }[],
+  context: string,
+  lang: Lang = "en",
+): Promise<string[]> {
+  if (!imgs.length) return [];
+  const r = activeRoute();
+  if (!r || !r.route.vision) return [];
+  const out: string[] = new Array(imgs.length).fill("");
+  const BATCH_IMGS = 4;
+  for (let i = 0; i < imgs.length; i += BATCH_IMGS) {
+    const slice = imgs.slice(i, i + BATCH_IMGS);
+    const parts: Part[] = [
+      {
+        type: "text",
+        text: [
+          `These are ${slice.length} sequential slides/figures from a saved post titled "${context}".`,
+          "For each image in exact order, transcribe all readable text and concisely explain any diagram, chart, or mental model shown so a reader can search, highlight, and connect these ideas to books.",
+          `Keep the original language of the slide (default ${lang === "es" ? "Spanish" : "English"} if purely visual). Plain prose, no markdown fences, no em dashes.`,
+          `Return ONLY JSON: {"slides":[${slice.map((_, k) => `"slide ${k + 1} text"`).join(", ")}]}`,
+        ].join("\n"),
+      },
+      ...slice.map(im => ({ type: "image" as const, mime: im.mime || "image/jpeg", data: bytesToBase64(im.bytes) })),
+    ];
+    try {
+      const res = await stream(r.route, r.key, [{ role: "user", content: parts }], { maxTokens: 1600, json: true });
+      const parsed = parseSlideNotes(res.text, slice.length);
+      for (let k = 0; k < parsed.length; k++) out[i + k] = parsed[k];
+    } catch {
+      // Graceful fallback: images still save offline even if vision call fails or rate-limits
+    }
+  }
+  return out;
 }

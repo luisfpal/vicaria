@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { sentences, rankVoices, detectTextLang } from "../src/core/speech";
+import { sentences, rankVoices, detectTextLang, speechLang } from "../src/core/speech";
 
 describe("sentences", () => {
   it("marks every piece of a long sentence but the last as continuing, so the voice pauses as for a comma", () => {
@@ -42,6 +42,23 @@ describe("rankVoices", () => {
     expect(rankVoices(voices, "en-GB").map(x => x.name)[0]).toBe("Google UK English Female");
     expect(rankVoices(voices, "es").map(x => x.name)).toEqual(["Paulina"]);
     expect(rankVoices(voices, "en").at(-1)!.name).toBe("eSpeak English");
+  });
+  it("returns only neutral dubbed-movie Spanish voices (es-419, es-US, es-MX) whenever any are installed", () => {
+    const voices = [
+      v("Mónica (Enhanced)", "es-ES", true, true),
+      v("Google español de España", "es-ES", false, false),
+      v("Elena (Enhanced)", "es-AR", true, false),
+      v("Paulina", "es-MX", true, false),
+      v("Google español de Estados Unidos", "es-US", false, false),
+      v("Soledad", "es-CO", true, false),
+    ];
+    for (const req of ["es", "es-ES", "es-MX"]) {
+      const ranked = rankVoices(voices, req);
+      expect(ranked.length).toBe(2);
+      expect(ranked.every(x => /^es-(419|US|MX)$/i.test(x.lang))).toBe(true);
+    }
+    expect(speechLang("es")).toBe("es-MX");
+    expect(speechLang("es-ES")).toBe("es-MX");
   });
 });
 

@@ -116,4 +116,38 @@ describe("the Ideas graph", () => {
   it("a single book still yields one node", () => {
     expect(latticeGraphOf(ideaBooks([lb("a", "A", "B")], {})).nodes.filter(n => n.kind === "book")).toHaveLength(1);
   });
+  it("unifies Mental Models from the Ideas tree with Books and allows multiple distinct links between two books", () => {
+    const bs = ideaBooks([lb("b1", "Meditations", "Marcus Aurelius"), lb("b2", "How to Do Great Work", "Paul Graham")], {});
+    const links: SemanticLink[] = [
+      { id: "b1:b2:supports:control", from: "b1", to: "b2", relation: "supports", modelId: "control", reason: "Both separate controllable craft from external noise.", source: "ai", status: "suggested" },
+      { id: "b1:b2:supports:compounding", from: "b1", to: "b2", relation: "supports", modelId: "compounding", reason: "Daily discipline compounds into character and great work.", source: "ai", status: "accepted" },
+    ];
+    const lat = latticeGraphOf(bs, links, [
+      { id: "compounding", label: "Compounding", discipline: "Mathematics", line: "Small gains on gains grow exponentially.", books: ["b1", "b2"] },
+    ]);
+    const mm = lat.nodes.find(n => n.id === "mm:compounding");
+    expect(mm).toMatchObject({ kind: "model", modelId: "compounding", discipline: "Mathematics", books: ["b1", "b2"] });
+    expect(lat.edges.filter(e => e.to === "mm:compounding")).toHaveLength(2);
+    expect(lat.edges.filter(e => e.from === "b1" && e.to === "b2")).toHaveLength(2);
+  });
+
+  it("clusters mental models and books by discipline in disciplines lattice mode", () => {
+    const bs = ideaBooks([
+      lb("b1", "Meditations", "Marcus Aurelius"),
+      lb("b2", "The Almanack of Naval Ravikant", "Eric Jorgenson"),
+      lb("b3", "How to Do Great Work", "Paul Graham"),
+    ], {});
+    const lat = latticeGraphOf(bs, [], [
+      { id: "compounding", label: "Compounding", discipline: "Mathematics", line: "Gains build on gains.", books: ["b2", "b3"] },
+      { id: "control", label: "Dichotomy of control", discipline: "Philosophy", line: "Focus on what you control.", books: ["b1"] },
+    ], "disciplines");
+    const mathHub = lat.nodes.find(n => n.id === "disc:Mathematics");
+    const philHub = lat.nodes.find(n => n.id === "disc:Philosophy");
+    expect(mathHub).toMatchObject({ kind: "model", label: "Mathematics", discipline: "Mathematics" });
+    expect(philHub).toMatchObject({ kind: "model", label: "Philosophy", discipline: "Philosophy" });
+    expect(lat.edges.some(e => e.from === "disc:Mathematics" && e.to === "mm:compounding")).toBe(true);
+    expect(lat.edges.some(e => e.from === "disc:Philosophy" && e.to === "mm:control")).toBe(true);
+    expect(lat.nodes.find(n => n.id === "b2")?.cluster).toBe(mathHub?.cluster);
+    expect(lat.nodes.find(n => n.id === "b1")?.cluster).toBe(philHub?.cluster);
+  });
 });

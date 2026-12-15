@@ -2,7 +2,7 @@
 // answer is held to the passages and models that exist.
 import { describe, it, expect } from "vitest";
 import { DISCIPLINES, MODELS, modelInfo, treeOf, tiesOf, tieKey, type Passage, type Ties } from "../src/core/tree";
-import { parseTies, tiesPrompt, untied } from "../src/ai/ties";
+import { parseTies, tiesPrompt, untied, parseSlideNotes } from "../src/ai/ties";
 import { DOCS, changed } from "../src/core/docs";
 
 const P = (id: string, book = "b1", text = `A passage ${id} long enough to be worth asking about here`): Passage => ({ id, book, title: `Book ${book}`, text, note: "" });
@@ -114,7 +114,7 @@ describe("the reader's own models", () => {
   });
 });
 
-import { tensionsPrompt, parseTensions } from "../src/ai/ties";
+import { tensionsPrompt, parseTensions, proposeModelsPrompt, parseProposedModels } from "../src/ai/ties";
 describe("where the reader's passages disagree", () => {
   const a = P("ma", "meditations", "Our perturbations come only from the opinion which is within us, not from the things themselves.");
   const b = P("mb", "self-reliance", "Nothing can bring you peace but yourself; trust thyself, and the world will arrange itself around you.");
@@ -136,5 +136,32 @@ describe("where the reader's passages disagree", () => {
     expect(parseTensions("Sure: " + text, [a, b, c])).toEqual([{ a: "ma", b: "mb", why: "Marcus locates peace in judgment; Emerson in trusting oneself." }]);
     expect(parseTensions('{"pairs":[]}', [a, b])).toEqual([]);
     expect(parseTensions("not json", [a, b])).toEqual([]);
+  });
+});
+
+describe("AI discovery of new mental models and disciplines", () => {
+  it("proposes genuinely new models and new disciplines while filtering out catalog duplicates", () => {
+    const p1 = P("m1", "b1", "Take small reversible risks with large upside and capped downside.");
+    const { system } = proposeModelsPrompt([p1], [{ title: "Antifragile", author: "Nassim Taleb" }], "en");
+    expect(system).toContain("Existing disciplines:");
+    expect(system).toContain("Compounding");
+    const raw = JSON.stringify({
+      models: [
+        { name: "Compounding", line: "Duplicate of existing model.", disciplineId: "math", why: "Already exists.", passages: ["m1"] },
+        { name: "Barbell strategy", line: "Combine extreme safety with small high-upside bets.", newDiscipline: "Strategy", why: "Captures asymmetric risk in the passage.", passages: ["m1", "ghost"] },
+        { name: "Skin in the game", line: "Decision makers should bear the consequences of their choices.", disciplineId: "economics", why: "Aligns incentives with outcomes.", passages: [] },
+      ],
+    });
+    const out = parseProposedModels(raw, new Set(["m1"]), "en");
+    expect(out).toHaveLength(2);
+    expect(out[0]).toMatchObject({ name: "Barbell strategy", newDiscipline: "Strategy", passages: ["m1"] });
+    expect(out[1]).toMatchObject({ name: "Skin in the game", disciplineId: "economics", passages: [] });
+  });
+
+  it("parses Vision slide transcription JSON cleanly and handles malformed output", () => {
+    const valid = parseSlideNotes(JSON.stringify({ slides: ["  First principles: break problems down. ", "Inversion: avoid failure modes."] }), 2);
+    expect(valid).toEqual(["First principles: break problems down.", "Inversion: avoid failure modes."]);
+    expect(parseSlideNotes("not json at all", 3)).toEqual([]);
+    expect(parseSlideNotes(JSON.stringify({ slides: ["Only one"] }), 3)).toEqual(["Only one"]);
   });
 });

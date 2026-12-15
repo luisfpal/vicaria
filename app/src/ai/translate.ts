@@ -74,9 +74,13 @@ export type Translator = (prompt: string, maxTokens: number) => Promise<string>;
 // The rules every translation call carries (sent as the system message). The numbered-marker contract is what
 // parseNumbered reads back, so it is restated in every prompt as well.
 export function translateRules(langName: string, bookTitle: string): string {
+  const neutralEs = /^(spanish|español)$/i.test(langName.trim())
+    ? ["Use neutral Latin American Spanish (as in international Latin American dubbing and publishing: use ustedes instead of vosotros, and avoid Spain-specific or heavy regional slang)."]
+    : [];
   return [
     `You are a literary translator. You translate passages of "${bookTitle}" into ${langName} for a reader who reads the translation in place of the original, paragraph by paragraph.`,
     `Translate for meaning and voice, the way a skilled literary translator into ${langName} would: natural, idiomatic ${langName} that a native reader would never take for a translation. Restructure a sentence, choose the idiom ${langName} uses, or reorder clauses whenever the literal form would read stiffly; keep every idea, fact, image and nuance, and the author's tone and register (a formal sentence stays formal, a joke stays a joke, a short sentence stays short).`,
+    ...neutralEs,
     "Fidelity: translate everything, in the same order, adding and dropping nothing of substance. Do not summarize, explain, modernize or correct the author.",
     "Names and terms: keep personal names and places as they are unless a well-established form exists in the target language. Keep a term the book coins or defines consistent from paragraph to paragraph. Keep numbers, dates, units, formulas and code exactly as written.",
     "Form: keep quotation marks, dialogue, emphasis and line breaks inside a paragraph. Use the target language's own punctuation conventions.",

@@ -4,7 +4,7 @@
 // drives MediaPlaybackService (foreground service + wake lock + lock-screen notification).
 import "../core/i18n-more";
 import { normalizeForSpeech, tidyPunctuation } from "../core/tts-normalize";
-import { sentences, rankVoices } from "../core/speech";
+import { sentences, rankVoices, speechLang } from "../core/speech";
 import { encodeWav } from "../core/wav";
 import { saveListenMark, loadListenMark, computeSmartRewind, skipBySeconds, type ListenMark } from "../core/listen-state";
 import { client } from "../workers/rpc";
@@ -263,7 +263,7 @@ export async function previewVoice(voiceId: string, lang = "en", mode: "studio" 
     const ut = new SpeechSynthesisUtterance(sample);
     const v = s.getVoices().find(x => x.name === voiceId) || systemVoice(lang);
     if (v) ut.voice = v;
-    ut.lang = v?.lang || lang || "en";
+    ut.lang = v?.lang || speechLang(lang || "en");
     ut.onend = () => resolve();
     ut.onerror = () => resolve();
     try { s.speak(ut); } catch { resolve(); }
@@ -444,7 +444,7 @@ async function playChunk(chunk: PcmChunk, my: number, onDone: () => void) {
 function speakSystem(u: Utt, my: number, next: () => void): boolean {
   const s = synth(); if (!s) return false;
   const ut = new SpeechSynthesisUtterance(u.speech); const v = systemVoice(meta.lang);
-  if (v) ut.voice = v; ut.lang = v?.lang || meta.lang; ut.rate = listen.rate;
+  if (v) ut.voice = v; ut.lang = v?.lang || speechLang(meta.lang); ut.rate = listen.rate;
   ut.onend = next;
   ut.onstart = () => { if (my === token) settle(); };
   // a device that cannot speak (no voice for the language, speech blocked) stops here rather than racing through

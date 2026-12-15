@@ -176,6 +176,15 @@ export interface SemanticLink {
   reason: string;
   source: "ai" | "user";
   status: "suggested" | "accepted";
+  modelId?: string; // optional mental model id from core/tree.ts connecting these two items
+}
+
+export interface ModelBookLink {
+  id: string;
+  label: string;
+  discipline: string;
+  line: string;
+  books: string[];
 }
 
 export interface LatticeNode {
@@ -186,6 +195,9 @@ export interface LatticeNode {
   weight: number;
   bookId?: string;
   books?: string[];
+  modelId?: string;
+  discipline?: string;
+  line?: string;
 }
 
 export interface LatticeEdge {
@@ -229,50 +241,111 @@ export const saveSemanticLinks = (links: SemanticLink[], prev?: SemanticLink[]) 
 // pattern match dressed up as a mental model (a regex once labelled 148 books of a 400-book library "Power & Strategy").
 const bookConcepts = (b: IdeaBook) => b.tags.slice(0, 3);
 
-// The graph: book nodes, the concepts they share, and the typed links the reader kept or was offered.
-export function latticeGraphOf(bs: IdeaBook[], links: SemanticLink[] = []): LatticeData {
-  const bookIds = new Set(bs.map(b => b.id));
-  const modelToBooks = new Map<string, string[]>();
-  const bookModels = new Map<string, string[]>();
+export type LatticeMode = "models" | "disciplines";
 
+// The graph: book nodes, the mental models and tags they share, and the typed links the reader kept or was offered.
+// In "disciplines" mode, mental models and their books cluster by Discipline (Charlie Munger's lattice of disciplines -> models -> books).
+export function latticeGraphOf(
+  bs: IdeaBook[],
+  links: SemanticLink[] = [],
+  modelLinks: ModelBookLink[] = [],
+  mode: LatticeMode = "models",
+): LatticeData {
+  const bookIds = new Set(bs.map(b => b.id));
+  const conceptBooks = new Map<string, { nodeId: string; label: string; books: Set<string>; modelId?: string; discipline?: string; line?: string }>();
+  const bookConceptsMap = new Map<string, string[]>();
+  const addConceptBook = (nodeId: string, label: string, bid: string, meta?: { modelId?: string; discipline?: string; line?: string }) => {
+    if (!bookIds.has(bid)) return;
+    let entry = conceptBooks.get(nodeId);
+    if (!entry) conceptBooks.set(nodeId, entry = { nodeId, label, books: new Set(), ...meta });
+    entry.books.add(bid);
+    const list = bookConceptsMap.get(bid);
+    if (list) { if (!list.includes(nodeId)) list.push(nodeId); } else bookConceptsMap.set(bid, [nodeId]);
+  };
+
+  // 1. Mental models from the Ideas tree (and AI links carrying a modelId) come first so Tree and Graph stay unified.
+  for (const ml of modelLinks) {
+    const nodeId = `mm:${ml.id}`;
+    for (const bid of ml.books) addConceptBook(nodeId, ml.label, bid, { modelId: ml.id, discipline: ml.discipline, line: ml.line });
+  }
+
+  // 2. Reader tags still connect books alongside mental models (skipping tags with the same label as a mental model).
+  const modelLabels = new Set([...conceptBooks.values()].map(c => c.label.toLowerCase()));
   for (const b of bs) {
-    const models = bookConcepts(b);
-    bookModels.set(b.id, models);
-    for (const m of models) {
-      const list = modelToBooks.get(m);
-      if (list) list.push(b.id); else modelToBooks.set(m, [b.id]);
+    for (const tag of bookConcepts(b)) {
+      if (modelLabels.has(tag.toLowerCase())) continue;
+      addConceptBook(`m:${tag}`, tag, b.id);
     }
   }
 
-  // Keep mental models that connect 2+ books, or top models if the library is small (<= 10 books)
-  const minBooks = bs.length <= 10 ? 1 : 2;
-  const activeModels = [...modelToBooks.entries()]
-    .filter(([, ids]) => ids.length >= minBooks)
-    .sort((a, b) => b[1].length - a[1].length || cmp(a[0], b[0]))
-    .slice(0, 40);
-
-  const clusterNames = activeModels.map(([m]) => m);
-  const modelCluster = new Map(clusterNames.map((m, i) => [m, i]));
-  const fallbackCluster = clusterNames.length;
+  // Keep every real mental model connected to >= 1 book, plus tags connecting >= minBooks (1 for small libraries, 2 for larger).
+  const minTagBooks = bs.length <= 10 ? 1 : 2;
+  const activeConcepts = [...conceptBooks.values()]
+    .filter(c => c.modelId ? c.books.size >= 1 : c.books.size >= minTagBooks)
+    .sort((a, b) => (b.modelId ? 1 : 0) - (a.modelId ? 1 : 0) || b.books.size - a.books.size || cmp(a.label, b.label))
+    .slice(0, 60);
 
   const nodes: LatticeNode[] = [];
   const edges: LatticeEdge[] = [];
+  let conceptCluster: Map<string, number>;
+  let fallbackCluster: number;
+  let clusters: { name: string; size: number }[];
 
-  for (const [m, ids] of activeModels) {
-    const ci = modelCluster.get(m)!;
+  if (mode === "disciplines") {
+    const discBooks = new Map<string, Set<string>>();
+    const discModels = new Map<string, string[]>();
+    for (const c of activeConcepts) {
+      const dName = c.discipline || c.label;
+      let sb = discBooks.get(dName); if (!sb) discBooks.set(dName, sb = new Set());
+      for (const bid of c.books) sb.add(bid);
+      if (c.modelId) {
+        const ms = discModels.get(dName);
+        if (ms) ms.push(c.nodeId); else discModels.set(dName, [c.nodeId]);
+      }
+    }
+    const orderedDiscs = [...discBooks.entries()].sort((a, b) => b[1].size - a[1].size || cmp(a[0], b[0]));
+    const discIdx = new Map(orderedDiscs.map(([d], i) => [d, i]));
+    conceptCluster = new Map(activeConcepts.map(c => [c.nodeId, discIdx.get(c.discipline || c.label)!]));
+    fallbackCluster = orderedDiscs.length;
+    clusters = orderedDiscs.map(([name, sb]) => ({ name, size: sb.size }));
+    // Add discipline hub nodes whenever a discipline holds 1+ real mental models, linking Discipline -> Mental Models
+    for (const [dName, mIds] of discModels) {
+      const ci = discIdx.get(dName)!;
+      const dNodeId = `disc:${dName}`;
+      nodes.push({
+        id: dNodeId,
+        kind: "model",
+        label: dName,
+        cluster: ci,
+        weight: Math.min(16, 7 + Math.sqrt(discBooks.get(dName)!.size) * 2.2),
+        books: [...discBooks.get(dName)!],
+        discipline: dName,
+      });
+      for (const mid of mIds) edges.push({ from: dNodeId, to: mid, weight: 1.8, source: "auto" });
+    }
+  } else {
+    conceptCluster = new Map(activeConcepts.map((c, i) => [c.nodeId, i]));
+    fallbackCluster = activeConcepts.length;
+    clusters = activeConcepts.map(c => ({ name: c.label, size: c.books.size }));
+  }
+
+  for (const c of activeConcepts) {
+    const ci = conceptCluster.get(c.nodeId)!;
+    const ids = [...c.books];
     nodes.push({
-      id: `m:${m}`,
+      id: c.nodeId,
       kind: "model",
-      label: m,
+      label: c.label,
       cluster: ci,
-      weight: Math.min(14, 5 + Math.sqrt(ids.length) * 2.2),
+      weight: Math.min(15, (c.modelId ? 6 : 5) + Math.sqrt(ids.length) * 2.2),
       books: ids,
+      ...(c.modelId ? { modelId: c.modelId, discipline: c.discipline, line: c.line } : {}),
     });
   }
 
   for (const b of bs) {
-    const ms = (bookModels.get(b.id) ?? []).filter(m => modelCluster.has(m));
-    const ci = ms.length ? modelCluster.get(ms[0])! : fallbackCluster;
+    const cs = (bookConceptsMap.get(b.id) ?? []).filter(nid => conceptCluster.has(nid));
+    const ci = cs.length ? conceptCluster.get(cs[0])! : fallbackCluster;
     nodes.push({
       id: b.id,
       kind: "book",
@@ -281,16 +354,16 @@ export function latticeGraphOf(bs: IdeaBook[], links: SemanticLink[] = []): Latt
       weight: 3.5 + Math.min(6, Math.sqrt(b.marks) * 0.8),
       bookId: b.id,
     });
-    for (const m of ms) {
-      edges.push({ from: b.id, to: `m:${m}`, weight: 1, source: "auto" });
+    for (const nid of cs) {
+      edges.push({ from: b.id, to: nid, weight: nid.startsWith("mm:") ? 1.4 : 1, source: "auto" });
     }
   }
 
-  // Add user-verified and AI-suggested typed semantic links between books
+  // Add user-verified and AI-suggested typed semantic links between books (allowing multiple distinct links per pair).
   const seen = new Set<string>();
   for (const l of links) {
     if (!bookIds.has(l.from) || !bookIds.has(l.to) || l.from === l.to) continue;
-    const key = `${l.from}:${l.to}:${l.relation}`;
+    const key = l.id || `${l.from}:${l.to}:${l.relation}:${l.reason.slice(0, 40)}`;
     if (seen.has(key)) continue;
     seen.add(key);
     edges.push({
@@ -304,6 +377,5 @@ export function latticeGraphOf(bs: IdeaBook[], links: SemanticLink[] = []): Latt
     });
   }
 
-  const clusters = activeModels.map(([name, ids]) => ({ name, size: ids.length }));
   return { nodes, edges, clusters };
 }

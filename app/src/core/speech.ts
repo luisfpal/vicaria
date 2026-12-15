@@ -54,12 +54,42 @@ export function sentences(text: string, lang = "en"): Piece[] {
 export interface VoiceInfo { name: string; lang: string; localService?: boolean; default?: boolean }
 const GOOD = /natural|enhanced|premium|neural|siri|google|wavenet|online/i;
 const BAD = /compact|espeak|robot|whisper|bells|bad news|zarvox|trinoids|novelty/i;
+const NEUTRAL_ES = /^es-(419|us|mx)$/i;
+const SPAIN_ES = /^es-es$/i;
+const SPAIN_NAME = /\b(spain|españa|castilian|castellano)\b/i;
+
+// Normalize the language tag passed to SpeechSynthesisUtterance: Spanish always defaults to neutral Latin American
+// (es-MX / dubbed-movie neutral), never Spain Spanish (es-ES), even when an EPUB header tags itself "es-ES".
+export function speechLang(lang: string): string {
+  const norm = (lang || "en").toLowerCase().replace("_", "-");
+  if (norm === "es" || SPAIN_ES.test(norm)) return "es-MX";
+  return lang || "en";
+}
+
 // The installed voices for a language, best first: names that mark a high quality voice count most, then the
 // book's own variant (en-GB for a British book), voices on the device (they work offline), the system default.
+// For Spanish, only neutral dubbed-movie voices (es-419, es-US, es-MX) are offered whenever any are installed.
 export function rankVoices<V extends VoiceInfo>(voices: V[], lang: string): V[] {
   const want = lang.toLowerCase().replace("_", "-"), base = want.slice(0, 2);
-  const fit = voices.filter(v => v.lang.toLowerCase().replace("_", "-").slice(0, 2) === base);
-  const score = (v: V) => (v.lang.toLowerCase().replace("_", "-") === want ? 3 : 0) + (GOOD.test(v.name) ? 4 : 0) - (BAD.test(v.name) ? 6 : 0) + (v.localService ? 2 : 0) + (v.default ? 0.5 : 0);
+  let fit = voices.filter(v => v.lang.toLowerCase().replace("_", "-").slice(0, 2) === base);
+  if (base === "es") {
+    const neutral = fit.filter(v => {
+      const vl = v.lang.toLowerCase().replace("_", "-");
+      return NEUTRAL_ES.test(vl) && !SPAIN_NAME.test(v.name);
+    });
+    if (neutral.length) fit = neutral;
+  }
+  const score = (v: V) => {
+    const vl = v.lang.toLowerCase().replace("_", "-");
+    let s = (GOOD.test(v.name) ? 4 : 0) - (BAD.test(v.name) ? 6 : 0) + (v.localService ? 2 : 0) + (v.default ? 0.5 : 0);
+    if (base === "es") {
+      if (NEUTRAL_ES.test(vl)) s += 14;
+      else if (SPAIN_ES.test(vl) || SPAIN_NAME.test(v.name)) s -= 12;
+    } else if (vl === want) {
+      s += 3;
+    }
+    return s;
+  };
   return fit.map(v => [score(v), v] as const).sort((a, b) => b[0] - a[0]).map(([, v]) => v);
 }
 

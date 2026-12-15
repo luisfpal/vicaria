@@ -15,6 +15,7 @@ export interface ExtractedArticle {
   platform?: string;
   bodyHtml: string;
   wordCount: number;
+  images?: { id: string; href: string; mime: string; bytes: Uint8Array; cover?: boolean }[];
 }
 
 const TRACKING_PARAMS = /^(utm_.*|si|sci|fbclid|gclid|igshid|mc_cid|mc_eid|ref|ref_src|feature|t|s)$/i;
@@ -473,6 +474,11 @@ export function buildArticleEpub(article: ExtractedArticle): Uint8Array {
   <rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles>
 </container>`;
 
+  const imgs = article.images ?? [];
+  const imgManifest = imgs
+    .map(im => `<item id="${esc(im.id)}" href="${esc(im.href)}" media-type="${esc(im.mime)}"${im.cover ? ' properties="cover-image"' : ""}/>`)
+    .join("\n    ");
+
   const opf = `<?xml version="1.0" encoding="UTF-8"?>
 <package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="uid" xml:lang="${safeLang}">
   <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
@@ -489,6 +495,7 @@ export function buildArticleEpub(article: ExtractedArticle): Uint8Array {
   <manifest>
     <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
     <item id="article" href="article.xhtml" media-type="application/xhtml+xml"/>
+    ${imgManifest}
   </manifest>
   <spine>
     <itemref idref="article"/>
@@ -515,13 +522,15 @@ export function buildArticleEpub(article: ExtractedArticle): Uint8Array {
 </body>
 </html>`;
 
-  return zipSync({
+  const zipEntries: Record<string, Uint8Array | [Uint8Array, { level: 0 }]> = {
     mimetype: [strToU8("application/epub+zip"), { level: 0 }],
     "META-INF/container.xml": strToU8(containerXml),
     "OEBPS/content.opf": strToU8(opf),
     "OEBPS/nav.xhtml": strToU8(nav),
     "OEBPS/article.xhtml": strToU8(xhtml),
-  }, { level: 6 });
+  };
+  for (const im of imgs) zipEntries[`OEBPS/${im.href}`] = im.bytes;
+  return zipSync(zipEntries as never, { level: 6 });
 }
 
 // ---- YouTube video transcript & X/Twitter post helpers ----
@@ -541,13 +550,38 @@ export function youtubeIdFromUrl(url: string): string | null {
   return null;
 }
 
-export function xStatusFromUrl(url: string): { user: string; id: string } | null {
+export function xStatusFromUrl(url: string): { user: string; id: string; isArticle?: boolean } | null {
   try {
     const u = new URL(url);
     if (!/^(www\.|mobile\.)?(x\.com|twitter\.com)$/i.test(u.hostname)) return null;
-    const m = u.pathname.match(/^\/([A-Za-z0-9_]+)\/status\/(\d+)/);
-    return m ? { user: m[1], id: m[2] } : null;
+    const m = u.pathname.match(/^\/([A-Za-z0-9_]+)\/(status|article)\/(\d+)/);
+    return m ? (m[2] === "article" ? { user: m[1], id: m[3], isArticle: true } : { user: m[1], id: m[3] }) : null;
   } catch { return null; }
+}
+
+export interface XArticleBlock { type?: string; text?: string }
+export function xArticleBlocksToHtml(blocks: XArticleBlock[]): string {
+  const out: string[] = [];
+  let listTag: "ul" | "ol" | null = null;
+  const closeList = () => { if (listTag) { out.push(`</${listTag}>`); listTag = null; } };
+  for (const b of blocks) {
+    const txt = String(b.text || "").replace(/\s+/g, " ").trim();
+    if (!txt) continue;
+    const tp = b.type || "unstyled";
+    if (tp === "unordered-list-item" || tp === "ordered-list-item") {
+      const want = tp === "ordered-list-item" ? "ol" : "ul";
+      if (listTag !== want) { closeList(); listTag = want; out.push(`<${want}>`); }
+      out.push(`<li>${esc(txt)}</li>`);
+      continue;
+    }
+    closeList();
+    if (tp === "header-one" || tp === "header-two") out.push(`<h2>${esc(txt)}</h2>`);
+    else if (tp === "header-three") out.push(`<h3>${esc(txt)}</h3>`);
+    else if (tp === "blockquote") out.push(`<blockquote><p>${esc(txt)}</p></blockquote>`);
+    else out.push(`<p>${esc(txt)}</p>`);
+  }
+  closeList();
+  return out.join("\n");
 }
 
 // A caption track as prose: YouTube's older format (<text start="s">) and its newer one (<p t="ms">, words inside
@@ -677,7 +711,12 @@ export async function fetchArticleEpub(
   rawUrl: string,
   fetchText: (u: string) => Promise<string>,
   // player: YouTube's player API answer for a video id, which only the apps can ask for (src-tauri native_youtube_player)
-  opts: { allowMedia?: boolean; player?: (videoId: string) => Promise<string> } = {},
+  // describeImages: optional Vision AI hook to transcribe slides/figures into searchable, highlightable <figcaption> text
+  opts: {
+    allowMedia?: boolean;
+    player?: (videoId: string) => Promise<string>;
+    describeImages?: (imgs: { mime: string; bytes: Uint8Array }[], context: string) => Promise<string[]>;
+  } = {},
 ): Promise<{ title: string; bytes: Uint8Array; filename: string; sourceKind: "youtube" | "podcast" | "x" | "essay" }> {
   const clean = cleanTrackingUrl(rawUrl);
   if (!/^https:\/\//i.test(clean)) throw new ArticleError("https");
@@ -781,16 +820,132 @@ export async function fetchArticleEpub(
 
   const xPost = xStatusFromUrl(clean);
   if (xPost) {
+    interface FxTweet {
+      text?: string;
+      author?: { name?: string; screen_name?: string };
+      article?: {
+        title?: string;
+        preview_text?: string;
+        cover_media?: { media_info?: { original_img_url?: string } };
+        content?: { blocks?: XArticleBlock[] };
+      };
+      quote?: FxTweet;
+      media?: { all?: { type?: string; url?: string; altText?: string }[]; photos?: { url?: string; altText?: string }[] };
+    }
     const raw = await fetchText(`https://api.fxtwitter.com/${xPost.user}/status/${xPost.id}`);
-    const j = JSON.parse(raw) as { tweet?: { text?: string; article?: { title?: string; preview_text?: string }; author?: { name?: string } } };
+    const j = JSON.parse(raw) as { tweet?: FxTweet };
     const tw = j?.tweet;
-    const body = tw?.article?.preview_text || tw?.text || "";
-    if (!body.trim()) throw new ArticleError("x");
-    const title = tw?.article?.title || `Post by @${xPost.user}`;
-    const author = tw?.author?.name || `@${xPost.user}`;
-    const art = articleFromText(title, body, author, clean);
-    art.kind = "post";
-    art.platform = "X";
+    if (!tw) throw new ArticleError("x");
+
+    const isArticle = !!(tw.article?.content?.blocks?.length || tw.article?.title || xPost.isArticle);
+    const parts: string[] = [];
+    if (tw.article?.content?.blocks?.length) {
+      parts.push(xArticleBlocksToHtml(tw.article.content.blocks));
+    } else if (tw.article?.preview_text) {
+      parts.push(...tw.article.preview_text.split(/\n+/).map(p => p.trim()).filter(Boolean).map(p => `<p>${esc(p)}</p>`));
+    } else if (tw.text) {
+      const cleaned = tw.text.replace(/https?:\/\/t\.co\/\S+/g, "").trim();
+      if (cleaned) parts.push(...cleaned.split(/\n{2,}|\n/).map(p => p.trim()).filter(Boolean).map(p => `<p>${esc(p)}</p>`));
+    }
+
+    // Download photos / carousel slides (and X Article cover) into the EPUB so they work 100% offline.
+    // Optimize pbs.twimg.com URLs to compressed medium JPEGs (~50-80 KB instead of 1-2 MB raw PNGs) for mobile storage.
+    const optimizeXImgUrl = (raw: string): string => {
+      try {
+        const u = new URL(raw);
+        if (/^pbs\.twimg\.com$/i.test(u.hostname) && u.pathname.startsWith("/media/")) {
+          u.pathname = u.pathname.replace(/\.(png|jpe?g|webp)$/i, "");
+          u.searchParams.set("format", "jpg");
+          u.searchParams.set("name", "medium");
+          return u.toString();
+        }
+      } catch { /* keep original */ }
+      return raw;
+    };
+    const imgs: NonNullable<ExtractedArticle["images"]> = [];
+    const fetchImg = async (url: string, idx: number, alt: string, cover: boolean) => {
+      if (typeof fetch === "undefined" || !/^https:\/\//i.test(url)) return null;
+      try {
+        const res = await fetch(optimizeXImgUrl(url));
+        if (!res.ok) return null;
+        const buf = new Uint8Array(await res.arrayBuffer());
+        if (!buf.length || buf.length > 4 * 1024 * 1024) return null;
+        const mime = (res.headers.get("content-type") || "image/jpeg").split(";")[0].trim();
+        const ext = mime.includes("png") ? "png" : mime.includes("webp") ? "webp" : "jpg";
+        const href = `img-${idx}.${ext}`;
+        imgs.push({ id: `img${idx}`, href, mime, bytes: buf, cover });
+        return { href, alt };
+      } catch { return null; }
+    };
+
+    const coverUrl = tw.article?.cover_media?.media_info?.original_img_url;
+    if (coverUrl) {
+      const got = await fetchImg(coverUrl, 0, tw.article?.title || "", true);
+      if (got) parts.unshift(`<figure><img src="${esc(got.href)}" alt="${esc(got.alt)}"/></figure>`);
+    }
+
+    const photos = (
+      (tw.media?.all || []).filter(m => m.type === "photo" && m.url).length
+        ? (tw.media?.all || []).filter(m => m.type === "photo" && m.url)
+        : (tw.media?.photos || []).filter(m => m.url)
+    ).slice(0, 24);
+    const slideEntries: { href: string; alt: string; mime: string; bytes: Uint8Array }[] = [];
+    for (let k = 0; k < photos.length; k += 6) {
+      const batch = await Promise.all(
+        photos.slice(k, k + 6).map(async (m, j) => {
+          const got = await fetchImg(m.url!, imgs.length + j + 1, m.altText || `Slide ${k + j + 1}`, !coverUrl && k === 0 && j === 0);
+          if (!got) return null;
+          const stored = imgs.find(im => im.href === got.href);
+          return stored ? { ...got, mime: stored.mime, bytes: stored.bytes } : null;
+        }),
+      );
+      for (const got of batch) if (got) slideEntries.push(got);
+    }
+
+    const firstLine = (tw.text || "").replace(/https?:\/\/\S+/g, "").split(/\n/)[0]?.replace(/:\s*$/, "").trim() || "";
+    const title = tw.article?.title || (firstLine.length >= 6 ? firstLine.slice(0, 100) : `Post by @${xPost.user}`);
+
+    let captions: string[] = [];
+    if (slideEntries.length > 0 && opts.describeImages) {
+      try {
+        captions = await opts.describeImages(slideEntries.map(s => ({ mime: s.mime, bytes: s.bytes })), title);
+      } catch { captions = []; }
+    }
+    for (let k = 0; k < slideEntries.length; k++) {
+      const s = slideEntries[k];
+      const cap = (captions[k] || "").trim();
+      parts.push(
+        cap
+          ? `<figure><img src="${esc(s.href)}" alt="${esc(s.alt)}"/><figcaption>${esc(cap)}</figcaption></figure>`
+          : `<figure><img src="${esc(s.href)}" alt="${esc(s.alt)}"/></figure>`,
+      );
+    }
+
+    if (tw.quote) {
+      const qAuthor = tw.quote.author?.name || (tw.quote.author?.screen_name ? `@${tw.quote.author.screen_name}` : "");
+      const qBody = tw.quote.article?.content?.blocks?.length
+        ? xArticleBlocksToHtml(tw.quote.article.content.blocks)
+        : (tw.quote.text || "").replace(/https?:\/\/t\.co\/\S+/g, "").trim().split(/\n+/).filter(Boolean).map(p => `<p>${esc(p)}</p>`).join("\n");
+      if (qBody) {
+        parts.push(`<blockquote>${qAuthor ? `<p><strong>${esc(qAuthor)}</strong></p>` : ""}${qBody}</blockquote>`);
+      }
+    }
+
+    const bodyHtml = parts.filter(Boolean).join("\n");
+    if (!bodyHtml.trim()) throw new ArticleError("x");
+    const author = tw.author?.name || `@${xPost.user}`;
+    const plain = DomUtils.textContent(parseDocument(bodyHtml)).replace(/\s+/g, " ").trim();
+    const art: ExtractedArticle = {
+      title,
+      author,
+      lang: guessLang(plain || title),
+      sourceUrl: clean,
+      bodyHtml,
+      wordCount: plain.split(/\s+/).filter(Boolean).length,
+      kind: isArticle ? "article" : "post",
+      platform: "X",
+      ...(imgs.length ? { images: imgs } : {}),
+    };
     const bytes = buildArticleEpub(art);
     const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 48) || "x-post";
     return { title: art.title, bytes, filename: `${slug}.epub`, sourceKind: "x" };

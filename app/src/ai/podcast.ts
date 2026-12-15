@@ -3,7 +3,7 @@
 // Uses a two-stage Plan -> Script pipeline grounded in full-book passages,
 // supporting customizable tone, depth, format (solo or two-host), and natural-language direction.
 import { stream, type Route } from "./providers";
-import { rankVoices } from "../core/speech";
+import { rankVoices, speechLang } from "../core/speech";
 import { encodeWav } from "../core/wav";
 import { get as idbGet, put as idbPut } from "../core/idb";
 import { isNativeTts, initNativeTts, nativeTtsProgress, speakNativeTts, getStudioVoice } from "../models/native-tts";
@@ -431,7 +431,7 @@ export async function playPodcast(
         const u = new SpeechSynthesisUtterance(turn.text);
         const v = turn.speaker === "Maya" ? voiceB : voiceA;
         if (v) u.voice = v;
-        u.lang = v?.lang || ep.lang || "en";
+        u.lang = v?.lang || speechLang(ep.lang || "en");
         u.rate = getSpeakRate();
         u.pitch = turn.speaker === "Maya" && voiceB === voiceA ? 1.04 : 1.0;
         u.onend = () => resolve();

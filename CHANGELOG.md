@@ -2,6 +2,26 @@
 
 Notable changes for readers and contributors. Newest first. Versions follow `app/package.json`.
 
+## 1.0.4 (2026-12-15)
+
+- **Broken chapter lists repaired automatically and with AI.** Books with a single "Start" TOC entry (such as some
+  editions of *The Art of War*) now recover chapters from body headings and split cleanly; aphorism-numbered books (such
+  as Nietzsche's *Más allá del bien y del mal*) no longer shatter into numbered fragments. The Contents drawer also adds
+  an optional **Repair chapters** action powered by your connected AI.
+- **Unified Mental Models lattice and Discipline view.** Mental models from the Ideas tree now appear directly in the
+  Knowledge Graph with two-way links, deeper AI link discovery, AI-proposed new models and disciplines, clickable Q&A on
+  every model, and a **By model / By discipline** toggle to view the lattice clustered by discipline.
+- **Full X Articles, offline carousels, and Vision slide notes.** Saving an X post or X Article keeps full formatted
+  prose, quoted posts, and compressed offline carousel images (around 10x smaller for phones). With a Vision AI
+  provider connected, slide text and diagrams are transcribed into searchable, highlightable captions.
+- **First-principles TL;DR and follow-up chips in Ask.** Ask now offers a one-tap **First-principles TL;DR** summary and
+  clickable follow-up question chips below each answer inside your saved per-book conversation.
+- **Remember the Mental Model in daily review.** Tied mental models now enter Wiser's SM-2 spaced-repetition deck
+  alongside your highlights and thoughts, with active recall before revealing the principle and your passages.
+- **Neutral Spanish voices and mobile polish.** Spanish narration prefers neutral Latin American voices whenever
+  installed. On phones, the Listen bar stays on one clean row, generated covers avoid mid-word breaks, and the graph
+  constellation has improved spacing and readability.
+
 ## 1.0.3 (2026-12-10)
 
 - **Isolated chapters for multi-chapter EPUBs.** Books that pack several chapters into one spine file (such as Project

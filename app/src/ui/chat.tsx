@@ -5,7 +5,7 @@ import "../core/i18n-more";
 import { kindOf } from "../core/kinds";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { activeRoute, AiError, type Part } from "../ai/providers";
-import { prepare, askBook, distillLesson, chatKey, loadChat, saveChat, clearChat, type Turn, type BookInfo, type DistilledLesson, type Way } from "../ai/ask";
+import { prepare, askBook, distillLesson, extractFollowUps, tldrPrompt, chatKey, loadChat, saveChat, clearChat, type Turn, type BookInfo, type DistilledLesson, type Way } from "../ai/ask";
 import { renderAnswer, hasMath, hasMermaid, citeLabel, type KatexLike } from "../ai/render";
 import type { Scope } from "../ai/retrieve";
 import { busy } from "../core/busy";
@@ -625,29 +625,32 @@ export function AskPanel(p: AskProps) {
         {!turns.length && !live && (
           <div class="ask-empty">
             <p class="muted">{t("chat.emptyTurns", { whole: whole ? t("chat.emptyTurnsWhole", { k: kindOf(p.book) }) : "" })}</p>
-            {skills.length > 0 && (
-              <div class="row quickprompts">
-                {skills.map(sk => (
-                  <button key={sk.id} type="button" class="chip small" onClick={() => quick(sk)}>{sk.name}</button>
-                ))}
-                <button type="button" class="link small" onClick={() => go("/settings#skills")}>{t("skills.editLink")}</button>
-      </div>
-            )}
+            <div class="row quickprompts">
+              <button type="button" class="chip small on" onClick={() => send(tldrPrompt(lang))}>{t("chat.tldrBtn")}</button>
+              {skills.map(sk => (
+                <button key={sk.id} type="button" class="chip small" onClick={() => quick(sk)}>{sk.name}</button>
+              ))}
+              {skills.length > 0 && <button type="button" class="link small" onClick={() => go("/settings#skills")}>{t("skills.editLink")}</button>}
+            </div>
           </div>
         )}
-        {turns.map((turn, i) => turn.role === "user"
-          ? <div key={i} class="turn me">{turn.selection && <blockquote>{turn.selection}</blockquote>}<p>{turn.text}</p>{turn.images ? <small class="muted">{t("chat.pictures", { n: turn.images })}</small> : null}</div>
-          : <div key={i} class="turn ai">
-              {turn.text && <Answer text={turn.text} sent={new Set(turn.sent)} done label={label} onCite={cite} />}
-              {turn.text && (
+        {turns.map((turn, i) => {
+          if (turn.role === "user") {
+            return <div key={i} class="turn me">{turn.selection && <blockquote>{turn.selection}</blockquote>}<p>{turn.text}</p>{turn.images ? <small class="muted">{t("chat.pictures", { n: turn.images })}</small> : null}</div>;
+          }
+          const parsed = turn.text ? extractFollowUps(turn.text) : { body: "", followUps: [] };
+          const isLatest = i === turns.length - 1 && !live;
+          return <div key={i} class="turn ai">
+              {parsed.body && <Answer text={parsed.body} sent={new Set(turn.sent)} done label={label} onCite={cite} />}
+              {parsed.body && (
                 <div class="row ans-tools">
                   <button type="button" class="link small" onClick={() => {
                     if (speakingTurn === i && isSpeaking()) { stopSpeaking(); setSpeakingTurn(null); return; }
                     setSpeakingTurn(i);
-                    void speakMarkdown(turn.text, lang);
+                    void speakMarkdown(parsed.body, lang);
                   }}>{speakingTurn === i ? t("voice.stop") : t("voice.listen")}</button>
                   {(() => {
-                    const sk = extractInlineSkill(turn.text);
+                    const sk = extractInlineSkill(parsed.body);
                     if (!sk) return null;
                     return (
                       <button type="button" class="chip small" onClick={() => {
@@ -658,12 +661,20 @@ export function AskPanel(p: AskProps) {
                   })()}
                 </div>
               )}
+              {isLatest && parsed.followUps.length > 0 && (
+                <div class="row quickprompts followups" style="margin-top:8px">
+                  {parsed.followUps.map((fq, fi) => (
+                    <button key={fi} type="button" class="chip small" onClick={() => send(fq)}>{fq}</button>
+                  ))}
+                </div>
+              )}
               {turn.error && <p class={turn.errorKind === "cancelled" ? "muted small" : "err"}>{turn.error}{" "}
                 {turn.errorKind === "key" ? <button class="link" onClick={() => go("/settings#ai")}>{t("chat.openSettings")}</button>
                   : i === turns.length - 1 && <button class="link" onClick={() => { const u = turns[i - 1]; setTurns(turns.slice(0, i - 1)); send(u.text); }}>{turn.errorKind === "cancelled" ? t("chat.askAgain") : t("chat.tryAgain")}</button>}</p>}
               {turn.sent?.length ? <details class="sent"><summary>{t("chat.whatWasSent", { n: turn.sent.length })}</summary><ul>{turn.sent.map(id => <li key={id}><button class="link" onClick={() => cite(id)}>{label(id)}</button></li>)}</ul></details> : null}
-            </div>)}
-        {live && <div class="turn ai">{live.text ? <Answer text={live.text} sent={new Set(live.sent)} done={false} label={label} onCite={cite} /> : <p class="muted thinking">{t("chat.readingPassages", { n: live.sent.length })}</p>}</div>}
+            </div>;
+        })}
+        {live && <div class="turn ai">{live.text ? <Answer text={extractFollowUps(live.text).body} sent={new Set(live.sent)} done={false} label={label} onCite={cite} /> : <p class="muted thinking">{t("chat.readingPassages", { n: live.sent.length })}</p>}</div>}
         {turns.length > 0 && !live && <div class="row convtools">
             {turns.length > 0 && !live && <button type="button" class="link" disabled={distilling} onClick={async () => {
               if (!r) return;

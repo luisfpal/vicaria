@@ -207,6 +207,40 @@ describe("author roles", () => {
       expect(s.html).toContain('data-b="0"');
     }
   });
+
+  it("recovers chapter TOC and splits sections when an EPUB ships with a degenerate Start-only TOC (Art of War)", async () => {
+    const ch = (roman: string, name: string) =>
+      `<h2>${roman}. ${name}</h2><p>${`Sun Tzu said: the art of war is of vital importance to the state and governs life and death. `.repeat(6)}</p>`;
+    const navDoc = `<?xml version="1.0" encoding="utf-8"?><html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><body><nav epub:type="toc"><ol><li><a href="book.xhtml">Start</a></li></ol></nav></body></html>`;
+    const base = makeEpub({
+      "book.xhtml": `${ch("I", "Laying Plans")}${ch("II", "Waging War")}${ch("III", "Attack by Stratagem")}`,
+    }, { title: "The Art of War", extra: { "OEBPS/toc.xhtml": navDoc } });
+    const z = unzipSync(base);
+    const opf = new TextDecoder().decode(z["OEBPS/content.opf"]);
+    z["OEBPS/content.opf"] = new TextEncoder().encode(
+      opf.replace("</manifest>", `<item id="nav" href="toc.xhtml" media-type="application/xhtml+xml" properties="nav"/></manifest>`),
+    );
+    const { doc } = await parseEpub(zipSync(z));
+    expect(doc.toc.map(t => t.title)).toEqual(["I. Laying Plans", "II. Waging War", "III. Attack by Stratagem"]);
+    expect(doc.sections).toHaveLength(3);
+  });
+
+  it("does not chop a single aphorism-numbered book file into dozens of bare-number fragments (Nietzsche)", async () => {
+    const aphorisms = Array.from({ length: 18 }, (_, i) =>
+      `<h3 id="a${i + 1}">${i + 1}</h3><p>${`Aphorism ${i + 1} reflecting on truth, values, and human psychology across generations. `.repeat(5)}</p>`,
+    ).join("");
+    const navDoc = `<?xml version="1.0" encoding="utf-8"?><html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><body><nav epub:type="toc"><ol>`
+      + Array.from({ length: 18 }, (_, i) => `<li><a href="book.xhtml#a${i + 1}">${i + 1}</a></li>`).join("")
+      + `</ol></nav></body></html>`;
+    const base = makeEpub({ "book.xhtml": `<h1>De los prejuicios</h1>${aphorisms}` }, { title: "Más allá del bien y del mal", extra: { "OEBPS/toc.xhtml": navDoc } });
+    const z = unzipSync(base);
+    const opf = new TextDecoder().decode(z["OEBPS/content.opf"]);
+    z["OEBPS/content.opf"] = new TextEncoder().encode(
+      opf.replace("</manifest>", `<item id="nav" href="toc.xhtml" media-type="application/xhtml+xml" properties="nav"/></manifest>`),
+    );
+    const { doc } = await parseEpub(zipSync(z));
+    expect(doc.sections).toHaveLength(1);
+  });
 });
 
 describe("fuzz", () => {

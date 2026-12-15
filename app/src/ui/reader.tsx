@@ -758,10 +758,58 @@ function NotePopover(p: { n: Note; x: number; y: number; below: boolean; book: s
 
 function Contents(p: { h: Head; current: number; currentBlock: number; onPick: (t: { section: number; block: number }) => void }) {
   const ref = useRef<HTMLUListElement>(null);
+  const [fixed, setFixed] = useState<Head["toc"] | null>(() => {
+    const all = (readDoc("tocfix") ?? {}) as Record<string, Head["toc"]>;
+    const list = all[p.h.meta.id];
+    return Array.isArray(list) && list.length > 0 ? list : null;
+  });
+  const [repairing, setRepairing] = useState(false);
   useEffect(() => { ref.current?.querySelector(".on")?.scrollIntoView({ block: "center" }); }, []);
-  const toc = p.h.toc.length ? p.h.toc : p.h.sectionInfo.map(s => ({ title: s.title || t("reader.part", { n: s.idx + 1 }), section: s.idx, block: 0, depth: 0 }));
+  const rawToc = p.h.toc.length ? p.h.toc : p.h.sectionInfo.map(s => ({ title: s.title || t("reader.part", { n: s.idx + 1 }), section: s.idx, block: 0, depth: 0 }));
+  const toc = fixed && fixed.length ? fixed : rawToc;
   const activeIdx = activeTocIndex(toc, p.current, p.currentBlock);
-  return <ul class="toc" ref={ref}>{toc.map((e, i) => <li key={i} style={{ paddingLeft: e.depth * 14 + "px" }} class={i === activeIdx ? "on" : ""}><button class="link" onClick={() => p.onPick(e)}>{e.title}</button></li>)}</ul>;
+
+  async function repair() {
+    if (repairing) return;
+    setRepairing(true);
+    try {
+      const [{ repairTocWithAi, saveTocFix }, { section: readSec }] = await Promise.all([
+        import("../ai/toc-repair"),
+        import("../core/read"),
+      ]);
+      const secs = (await Promise.all(p.h.sectionInfo.map(s => readSec(p.h.meta.id, s.idx)))).filter((x): x is Section => !!x);
+      const next = await repairTocWithAi(p.h.meta, secs);
+      if (next.length >= 2) {
+        await saveTocFix(p.h.meta.id, next);
+        setFixed(next);
+        toast(t("reader.tocRepaired", { n: next.length }));
+      } else {
+        toast(t("reader.tocRepairEmpty"));
+      }
+    } catch {
+      toast(t("reader.tocRepairNeedAi"));
+    } finally {
+      setRepairing(false);
+    }
+  }
+
+  async function reset() {
+    const { clearTocFix } = await import("../ai/toc-repair");
+    await clearTocFix(p.h.meta.id);
+    setFixed(null);
+  }
+
+  return (
+    <div class="toc-wrap">
+      <div class="row" style="padding:0 14px 8px;gap:8px;justify-content:flex-end">
+        {fixed && <button type="button" class="link small" onClick={reset}>{t("reader.tocReset")}</button>}
+        <button type="button" class="chip small" disabled={repairing} onClick={repair}>
+          {repairing ? t("reader.tocRepairing") : t("reader.tocRepair")}
+        </button>
+      </div>
+      <ul class="toc" ref={ref}>{toc.map((e, i) => <li key={i} style={{ paddingLeft: e.depth * 14 + "px" }} class={i === activeIdx ? "on" : ""}><button class="link" onClick={() => p.onPick(e)}>{e.title}</button></li>)}</ul>
+    </div>
+  );
 }
 
 type Hit = { section: number; block: number; before: string; match: string; after: string; title: string };

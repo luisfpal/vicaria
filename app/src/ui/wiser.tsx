@@ -4,7 +4,8 @@ import "../core/i18n-more";
 import { kindOf } from "../core/kinds";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { route, use, go, toast, BASE, library } from "./state";
-import { onDoc } from "../core/docs";
+import { onDoc, readDoc } from "../core/docs";
+import { treeOf, type Ties } from "../core/tree";
 import { getToday, getAnotherThought, loadBundled, loadSource } from "./wiser-data";
 import { ThoughtView } from "./wiser-card";
 import { activeRoute, stream, AiError } from "../ai/providers";
@@ -97,8 +98,31 @@ function Home({ all, tab }: { all: All; tab: Tab }) {
 
   const normText = (s?: string) => (s || "").replace(/\s+/g, " ").trim().toLowerCase();
 
+  const modelReviews = useMemo(() => {
+    const ties = (readDoc("ties") ?? {}) as Ties;
+    const ps = (source?.items ?? []).map(i => ({ id: i.id, book: i.book, title: i.title, text: i.text, note: i.note || "" }));
+    const tree = treeOf(ties, ps, lang);
+    const out: import("../wiser/review").ModelReviewInput[] = [];
+    for (const d of tree) {
+      for (const m of d.models) {
+        const list = [...m.kept, ...m.suggested];
+        if (!list.length) continue;
+        out.push({
+          id: m.id,
+          name: m.name,
+          discipline: d.name,
+          line: m.line,
+          examples: list.slice(0, 3).map(p => `${p.title}: ${p.text.slice(0, 140)}`),
+          book: list[0]?.book,
+          made: 0,
+        });
+      }
+    }
+    return out;
+  }, [source]);
+
   const reviewQueue = useMemo(() => {
-    const raw = buildReviewQueue(source, all.thoughts, revState, Date.now(), 16, activeDomain || undefined);
+    const raw = buildReviewQueue(source, all.thoughts, revState, Date.now(), 16, activeDomain || undefined, modelReviews);
     const todayKey = normText(today?.thought.text);
     const seen = new Set<string>(todayKey ? [todayKey] : []);
     return raw.filter(item => {
@@ -107,7 +131,7 @@ function Home({ all, tab }: { all: All; tab: Tab }) {
       seen.add(k);
       return true;
     });
-  }, [source, all.thoughts, revState, activeDomain, today?.thought.text]);
+  }, [source, all.thoughts, revState, activeDomain, today?.thought.text, modelReviews]);
   const currentReview = reviewQueue[0] ?? null;
   // the passage stays hidden until the reader has tried to recall it (src/wiser/review.ts recallCue)
   const [revealed, setRevealed] = useState(false);
@@ -190,7 +214,7 @@ function Home({ all, tab }: { all: All; tab: Tab }) {
 
   const row = (l: Lesson) => <li key={l.id}><a class="lrow" href={`${BASE}/wiser/${l.id}`} onClick={e => { e.preventDefault(); go(`/wiser/${l.id}`); }}><b>{l.fav ? "♥ " : ""}{l.title}</b><span class="muted small">{[...l.people, ...l.models].join(" · ")}</span></a></li>;
 
-  const hasReviewMaterial = (source?.items.length ?? 0) > 0 || all.thoughts.length > 0;
+  const hasReviewMaterial = (source?.items.length ?? 0) > 0 || all.thoughts.length > 0 || modelReviews.length > 0;
   const keepDays = currentReview ? nextIntervalDays(revState[currentReview.id], "keep") : 1;
   // Today is the thought; the review is one line until the reader opens it (it showed a full card and "16 due")
   const [reviewOpen, setReviewOpen] = useState(false);
@@ -235,9 +259,19 @@ function Home({ all, tab }: { all: All; tab: Tab }) {
               {currentReview ? (
                 !revealed ? (
                 <article class="revcard recall">
-                  <p class="muted small">{[currentReview.by, currentReview.from].filter(Boolean).join(" · ")}{currentReview.tags.length ? ` · ${currentReview.tags.join(", ")}` : ""}</p>
-                  {recallCue(currentReview.text) && <blockquote class="wtext cue">{recallCue(currentReview.text)}…</blockquote>}
-                  <p class="small">{t("wiser.recallAsk")}</p>
+                  {currentReview.kind === "model" ? (
+                    <>
+                      <p class="muted small">{t("wiser.modelBadge")} · {currentReview.discipline}</p>
+                      <h3 style="margin:6px 0 8px">{currentReview.modelName}</h3>
+                      <p class="small">{t("wiser.modelRecallAsk")}</p>
+                    </>
+                  ) : (
+                    <>
+                      <p class="muted small">{[currentReview.by, currentReview.from].filter(Boolean).join(" · ")}{currentReview.tags.length ? ` · ${currentReview.tags.join(", ")}` : ""}</p>
+                      {recallCue(currentReview.text) && <blockquote class="wtext cue">{recallCue(currentReview.text)}…</blockquote>}
+                      <p class="small">{t("wiser.recallAsk")}</p>
+                    </>
+                  )}
                   <div class="saybox">
                     <textarea rows={1} value={recalled} placeholder={recallMic.available ? t("wiser.recallSay") : t("wiser.recallType")} aria-label={t("wiser.recallAsk")} maxLength={600} onInput={e => setRecalled((e.target as HTMLTextAreaElement).value)} />
                     <MicButton d={recallMic} label={t("close.say")} />
@@ -247,8 +281,14 @@ function Home({ all, tab }: { all: All; tab: Tab }) {
                 ) : (
                 <article class="revcard">
                   {recalled.trim() && <p class="small muted">{t("close.yours")} <i>{recalled.trim()}</i></p>}
+                  {currentReview.kind === "model" && <h3 style="margin:0 0 6px">{currentReview.modelName}</h3>}
                   {currentReview.tags.map(x => <span key={x} class="revdom">{x}</span>)}
                   <blockquote class="wtext">{currentReview.text}</blockquote>
+                  {currentReview.examples && currentReview.examples.length > 0 && (
+                    <ul class="small muted" style="margin:8px 0;padding-left:18px">
+                      {currentReview.examples.map((ex, ei) => <li key={ei}>{ex}</li>)}
+                    </ul>
+                  )}
                   {currentReview.note && <p class="wact">{currentReview.note}</p>}
                   <p class="muted small">{[currentReview.by, currentReview.from].filter(Boolean).join(" · ")}</p>
                   <div class="row revact">

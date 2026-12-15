@@ -192,23 +192,25 @@ export async function drawLatticeGraph(parent: HTMLElement, data: LatticeData, o
       const r = 0.55 + 0.5 * Math.sqrt(m + 0.5) * (ring / 14), th = m * GOLDEN + arc(c);
       x = base.x + r * Math.cos(th); y = base.y + r * Math.sin(th);
     }
-    const baseModel = compact ? 3.8 : 4.5;
-    const size = isModel ? Math.min(compact ? 7.5 : 10, baseModel + Math.sqrt((node.books || []).length) * 1.2) : Math.min(compact ? 6.5 : 8, Math.max(3.2, node.weight * 0.8));
+    const baseModel = compact ? 3.4 : 4.0;
+    const size = isModel ? Math.min(compact ? 6.2 : 8.0, baseModel + Math.sqrt((node.books || []).length) * 0.85) : Math.min(compact ? 4.6 : 5.8, Math.max(2.6, node.weight * 0.62));
+    const modelColor = node.modelId ? clusterColor(c, dark) : (dark ? "#e8c47a" : "#9c6b1c");
     g.addNode(node.id, {
       x, y, size,
-      color: isModel ? (dark ? "#e8c47a" : "#9c6b1c") : clusterColor(c, dark),
+      color: isModel ? modelColor : clusterColor(c, dark),
       label: isModel ? node.label : shortLabel(node.label),
       cluster: c,
       kind: node.kind,
+      isRealModel: !!node.modelId,
       forceLabel: false,
     });
   });
 
-  const baseEdge = dark ? "rgba(200,200,215,0.16)" : "rgba(60,60,80,0.16)";
+  const baseEdge = dark ? "rgba(220,215,205,0.26)" : "rgba(50,45,40,0.22)";
   for (const e of data.edges) {
     if (!g.hasNode(e.from) || !g.hasNode(e.to) || e.from === e.to) continue;
     const color = e.relation ? REL_COLOR[e.relation][dark ? 0 : 1] : baseEdge;
-    const size = e.relation ? (e.status === "accepted" ? 2.4 : 1.6) : 0.8;
+    const size = e.relation ? (e.status === "accepted" ? 2.6 : 1.8) : 1.1;
     if (g.hasEdge(e.from, e.to)) {
       if (e.relation) { g.setEdgeAttribute(e.from, e.to, "color", color); g.setEdgeAttribute(e.from, e.to, "size", size); }
     } else {
@@ -220,9 +222,9 @@ export async function drawLatticeGraph(parent: HTMLElement, data: LatticeData, o
     ...forceAtlas2.inferSettings(g),
     barnesHutOptimize: n > 120,
     barnesHutTheta: n > 300 ? 1.0 : 0.5,
-    adjustSizes: n < 120,
-    scalingRatio: n < 30 ? 14 : 3.5,
-    gravity: n < 30 ? 0.3 : 1,
+    adjustSizes: n < 200,
+    scalingRatio: n < 30 ? 22 : n < 120 ? 14 : 6,
+    gravity: n < 30 ? 0.15 : n < 120 ? 0.25 : 0.6,
     slowDown: 1.5 + Math.log(n + 1) * 0.6,
     linLogMode: true,
     outboundAttractionDistribution: true,
@@ -255,6 +257,7 @@ export async function drawLatticeGraph(parent: HTMLElement, data: LatticeData, o
     settings: { labelDensity: compact ? 0.5 : 0.75, labelGridCellSize: compact ? 130 : 100, labelRenderedSizeThreshold: compact ? 4 : 5, hideEdgesOnMove: true, minCameraRatio: 0.03, maxCameraRatio: 8, enableEdgeEvents: false, enableCameraRotation: false, enableCameraMouseRotation: false, labelPixelSnapping: true },
   });
   guardTinyBBox(sigma, g);
+  sigma.getCamera().setState({ x: 0.5, y: 0.5, ratio: compact ? 1.18 : 1.12, angle: 0 });
   const layout = performance.now() - t0;
 
   let sel: string | null = null, shown: Set<string> | null = null;
@@ -263,7 +266,8 @@ export async function drawLatticeGraph(parent: HTMLElement, data: LatticeData, o
     g.forEachNode((id, a) => {
       const isModel = a.kind === "model";
       const dim = (shown && !shown.has(id)) || (neigh && !neigh.has(id)) || false;
-      g.setNodeAttribute(id, "color", dim ? (dark ? "#2e2e36" : "#dcdce2") : isModel ? (dark ? "#e8c47a" : "#9c6b1c") : clusterColor(a.cluster as number, dark));
+      const baseColor = isModel && !a.isRealModel ? (dark ? "#e8c47a" : "#9c6b1c") : clusterColor(a.cluster as number, dark);
+      g.setNodeAttribute(id, "color", dim ? (dark ? "#2e2e36" : "#dcdce2") : baseColor);
       g.setNodeAttribute(id, "zIndex", id === sel ? 4 : isModel ? 2 : dim ? 0 : 1);
       g.setNodeAttribute(id, "forceLabel", id === sel || (!!neigh && neigh.has(id)));
     });

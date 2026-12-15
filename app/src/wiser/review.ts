@@ -20,7 +20,7 @@ export type ReviewState = Record<string, ReviewEntry>;
 
 export interface ReviewItem {
   id: string;
-  kind: "highlight" | "nugget";
+  kind: "highlight" | "nugget" | "model";
   text: string;
   note?: string;
   by?: string;
@@ -29,6 +29,19 @@ export interface ReviewItem {
   tags: string[];
   book?: string;
   made: number;
+  modelName?: string;
+  discipline?: string;
+  examples?: string[];
+}
+
+export interface ModelReviewInput {
+  id: string;
+  name: string;
+  discipline: string;
+  line: string;
+  examples: string[];
+  book?: string;
+  made?: number;
 }
 
 const DAY_MS = 86_400_000;
@@ -76,8 +89,8 @@ export function nextIntervalDays(prev: ReviewEntry | undefined, grade: ReviewGra
   return scheduleReview(prev, grade, 0).interval;
 }
 
-// Build today's due review deck from book highlights and saved thoughts/nuggets.
-// Overdue reviewed cards come first, then unreviewed highlights/nuggets spread across books & domains.
+// Build today's due review deck from book highlights, saved thoughts/nuggets, and tied Mental Models.
+// Overdue reviewed cards come first, then unreviewed items spread across books, models & domains.
 export function buildReviewQueue(
   source: Source | null,
   thoughts: Thought[],
@@ -85,9 +98,30 @@ export function buildReviewQueue(
   now = Date.now(),
   limit = 10,
   domain?: string,
+  models: ModelReviewInput[] = [],
 ): ReviewItem[] {
   const pool: ReviewItem[] = [];
   const seen = new Set<string>();
+
+  for (const m of models) {
+    const id = `m:${m.id}`;
+    if (seen.has(id) || !m.name.trim() || !m.line.trim()) continue;
+    seen.add(id);
+    pool.push({
+      id,
+      kind: "model",
+      text: m.line,
+      modelName: m.name,
+      discipline: m.discipline,
+      examples: m.examples.slice(0, 3),
+      by: m.discipline,
+      from: m.name,
+      domain: m.discipline,
+      tags: [m.discipline],
+      book: m.book,
+      made: m.made ?? 0,
+    });
+  }
 
   for (const c of source?.items ?? []) {
     const id = `h:${c.id}`;

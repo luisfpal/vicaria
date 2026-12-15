@@ -16,6 +16,7 @@ const PLAY = "M5 2.5v13L15.5 9z", PAUSE = "M4.5 3h3.2v12H4.5zM10.3 3h3.2v12h-3.2
 // a ring open at the top with the seconds inside, the arrow pointing back or forward
 const SKIP = (back: boolean, n: number) => <svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true"><path d={back ? "M11 4a7 7 0 1 1-6.6 4.7" : "M11 4a7 7 0 1 0 6.6 4.7"} fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" /><path d={back ? "M11 1.5v5L7.5 4z" : "M11 1.5v5L14.5 4z"} fill="currentColor" /><text x="11" y="14.4" text-anchor="middle" font-size="7.5" font-weight="700" fill="currentColor">{n}</text></svg>;
 const MIC = <svg width="16" height="18" viewBox="0 0 16 18" aria-hidden="true"><rect x="5" y="1.5" width="6" height="10" rx="3" fill="none" stroke="currentColor" stroke-width="1.5" /><path d="M2.5 8.5a5.5 5.5 0 0011 0M8 14v2.5" fill="none" stroke="currentColor" stroke-width="1.5" /></svg>;
+const VOICE_IC = <svg width="15" height="15" viewBox="0 0 18 18" aria-hidden="true"><path d="M3 7v4M6 4.5v9M9 2.5v13M12 5.5v7M15 7.5v3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" /></svg>;
 const mb = (n: number) => t("listen.mb", { n: Math.round(n / 1e6) });
 
 export function ListenBar({ lang, onSave, onReadAlong }: { lang: string; onSave?: () => void; onReadAlong?: () => void }) {
@@ -112,7 +113,7 @@ export function ListenBar({ lang, onSave, onReadAlong }: { lang: string; onSave?
       <button class="icon" aria-label={t("listen.rewind10")} title={t("listen.rewind10")} onClick={() => skipSeconds(-10)}>{SKIP(true, 10)}</button>
       <button class="icon" aria-label={t("listen.forward15")} title={t("listen.forward15")} onClick={() => skipSeconds(15)}>{SKIP(false, 15)}</button>
       <button class="chip rate" aria-label={t("listen.speed")} onClick={() => setRate(RATES[(RATES.indexOf(listen.rate) + 1) % RATES.length] ?? 1)}>{listen.rate}×</button>
-      {canPickVoice && <button class={`chip vbtn ${voiceOpen ? "on" : ""}`} aria-label={t("listen.chooseVoice")} aria-expanded={voiceOpen} title={t("listen.chooseVoice")} onClick={() => { if (voiceOpen) { stopPreview(); setTesting(null); } setVoiceOpen(!voiceOpen); }}>{voiceLabel} ▾</button>}
+      {canPickVoice && <button class={`chip vbtn ${voiceOpen ? "on" : ""}`} aria-label={t("listen.chooseVoice")} aria-expanded={voiceOpen} title={`${t("listen.chooseVoice")}: ${voiceLabel}`} onClick={() => { if (voiceOpen) { stopPreview(); setTesting(null); } setVoiceOpen(!voiceOpen); }}>{VOICE_IC}<span class="vlabel">{voiceLabel}</span></button>}
       {onReadAlong && <button class="icon" aria-label={t("readAlong.startHint")} title={t("readAlong.startHint")} onClick={onReadAlong}>{MIC}</button>}
       {onSave && <button class="chip" aria-label={t("listen.saveHint")} title={t("listen.saveHint")} onClick={onSave}>{t("listen.save")}</button>}
       <span class="lleft" title={t("listen.leftHint")}>{prog && prog.minutesLeft > 0 ? t("listen.left", { n: prog.minutesLeft }) : ""}</span>

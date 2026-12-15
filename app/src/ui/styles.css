@@ -95,15 +95,15 @@ html:has(header.bar) { scroll-padding-top: calc(76px + var(--sat)); } /* not the
 .book-card .t { font-weight: 600; font-size: 14px; line-height: 1.25; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .book-card .prog { display: block; margin-top: auto; height: 3px; border-radius: 2px; background: var(--line, rgba(128,128,128,.25)); overflow: hidden; }
 .book-card .prog i { display: block; height: 100%; background: var(--accent, currentColor); }
-.book-card .a { color: var(--muted); font-size: 13px; }
+.book-card .a { color: var(--muted); font-size: 13px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.book-card .mins { white-space: nowrap; }
 .cover { position: relative; aspect-ratio: 2/3; border-radius: 8px; overflow: hidden; color: #fff; display: flex; flex-direction: column; justify-content: space-between; padding: 12px 10px; font-family: var(--serif); box-shadow: 0 2px 6px rgba(0,0,0,.12), 0 8px 20px rgba(0,0,0,.06); transition: transform .18s ease, box-shadow .18s ease; }
 @media (hover: hover) { .book-card:hover .cover { transform: translateY(-2px); box-shadow: 0 6px 16px rgba(0,0,0,.16), 0 12px 24px rgba(0,0,0,.08); } }
 /* a made-up cover starts its title below the card's ⋯ button, and a long word wraps instead of running off the edge */
 .cover strong { font-size: 16px; line-height: 1.2; overflow-wrap: break-word; hyphens: auto; }
-/* the title's longest word fits the cover's own width ("Procrastinator" broke mid-word on a phone): --w is that word's
-   length in characters, a bold serif letter is about 0.6em wide, and 100cqw is the cover's inner width */
+/* the title's longest word fits the cover's inner width (border-box minus 20px horizontal padding, ~0.68em per bold serif char) */
 .book-card .cover { container-type: inline-size; }
-.book-card .cover strong { font-size: min(15px, calc(100cqw / (var(--w, 8) * 0.6))); margin-top: 24px; }
+.book-card .cover strong { font-size: min(15px, calc((100cqw - 20px) / (var(--w, 8) * 0.68))); margin-top: 24px; }
 .cover em { font-size: 12px; font-style: normal; opacity: .85; }
 .cover img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity .2s; }
 .cover img.ok { opacity: 1; }
@@ -469,6 +469,8 @@ button.cite:hover, button.cite:focus-visible { background: color-mix(in srgb, va
 .listenbar .lleft { font-size: 12.5px; opacity: .65; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .listenbar { flex-wrap: wrap; } .listenbar .lstatus.msg { order: -1; flex-basis: 100%; padding: 2px 6px 0; }
 .listenbar .lleft { flex: 1 1 0; text-align: right; padding-right: 2px; min-width: 0; overflow: hidden; }
+.listenbar .vbtn { display: inline-flex; align-items: center; gap: 5px; max-width: 108px; }
+.listenbar .vbtn .vlabel { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .listenbar .vbtn.on { background: var(--ink); color: var(--paper); border-color: var(--ink); }
 .voicepop { position: absolute; left: 0; right: 0; bottom: calc(100% + 8px); background: var(--paper); color: var(--ink); border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 10px 30px rgba(0,0,0,.22); padding: 8px; max-height: 290px; display: flex; flex-direction: column; gap: 4px; z-index: 35; }
 .voicepop .vhead { display: flex; align-items: center; justify-content: space-between; padding: 2px 6px 4px; font-size: 12.5px; font-weight: 600; opacity: .8; border-bottom: 1px solid var(--line); }
@@ -479,7 +481,10 @@ button.cite:hover, button.cite:focus-visible { background: color-mix(in srgb, va
 .voicepop .vpick b { font-weight: 600; }
 .voicepop .vplay { flex: 0 0 auto; min-width: 34px; height: 32px; border-radius: 9px; border: 1px solid var(--line); background: none; color: inherit; cursor: pointer; font-size: 12px; display: grid; place-items: center; }
 .voicepop .vplay.on { background: var(--ink); color: var(--paper); border-color: var(--ink); }
-@media (max-width: 520px) { .listenbar { left: 8px; right: 8px; transform: none; gap: 2px; } .listenbar .icon { min-width: 36px; } .listenbar .rate { min-width: 44px; } .listenbar .chip { padding-left: 9px; padding-right: 9px; } }
+@media (max-width: 520px) { .listenbar { left: 8px; right: 8px; transform: none; gap: 2px; padding: 5px 6px; } .listenbar .icon { min-width: 32px; min-height: 36px; } .listenbar .rate { min-width: 40px; } .listenbar .chip { padding-left: 7px; padding-right: 7px; font-size: 12.5px; } .listenbar .vbtn { padding: 0 7px; min-width: 32px; justify-content: center; } .listenbar .vbtn .vlabel { display: none; } .listenbar .lleft { font-size: 11.5px; } }
+.tree-actions { display: flex; gap: 6px; margin-bottom: 10px; overflow-x: auto; scrollbar-width: none; flex-wrap: nowrap; }
+.tree-actions::-webkit-scrollbar { display: none; }
+.tree-actions > * { flex: 0 0 auto; white-space: nowrap; }
 
 .settings .models { list-style: none; padding: 0; }
 .settings .models li { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--line); }
@@ -530,9 +535,9 @@ button.cite:hover, button.cite:focus-visible { background: color-mix(in srgb, va
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 /* Wiser: the daily card, the screen, a lesson */
-.wisercard { margin: 0 0 18px; padding: 12px 16px 8px; border: 1px solid var(--line); border-radius: 10px; animation: wfade .5s ease-out; }
+.wisercard { margin: 0 0 18px; padding: 12px 16px 8px; border: 1px solid var(--line); border-radius: 10px; animation: wfade .18s ease-out; }
 .wisercard.plain { animation: none; }
-@keyframes wfade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes wfade { from { opacity: .25; } to { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .wisercard { animation: none; } }
 .whead { display: flex; align-items: center; justify-content: space-between; }
 .wclose { font-size: 22px; color: var(--muted); }

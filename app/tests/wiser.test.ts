@@ -248,10 +248,47 @@ describe("lesson chat", () => {
 });
 
 import { withoutNoteMarks } from "../src/wiser/source";
+import { buildReviewQueue } from "../src/wiser/review";
+import { extractFollowUps } from "../src/ai/ask";
+import { tocCandidates, parseRepairedToc } from "../src/ai/toc-repair";
 describe("a passage without the page's footnote markers", () => {
   it("drops digits glued to punctuation or a word's end, and keeps numbers that are words", () => {
     expect(withoutNoteMarks("From my mother,3 piety and beneficence, and abstinence,4 not only")).toBe("From my mother, piety and beneficence, and abstinence, not only");
     expect(withoutNoteMarks("he was a great teacher12 of men")).toBe("he was a great teacher of men");
     for (const kept of ["In 1984 he wrote", "COVID-19 spread", "the B2 bomber", "an mp3 file", "Psalm 23 says", "chapter 3."]) expect(withoutNoteMarks(kept)).toBe(kept);
+  });
+});
+
+describe("daily mental model recall, Ask follow-ups, and AI TOC repair", () => {
+  it("includes tied mental models in the SM-2 daily review queue", () => {
+    const q = buildReviewQueue(null, [], {}, Date.now(), 10, undefined, [
+      { id: "inversion", name: "Inversion", discipline: "Mathematics", line: "Avoid stupidity before seeking brilliance.", examples: ["Meditations: Ask what ruins character."] },
+    ]);
+    expect(q).toHaveLength(1);
+    expect(q[0]).toMatchObject({ id: "m:inversion", kind: "model", modelName: "Inversion", discipline: "Mathematics" });
+  });
+
+  it("extracts trailing FOLLOWUPS chips cleanly from Ask answers", () => {
+    const raw = "Schopenhauer calls courtesy a false coin [2.1].\n\nFOLLOWUPS: Why is courtesy compared to currency? | How does Gracian differ? | How do I apply this in meetings?";
+    const { body, followUps } = extractFollowUps(raw);
+    expect(body).toBe("Schopenhauer calls courtesy a false coin [2.1].");
+    expect(followUps).toEqual([
+      "Why is courtesy compared to currency?",
+      "How does Gracian differ?",
+      "How do I apply this in meetings?",
+    ]);
+  });
+
+  it("extracts compact TOC candidates and validates AI-repaired chapter entries", () => {
+    const cands = tocCandidates([
+      { idx: 0, kind: "body", title: "", blocks: ["I. Laying Plans", "1", "Sun Tzu said war is vital.", "II. Waging War"] },
+    ]);
+    expect(cands.map(c => c.text)).toEqual(["I. Laying Plans", "II. Waging War"]);
+    const valid = new Set(cands.map(c => `${c.section}:${c.block}`));
+    const repaired = parseRepairedToc(
+      JSON.stringify({ toc: [{ title: "I. Laying Plans", section: 0, block: 0, depth: 0 }, { title: "Hallucinated", section: 9, block: 0, depth: 0 }] }),
+      valid,
+    );
+    expect(repaired).toEqual([{ title: "I. Laying Plans", section: 0, block: 0, depth: 0 }]);
   });
 });

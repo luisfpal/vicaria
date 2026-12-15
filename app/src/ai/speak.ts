@@ -3,7 +3,7 @@
 // native Supertonic 3 studio voice (or system voice fallback) as LLM tokens arrive, and provides
 // low-latency VAD recording for real-time voice conversations with a book.
 import { encodeWav } from "../core/wav";
-import { rankVoices, detectTextLang } from "../core/speech";
+import { rankVoices, detectTextLang, speechLang } from "../core/speech";
 import { isNativeTts, initNativeTts, nativeTtsProgress, speakNativeTts, getStudioVoice, supportsNativeLang } from "../models/native-tts";
 
 interface NativeMediaBridge { update(title: string, chapter: string, playing: boolean): void; stop(): void }
@@ -436,7 +436,7 @@ function playOneSentence(sentence: string, lang: string, myToken: number): Promi
     const u = new SpeechSynthesisUtterance(sentence);
     const v = rankVoices(speechSynthesis.getVoices(), lang || "en")[0];
     if (v) u.voice = v;
-    u.lang = v?.lang || lang || "en";
+    u.lang = v?.lang || speechLang(lang || "en");
     u.rate = getRate();
     u.onend = () => resolve();
     u.onerror = () => resolve();

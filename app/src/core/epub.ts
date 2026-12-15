@@ -139,7 +139,15 @@ function splitMultiChapterSections(
   for (let oldIdx = 0; oldIdx < sections.length; oldIdx++) {
     const s = sections[oldIdx];
     const w = writers[oldIdx];
-    const entries = toc.filter(t => t.section === oldIdx && t.block > 0 && t.block < s.blocks.length && t.depth <= 1);
+    const allInSec = toc.filter(t => t.section === oldIdx && t.block > 0 && t.block < s.blocks.length && t.depth <= 1);
+    const depth0 = allInSec.filter(t => t.depth === 0);
+    let entries = depth0.length > 0 ? depth0 : allInSec;
+    // Aphorism/verse books (e.g. Nietzsche) often list 50+ bare-numbered items ("3", "5", "10") inside one file;
+    // do not chop a single chapter into dozens of aphorism fragments.
+    const bareNum = (t: string) => /^\d{1,4}\.?$/.test(t.trim());
+    if (entries.filter(e => bareNum(e.title)).length > 12) {
+      entries = entries.filter(e => !bareNum(e.title));
+    }
     let cuts: number[] = [];
     if (!s.fixed && s.kind === "body" && s.blocks.length >= 6 && entries.length >= 1) {
       const candidates = [...new Set(entries.map(e => e.block))].sort((a, b) => a - b);
@@ -297,6 +305,7 @@ class SectionWriter {
   out: string[] = [];
   blocks: string[] = [];
   blockOfId = new Map<string, number>();
+  headings: { block: number; level: number; text: string }[] = [];
   noterefs: { noteEl: Element; label: string; block: number; id: string }[] = [];
   math = 0; imgs = 0; links = 0;
   private cur: string[] | null = null; // text of the block being written
@@ -440,7 +449,14 @@ class SectionWriter {
       this.write(n.children, inMath);
       this.out.push(`</${name}>`);
     }
-    if (isLeaf) { this.blocks[b] = this.cur!.join("").replace(/\s+/g, " ").trim(); this.cur = null; }
+    if (isLeaf) {
+      const txt = this.cur!.join("").replace(/\s+/g, " ").trim();
+      this.blocks[b] = txt;
+      this.cur = null;
+      if (/^h[1-4]$/.test(name) && txt.length > 0 && txt.length <= 140) {
+        this.headings.push({ block: b, level: +name[1], text: txt });
+      }
+    }
   }
 
   private isBlock(n: Element, name: string) {
@@ -756,6 +772,30 @@ export function parseEpubSync(bytes: Uint8Array, hash: string, addedAt: number):
   }
   if (!toc.length) toc = sections.filter(s => s.title && s.kind !== "toc").map(s => ({ title: s.title, section: s.idx, block: 0, depth: 0 }));
   toc = toc.filter(t => t.title);
+
+  // Degenerate TOC recovery: some EPUBs (notably Calibre/Gutenberg conversions like The Art of War) ship with a
+  // single "Start" TOC entry while packing every chapter heading inside one or two huge HTML files. Recover real
+  // chapter headings from <h1>-<h3> in body sections before splitting multi-chapter sections.
+  const bodyChars = sections.reduce((sum, s) => sum + (s.kind === "body" && !s.fixed ? s.blocks.join(" ").length : 0), 0);
+  const degenerateToc =
+    (toc.length <= 2 && bodyChars > 12000) ||
+    (toc.length <= 3 && toc.every(t => /^(start|cover|title|contents|table of contents|beginning)$/i.test(t.title.trim())));
+  if (degenerateToc) {
+    const bareNum = (s: string) => /^\d{1,4}\.?$/.test(s.trim());
+    const found: { title: string; section: number; block: number; level: number }[] = [];
+    for (const s of sections) {
+      if (s.kind !== "body" || s.fixed) continue;
+      for (const h of writers[s.idx]?.headings ?? []) {
+        if (h.level <= 3 && h.text.length >= 2 && h.text.length <= 100 && !bareNum(h.text)) {
+          found.push({ title: h.text, section: s.idx, block: h.block, level: h.level });
+        }
+      }
+    }
+    if (found.length >= 2 && found.length <= 120) {
+      const minLvl = Math.min(...found.map(f => f.level));
+      toc = found.map(f => ({ title: f.title, section: f.section, block: f.block, depth: f.level > minLvl ? 1 : 0 }));
+    }
+  }
 
   // Some EPUB builders (notably Project Gutenberg) pack several chapters into one spine file by byte size.
   // Split any multi-chapter spine section at its top-level TOC chapter boundaries so every chapter opens on its own page.

@@ -218,7 +218,7 @@ export function Library() {
                 <span class="a">
                   {kindOf(b) !== "book" && <span class="kind-badge">{kindName(kindOf(b))}</span>}
                   {b.author}
-                  {kindOf(b) !== "book" && kindOf(b) !== "pdf" && (b.words ?? 0) > 0 && <span class="mins">{" · "}{t("library.minutes", { n: Math.max(1, Math.round((b.words ?? 0) / 230)) })}</span>}
+                  {kindOf(b) !== "book" && kindOf(b) !== "pdf" && (b.words ?? 0) > 0 && <span class="mins">{"\u00a0·\u00a0"}{t("library.minutes", { n: Math.max(1, Math.round((b.words ?? 0) / 230)) })}</span>}
                 </span>
                 {shown(prog[b.id]) > 0 && <span class="prog" role="img" aria-label={t("library.progress", { n: Math.round(shown(prog[b.id]) * 100) })}><i style={{ width: `${shown(prog[b.id]) * 100}%` }} /></span>}
               </a>
