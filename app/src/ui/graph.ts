@@ -48,12 +48,15 @@ function guardTinyBBox(sigma: Sigma, g: Graph) {
     if (y < minY) minY = y;
     if (y > maxY) maxY = y;
   });
-  const span = Number.isFinite(minX) ? Math.max(maxX - minX, maxY - minY) : 0;
+  const spanX = Number.isFinite(minX) ? maxX - minX : 0;
+  const spanY = Number.isFinite(minY) ? maxY - minY : 0;
+  const span = Math.max(spanX, spanY);
   const minSpan = maxSize * 20;
-  if (g.order <= 3 || !Number.isFinite(minX) || span < minSpan) {
+  const skewed = span > 0 && (spanX < span * 0.25 || spanY < span * 0.25);
+  if (g.order <= 3 || !Number.isFinite(minX) || span < minSpan || skewed) {
     const cx = Number.isFinite(minX) ? (minX + maxX) / 2 : 0;
     const cy = Number.isFinite(minY) ? (minY + maxY) / 2 : 0;
-    const pad = Math.max(minSpan / 2, span * 0.8);
+    const pad = Math.max(minSpan / 2, span * 0.6);
     sigma.setCustomBBox({ x: [cx - pad, cx + pad], y: [cy - pad, cy + pad] });
     sigma.refresh();
   }
@@ -145,7 +148,6 @@ function attachNodeDrag(sigma: Sigma, g: Graph, onClick: (node: string) => void)
   sigma.getMouseCaptor().on("mouseup", end);
   sigma.getTouchCaptor().on("touchup", end);
   sigma.getMouseCaptor().on("mouseleave", end);
-  sigma.getMouseCaptor().on("mousedown", () => { if (!sigma.getCustomBBox()) sigma.setCustomBBox(sigma.getBBox()); });
   sigma.on("clickNode", ({ node }) => {
     if (didDrag) { didDrag = false; return; }
     onClick(node);
@@ -254,10 +256,16 @@ export async function drawLatticeGraph(parent: HTMLElement, data: LatticeData, o
         labelVisibility: { attribute: "forceLabel", then: "visible", else: "auto" },
       },
     },
-    settings: { labelDensity: compact ? 0.5 : 0.75, labelGridCellSize: compact ? 130 : 100, labelRenderedSizeThreshold: compact ? 4 : 5, hideEdgesOnMove: true, minCameraRatio: 0.03, maxCameraRatio: 8, enableEdgeEvents: false, enableCameraRotation: false, enableCameraMouseRotation: false, labelPixelSnapping: true },
+    settings: { labelDensity: compact ? 0.5 : 0.75, labelGridCellSize: compact ? 130 : 100, labelRenderedSizeThreshold: compact ? 4 : 5, hideEdgesOnMove: true, minCameraRatio: 0.12, maxCameraRatio: 4.5, enableEdgeEvents: false, enableCameraRotation: true, enableCameraMouseRotation: true, labelPixelSnapping: true },
   });
   guardTinyBBox(sigma, g);
-  sigma.getCamera().setState({ x: 0.5, y: 0.5, ratio: compact ? 1.18 : 1.12, angle: 0 });
+  const cam = sigma.getCamera();
+  cam.setState({ x: 0.5, y: 0.5, ratio: compact ? 1.18 : 1.12, angle: 0 });
+  cam.on("updated", st => {
+    if (!Number.isFinite(st.x) || !Number.isFinite(st.y) || !Number.isFinite(st.ratio) || st.ratio < 0.08 || st.ratio > 6) {
+      cam.setState({ x: 0.5, y: 0.5, ratio: compact ? 1.18 : 1.12, angle: 0 });
+    }
+  });
   const layout = performance.now() - t0;
 
   let sel: string | null = null, shown: Set<string> | null = null;

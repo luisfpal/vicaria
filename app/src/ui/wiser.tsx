@@ -483,14 +483,24 @@ function LessonView({ id, all }: { id: string; all: All }) {
           {!isThis ? `▶ ${t("voice.listen")}` : spk.paused ? `▶ ${t("listen.play")}` : `⏸ ${t("listen.pause")}`}
         </button>
         <button type="button" class="chip small" aria-label={t("listen.speed")} onClick={() => void cycleLessonRate()}>{spk.rate}×</button>
-        {isThis && (
-          <>
-            <button type="button" class="chip small" onClick={() => spModRef.current?.stopSpeaking()}>⏹ {t("voice.stop")}</button>
-            <span class="muted small" aria-live="polite">
-              {spk.paused ? t("listen.pause") : t("voice.listen")} · {Math.min(spk.index + 1, Math.max(1, spk.total))} / {Math.max(1, spk.total)}
-            </span>
-          </>
-        )}
+        {isThis && (() => {
+          const total = Math.max(1, spk.total);
+          const pct = Math.min(100, Math.max(0, Math.round(((spk.index + 1) / total) * 100)));
+          const r = 13, circ = 2 * Math.PI * r;
+          const dashOffset = circ * (1 - pct / 100);
+          return (
+            <>
+              <button type="button" class="chip small" onClick={() => spModRef.current?.stopSpeaking()}>⏹ {t("voice.stop")}</button>
+              <span class="lesson-ring" aria-live="polite" title={`${pct}%`} style="display:inline-flex;align-items:center;gap:6px;margin-left:auto">
+                <svg width="34" height="34" viewBox="0 0 34 34" aria-hidden="true" style="display:block;flex:0 0 auto">
+                  <circle cx="17" cy="17" r={r} fill="none" stroke="var(--line)" stroke-width="3" />
+                  <circle cx="17" cy="17" r={r} fill="none" stroke="var(--accent)" stroke-width="3" stroke-linecap="round" stroke-dasharray={circ.toFixed(2)} stroke-dashoffset={dashOffset.toFixed(2)} transform="rotate(-90 17 17)" style="transition:stroke-dashoffset 0.25s ease" />
+                  <text x="17" y="17" text-anchor="middle" dominant-baseline="central" font-size="9" font-weight="600" fill="currentColor">{pct}%</text>
+                </svg>
+              </span>
+            </>
+          );
+        })()}
         {spk.error && <p class="err small" style="width:100%;margin:4px 0 0">{spk.error}</p>}
       </div>
 

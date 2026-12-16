@@ -88,7 +88,13 @@ export function Ideas() {
         />
       )}
       {all.length > 0 && stats && view !== "tree" && (view === "list"
-        ? <VList bs={found} by={by} />
+        ? <VList
+            bs={found}
+            all={all}
+            by={by}
+            onSeeInGraph={bookId => { setFocusNode(bookId); setView("graph"); }}
+            onOpenModel={modelId => { setFocusModel(modelId); setView("tree"); }}
+          />
         : <GraphView
             all={all}
             found={foundAll}
@@ -441,11 +447,38 @@ function Tensions({ model }: { model: { name: string; line: string; kept: Passag
 }
 
 // A long list as a window: rows are placed by their offset, and only the ones crossing the screen are made.
-function VList({ bs, by }: { bs: IdeaBook[]; by: GroupBy }) {
+function VList({
+  bs, all, by, onSeeInGraph, onOpenModel,
+}: {
+  bs: IdeaBook[];
+  all: IdeaBook[];
+  by: GroupBy;
+  onSeeInGraph: (bookId: string) => void;
+  onOpenModel: (modelId: string) => void;
+}) {
   const box = useRef<HTMLDivElement>(null);
   const rs = useMemo(() => rows(bs, by), [bs, by]);
   const { top, total } = useMemo(() => offsets(rs), [rs]);
   const [range, setRange] = useState<[number, number]>([0, 30]);
+  const [picked, setPicked] = useState<IdeaBook | null>(null);
+  const allById = useMemo(() => new Map(all.map(b => [b.id, b])), [all]);
+  const links = useMemo(() => loadSemanticLinks(), [bs]);
+  const pickedLinks = useMemo(
+    () => picked ? links.filter(l => l.from === picked.id || l.to === picked.id) : [],
+    [picked, links],
+  );
+  const pickedModels = useMemo(() => {
+    if (!picked) return [];
+    const seen = new Set<string>();
+    const out: { id: string; name: string }[] = [];
+    for (const l of pickedLinks) {
+      if (l.modelId && !seen.has(l.modelId)) {
+        const info = modelInfo(l.modelId, L);
+        if (info) { seen.add(l.modelId); out.push({ id: info.id, name: info.name }); }
+      }
+    }
+    return out;
+  }, [picked, pickedLinks]);
   useEffect(() => {
     let raf = 0;
     const calc = () => {
@@ -460,17 +493,64 @@ function VList({ bs, by }: { bs: IdeaBook[]; by: GroupBy }) {
     return () => { removeEventListener("scroll", on); removeEventListener("resize", on); cancelAnimationFrame(raf); };
   }, [top]);
   return (
-    <div class="vlist" ref={box} style={{ height: total + "px" }} data-rows={rs.length}>
-      {rs.slice(range[0], range[1]).map((r, k) => {
-        const i = range[0] + k, style = { top: top[i] + "px", height: ("head" in r ? ROW_HEAD : ROW_BOOK) + "px" };
-        return "head" in r
-          ? <div key={"h" + r.head} class="vrow head" style={style}>{groupName(r.head)}<span class="m">{r.n}</span></div>
-          : <a key={r.book.id} class="vrow" style={style} href={`${BASE}/book/${r.book.id}`} onClick={e => { if (e.metaKey || e.ctrlKey || e.shiftKey) return; e.preventDefault(); go(`/book/${r.book.id}`); }}>
-              <span class="tx"><span class="t">{r.book.title}</span><span class="a">{r.book.kind !== "book" && <span class="kind-badge">{kindName(r.book.kind)}</span>}{r.book.author}{r.book.tags.length ? " · " + r.book.tags.slice(0, 3).join(", ") : ""}</span></span>
-              {r.book.marks > 0 && <span class="m">{t("ideas.markCount", { n: r.book.marks })}</span>}
-            </a>;
-      })}
-    </div>
+    <>
+      {picked && (
+        <div class="pick" style="margin-bottom:10px">
+          <div class="pick-body">
+            <b>{picked.title}</b>
+            <span class="muted">
+              {picked.kind !== "book" ? `${kindName(picked.kind)} · ` : ""}
+              {picked.author}
+              {picked.tags.length ? ` · ${picked.tags.slice(0, 4).join(", ")}` : ` · ${t("ideas.noTopicHint")}`}
+            </span>
+            <p class="muted small" style="margin:4px 0 0">
+              {picked.marks > 0 ? t("ideas.markCount", { n: picked.marks }) : t("ideas.noMarksYet")}
+            </p>
+            {pickedModels.length > 0 && (
+              <div class="pick-chips" style="margin-top:6px">
+                <span class="muted small">{t("ideas.connectedModels")}:</span>
+                {pickedModels.map(m => (
+                  <button key={m.id} type="button" class="chip small" onClick={() => onOpenModel(m.id)}>{m.name}</button>
+                ))}
+              </div>
+            )}
+            {pickedLinks.length > 0 && (
+              <div class="pick-links" style="margin-top:6px">
+                {pickedLinks.slice(0, 4).map(l => {
+                  const other = allById.get(l.from === picked.id ? l.to : l.from);
+                  if (!other) return null;
+                  return (
+                    <div key={l.id} class="small">
+                      <span class={l.status === "accepted" ? "badge-ok" : "badge-ai"}>
+                        {l.status === "accepted" ? t("ideas.verified") : t("ideas.aiSuggested")}
+                      </span>{" "}
+                      <span class="rel-pill">{t(REL_LABELS[l.relation])}</span>{" "}
+                      <b>{other.title}</b>{l.reason ? ` - ${l.reason}` : ""}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+          <div class="row" style="gap:6px;flex-wrap:wrap">
+            <button type="button" class="chip small" onClick={() => onSeeInGraph(picked.id)}>{t("tree.seeInGraph")}</button>
+            <a class="btn small" href={`${BASE}/book/${picked.id}`} onClick={e => { e.preventDefault(); go(`/book/${picked.id}`); }}>{t("ideas.open")}</a>
+            <button type="button" class="chip small" aria-label={t("reader.close")} onClick={() => setPicked(null)}>✕</button>
+          </div>
+        </div>
+      )}
+      <div class="vlist" ref={box} style={{ height: total + "px" }} data-rows={rs.length}>
+        {rs.slice(range[0], range[1]).map((r, k) => {
+          const i = range[0] + k, style = { top: top[i] + "px", height: ("head" in r ? ROW_HEAD : ROW_BOOK) + "px" };
+          return "head" in r
+            ? <div key={"h" + r.head} class="vrow head" style={style}>{groupName(r.head)}<span class="m">{t("ideas.groupCount", { n: r.n })}</span></div>
+            : <a key={r.book.id} class={`vrow ${picked?.id === r.book.id ? "on" : ""}`} style={style} href={`${BASE}/book/${r.book.id}`} onClick={e => { if (e.metaKey || e.ctrlKey || e.shiftKey) return; e.preventDefault(); setPicked(cur => cur?.id === r.book.id ? null : r.book); }}>
+                <span class="tx"><span class="t">{r.book.title}</span><span class="a">{r.book.kind !== "book" && <span class="kind-badge">{kindName(r.book.kind)}</span>}{r.book.author}{r.book.tags.length ? " · " + r.book.tags.slice(0, 3).join(", ") : ""}</span></span>
+                {r.book.marks > 0 && <span class="m">{t("ideas.markCount", { n: r.book.marks })}</span>}
+              </a>;
+        })}
+      </div>
+    </>
   );
 }
 
@@ -496,6 +576,7 @@ function GraphView({
   const [graphMode, setGraphMode] = useState<LatticeMode>(() => (sessionStorage.getItem("vic:gmode") === "disciplines" ? "disciplines" : "models"));
   useEffect(() => sessionStorage.setItem("vic:gmode", graphMode), [graphMode]);
   const [pendingLimit, setPendingLimit] = useState(6);
+  const [accRel, setAccRel] = useState<SemanticRelation | "all">("all");
   const [aiBusy, setAiBusy] = useState(false);
   const [ties, setTies] = useState<Ties>(() => {
     setOwnDisciplines(readDoc("mydisciplines"));
@@ -721,6 +802,7 @@ function GraphView({
   const selLinks = selBook ? links.filter(l => l.from === selBook.id || l.to === selBook.id) : [];
   const selModels = selBook ? latticeData.nodes.filter(n => n.kind === "model" && n.modelId && (n.books || []).includes(selBook.id)) : [];
   const pendingSuggestions = links.filter(l => l.status === "suggested");
+  const acceptedLinks = links.filter(l => l.status === "accepted");
 
   return (
     <>
@@ -756,7 +838,7 @@ function GraphView({
         {expanded && (
           <div class="graph-fs-bar">
             <input type="search" placeholder={placeholder} aria-label={t("ideas.searchLabel")} value={q} onInput={e => onQuery((e.target as HTMLInputElement).value)} />
-            <button type="button" class="iconbtn" aria-label={t("ideas.closeGraph")} onClick={closeExpanded}>✕</button>
+            <button type="button" class="gctl" aria-label={t("ideas.closeGraph")} onClick={closeExpanded}>✕</button>
           </div>
         )}
 
@@ -813,6 +895,52 @@ function GraphView({
         </div>
       )}
 
+      {!expanded && acceptedLinks.length > 0 && (() => {
+        const rels = (["supports", "contrasts", "applies", "analogous", "derived"] as SemanticRelation[])
+          .map(rel => [rel, acceptedLinks.filter(l => l.relation === rel).length] as const)
+          .filter(([, n]) => n > 0);
+        const shownAcc = accRel === "all" ? acceptedLinks : acceptedLinks.filter(l => l.relation === accRel);
+        return (
+          <details class="lattice-pending" style="margin-top:10px">
+            <summary class="small" style="cursor:pointer"><b>{t("ideas.acceptedTitle", { n: acceptedLinks.length })}</b></summary>
+            {rels.length > 1 && (
+              <div class="row" style="gap:6px;flex-wrap:wrap;margin-top:8px">
+                <button type="button" class={`chip small ${accRel === "all" ? "on" : ""}`} onClick={() => setAccRel("all")}>
+                  {t("library.allBooks")} ({acceptedLinks.length})
+                </button>
+                {rels.map(([rel, n]) => (
+                  <button key={rel} type="button" class={`chip small ${accRel === rel ? "on" : ""}`} onClick={() => setAccRel(rel)}>
+                    {t(REL_LABELS[rel])} ({n})
+                  </button>
+                ))}
+              </div>
+            )}
+            <div style="margin-top:8px">
+              {shownAcc.map(l => {
+                const a = byId.get(l.from), b = byId.get(l.to);
+                if (!a || !b) return null;
+                const mInfo = l.modelId ? modelInfo(l.modelId, L) : null;
+                return (
+                  <div key={l.id} class="lattice-link-row">
+                    <div class="tx">
+                      <span class="badge-ok">{t("ideas.verified")}</span>{" "}
+                      <button type="button" class="link small" onClick={() => { setPick(a.id); h.current?.select(a.id); h.current?.zoomTo(a.id); }}><b>{a.title}</b></button>{" "}
+                      <span class="rel-pill">{t(REL_LABELS[l.relation])}</span>{" "}
+                      <button type="button" class="link small" onClick={() => { setPick(b.id); h.current?.select(b.id); h.current?.zoomTo(b.id); }}><b>{b.title}</b></button>
+                      {mInfo && <>{" "}<button type="button" class="link small" onClick={() => onOpenModel(mInfo.id)}>({mInfo.name})</button></>}
+                      {l.reason && <p class="muted small" style="margin:2px 0 0">{l.reason}</p>}
+                    </div>
+                    <div class="row" style="gap:6px">
+                      <button type="button" class="chip small" onClick={() => removeLink(l.id)}>{t("ideas.removeLink")}</button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </details>
+        );
+      })()}
+
       <p class="muted hint">{t("ideas.latticeHint")}</p>
     </>
   );
@@ -865,8 +993,10 @@ function NodeInspector({
                       ? <button type="button" class="link small" onClick={() => onFocusNode(other.id)}><b>{other.title}</b></button>
                       : <b>{other.title}</b>}
                     {l.reason ? ` - ${l.reason}` : ""}
-                    {l.status === "suggested" && (
+                    {l.status === "suggested" ? (
                       <>{" "}<button type="button" class="link small" onClick={() => onAccept(l.id)}>{t("ideas.accept")}</button>{" · "}<button type="button" class="link small" onClick={() => onRemove(l.id)}>{t("ideas.dismiss")}</button></>
+                    ) : (
+                      <>{" · "}<button type="button" class="link small" onClick={() => onRemove(l.id)}>{t("ideas.removeLink")}</button></>
                     )}
                   </div>
                 );

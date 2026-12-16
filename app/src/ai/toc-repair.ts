@@ -101,6 +101,9 @@ export function parseRepairedToc(raw: string, valid: Set<string>): TocEntry[] {
   }
 }
 
+export const NON_CHAPTER_RE = /^(?:important\s+notes?|disclaimer|copyright|dedication|praise\s+for|acknowledg?ments?|also\s+by|about\s+the\s+author|table\s+of\s+contents|contents|title\s*page|cover|imprint|colophon|index|bibliography)\b/i;
+export const isNonChapterTitle = (title: string) => NON_CHAPTER_RE.test(title.trim());
+
 export async function repairTocWithAi(
   book: { title: string; author?: string; language?: string },
   sections: Pick<Section, "idx" | "kind" | "title" | "blocks" | "fixed">[],
@@ -114,9 +117,9 @@ export async function repairTocWithAi(
   const prompt = [
     `You are repairing the broken Table of Contents for "${book.title}"${book.author ? ` by ${book.author}` : ""}.`,
     "Below are candidate headings from the book as [section:block] text.",
-    "Select ONLY the real structural Parts, Chapters, Prefaces, Introductions, or Epilogues in reading order.",
-    "Exclude bare aphorism numbers, footnotes, epigraph quotes, running headers, and copyright lines.",
-    "Keep each title clean and in the book's original language (depth 0 for main parts/chapters, depth 1 for sub-chapters).",
+    "Preserve the COMPLETE structural Table of Contents in reading order: Forewords, Prefaces, Introductions, Parts, Chapters, Subsections, Epilogues, and Appendices.",
+    "Exclude ONLY bare aphorism/verse numbers, footnotes, stray quotes, running headers, and copyright lines.",
+    "Keep each title clean and in the book's original language (depth 0 for top-level parts/chapters/front-back sections, depth 1 for sub-chapters/subsections).",
     `Return ONLY JSON: {"toc":[{"title":"...","section":0,"block":0,"depth":0}]}`,
     "",
     lines,

@@ -248,6 +248,7 @@ describe("lesson chat", () => {
 });
 
 import { withoutNoteMarks } from "../src/wiser/source";
+import { cleanPrefs } from "../src/wiser/data";
 import { buildReviewQueue } from "../src/wiser/review";
 import { extractFollowUps } from "../src/ai/ask";
 import { tocCandidates, parseRepairedToc } from "../src/ai/toc-repair";
@@ -290,5 +291,14 @@ describe("daily mental model recall, Ask follow-ups, and AI TOC repair", () => {
       valid,
     );
     expect(repaired).toEqual([{ title: "I. Laying Plans", section: 0, block: 0, depth: 0 }]);
+  });
+
+  it("allows unlimited unique people in Wiser prefs and deduplicates case and accents", () => {
+    const raw = Array.from({ length: 150 }, (_, i) => `Thinker ${i + 1}`);
+    raw.push("Richard Feynman", "richard feynman", "José Ortega y Gasset", "Jose Ortega y Gasset");
+    const cleaned = cleanPrefs({ people: raw });
+    expect(cleaned.people).toHaveLength(152);
+    expect(cleaned.people).toContain("Richard Feynman");
+    expect(cleaned.people.filter(x => x.toLowerCase() === "richard feynman")).toHaveLength(1);
   });
 });

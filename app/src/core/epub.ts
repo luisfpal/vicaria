@@ -838,7 +838,12 @@ export function parseEpubSync(bytes: Uint8Array, hash: string, addedAt: number):
     const one = after.find(t => CHAPTER_ONE.test(t.title)) || after.find(t => t.section > pgStart!.section);
     if (one) { start = one.section; startBlock = one.block; } else { start = pgStart.section; startBlock = pgStart.block; }
   }
-  if (start < 0 || sections[start]?.kind !== "body" && !pgStart) { start = sections.findIndex(s => s.kind === "body" && s.linear && s.blocks.join(" ").length > 200); startBlock = 0; }
+  const FRONT_BOILERPLATE = /^(?:important\s+notes?|disclaimer|copyright|dedication|praise\s+for|acknowledg?ments?|also\s+by|about\s+the\s+author|table\s+of\s+contents|contents|title\s*page|imprint|colophon)\b/i;
+  if (start < 0 || (sections[start]?.kind !== "body" && !pgStart) || (!pgStart && FRONT_BOILERPLATE.test(sections[start]?.title || ""))) {
+    const cleanBody = sections.findIndex(s => s.kind === "body" && s.linear && s.blocks.join(" ").length > 200 && !FRONT_BOILERPLATE.test(s.title || ""));
+    start = cleanBody >= 0 ? cleanBody : sections.findIndex(s => s.kind === "body" && s.linear && s.blocks.join(" ").length > 200);
+    startBlock = 0;
+  }
   if (start < 0 || globalFixed) { start = 0; startBlock = 0; }
 
   const passages = buildPassages(sections, toc, writers, skip);

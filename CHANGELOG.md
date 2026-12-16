@@ -2,6 +2,22 @@
 
 Notable changes for readers and contributors. Newest first. Versions follow `app/package.json`.
 
+## 1.0.5 (2026-12-15)
+
+- **Unlimited People in Settings with cleaner UI.** Removed the 40-person cap in Settings > Thoughts and lessons, added
+  case/accent-insensitive deduplication with clear feedback, cleaned noisy library author suggestions, and collapsed
+  long lists behind a compact **Show all / Show fewer** toggle.
+- **Knowledge Graph reliability and organization.** Guaranteed unique concept and discipline nodes across all tag
+  casings and modes (no duplicate hubs), fixed pinch/zoom straight-line collapse with square bounding-box and camera
+  guards, enabled smooth two-finger rotation, fixed the dark-mode fullscreen close button, and added relation-filtered
+  **Accepted connections** with jump-to-graph and remove controls.
+- **Richer Ideas List and cleaner book starts.** Ideas > List now labels group counts clearly (`4 items`), opens an
+  inline preview card showing each book's connected mental models, linked books, highlights, and **See in Graph / Open**
+  actions, and skips front-matter disclaimers/copyright pages when opening a book.
+- **Full Table of Contents in AI repair and Lesson audio ring.** AI chapter repair preserves the complete structural
+  TOC while keeping chapter-level AI focused on real chapters. Lesson audio playback now displays a circular SVG
+  percentage progress ring.
+
 ## 1.0.4 (2026-12-15)
 
 - **Broken chapter lists repaired automatically and with AI.** Books with a single "Start" TOC entry (such as some

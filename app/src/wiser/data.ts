@@ -43,7 +43,14 @@ export function cleanLesson(v: Record<string, unknown>, t = 0): Lesson | null {
     src: v.src === "bundled" ? "bundled" : "ai", made: num(v.made, t), ...(v.fav === true ? { fav: true } : {}), ...(v.gone === true ? { gone: true } : {}) };
 }
 export function cleanPrefs(v: Record<string, unknown>): Prefs {
-  return { people: strs(v.people, 40, 80), outside: v.outside !== false, tone: TONES.includes(v.tone as Tone) ? v.tone as Tone : "plain",
+  const seen = new Set<string>();
+  const people = strs(v.people, 10000, 80).filter(name => {
+    const k = fold(name);
+    if (!k || seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
+  return { people, outside: v.outside !== false, tone: TONES.includes(v.tone as Tone) ? v.tone as Tone : "plain",
     length: LENGTHS.includes(v.length as Length) ? v.length as Length : "medium", topics: strs(v.topics, 20, 60), template: str(v.template, 4000) };
 }
 

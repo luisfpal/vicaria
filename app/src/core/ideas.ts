@@ -251,16 +251,23 @@ export function latticeGraphOf(
   modelLinks: ModelBookLink[] = [],
   mode: LatticeMode = "models",
 ): LatticeData {
+  const foldLbl = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/\s+/g, " ").trim().toLowerCase();
   const bookIds = new Set(bs.map(b => b.id));
   const conceptBooks = new Map<string, { nodeId: string; label: string; books: Set<string>; modelId?: string; discipline?: string; line?: string }>();
   const bookConceptsMap = new Map<string, string[]>();
+  const labelToNodeId = new Map<string, string>();
   const addConceptBook = (nodeId: string, label: string, bid: string, meta?: { modelId?: string; discipline?: string; line?: string }) => {
     if (!bookIds.has(bid)) return;
-    let entry = conceptBooks.get(nodeId);
-    if (!entry) conceptBooks.set(nodeId, entry = { nodeId, label, books: new Set(), ...meta });
+    const lk = foldLbl(label);
+    if (!lk) return;
+    // Guarantee every concept label maps to at most ONE node (case & accent insensitive)
+    const canonicalId = labelToNodeId.get(lk) ?? nodeId;
+    if (!labelToNodeId.has(lk)) labelToNodeId.set(lk, canonicalId);
+    let entry = conceptBooks.get(canonicalId);
+    if (!entry) conceptBooks.set(canonicalId, entry = { nodeId: canonicalId, label: label.trim(), books: new Set(), ...meta });
     entry.books.add(bid);
     const list = bookConceptsMap.get(bid);
-    if (list) { if (!list.includes(nodeId)) list.push(nodeId); } else bookConceptsMap.set(bid, [nodeId]);
+    if (list) { if (!list.includes(canonicalId)) list.push(canonicalId); } else bookConceptsMap.set(bid, [canonicalId]);
   };
 
   // 1. Mental models from the Ideas tree (and AI links carrying a modelId) come first so Tree and Graph stay unified.
@@ -269,12 +276,31 @@ export function latticeGraphOf(
     for (const bid of ml.books) addConceptBook(nodeId, ml.label, bid, { modelId: ml.id, discipline: ml.discipline, line: ml.line });
   }
 
-  // 2. Reader tags still connect books alongside mental models (skipping tags with the same label as a mental model).
-  const modelLabels = new Set([...conceptBooks.values()].map(c => c.label.toLowerCase()));
+  // 2. Reader tags still connect books alongside mental models (skipping tags with the same folded label as a
+  //    mental model or, in disciplines mode, a discipline hub so e.g. "Philosophy" never appears twice).
+  const discNamesByFold = new Map<string, string>();
+  const extraDiscBooks = new Map<string, Set<string>>();
+  if (mode === "disciplines") {
+    for (const c of conceptBooks.values()) {
+      if (c.modelId && c.discipline) discNamesByFold.set(foldLbl(c.discipline), c.discipline);
+    }
+  }
   for (const b of bs) {
     for (const tag of bookConcepts(b)) {
-      if (modelLabels.has(tag.toLowerCase())) continue;
-      addConceptBook(`m:${tag}`, tag, b.id);
+      const low = foldLbl(tag);
+      if (!low) continue;
+      if (labelToNodeId.has(low)) {
+        addConceptBook(labelToNodeId.get(low)!, tag, b.id);
+        continue;
+      }
+      const matchedDisc = discNamesByFold.get(low);
+      if (matchedDisc) {
+        let s = extraDiscBooks.get(matchedDisc);
+        if (!s) extraDiscBooks.set(matchedDisc, s = new Set());
+        s.add(b.id);
+        continue;
+      }
+      addConceptBook(`m:${low}`, tag.trim(), b.id);
     }
   }
 
@@ -291,11 +317,21 @@ export function latticeGraphOf(
   let fallbackCluster: number;
   let clusters: { name: string; size: number }[];
 
+  const emittedLabelToId = new Map<string, string>();
+  const emittedNodeIds = new Set<string>();
   if (mode === "disciplines") {
     const discBooks = new Map<string, Set<string>>();
     const discModels = new Map<string, string[]>();
+    const canonicalDiscName = new Map<string, string>();
+    const canonDisc = (raw: string) => {
+      const k = foldLbl(raw);
+      const cur = canonicalDiscName.get(k);
+      if (cur) return cur;
+      canonicalDiscName.set(k, raw.trim());
+      return raw.trim();
+    };
     for (const c of activeConcepts) {
-      const dName = c.discipline || c.label;
+      const dName = canonDisc(c.discipline || c.label);
       let sb = discBooks.get(dName); if (!sb) discBooks.set(dName, sb = new Set());
       for (const bid of c.books) sb.add(bid);
       if (c.modelId) {
@@ -303,15 +339,22 @@ export function latticeGraphOf(
         if (ms) ms.push(c.nodeId); else discModels.set(dName, [c.nodeId]);
       }
     }
+    for (const [rawDName, bids] of extraDiscBooks) {
+      const dName = canonDisc(rawDName);
+      let sb = discBooks.get(dName); if (!sb) discBooks.set(dName, sb = new Set());
+      for (const bid of bids) sb.add(bid);
+    }
     const orderedDiscs = [...discBooks.entries()].sort((a, b) => b[1].size - a[1].size || cmp(a[0], b[0]));
     const discIdx = new Map(orderedDiscs.map(([d], i) => [d, i]));
-    conceptCluster = new Map(activeConcepts.map(c => [c.nodeId, discIdx.get(c.discipline || c.label)!]));
+    conceptCluster = new Map(activeConcepts.map(c => [c.nodeId, discIdx.get(canonDisc(c.discipline || c.label))!]));
     fallbackCluster = orderedDiscs.length;
     clusters = orderedDiscs.map(([name, sb]) => ({ name, size: sb.size }));
     // Add discipline hub nodes whenever a discipline holds 1+ real mental models, linking Discipline -> Mental Models
     for (const [dName, mIds] of discModels) {
       const ci = discIdx.get(dName)!;
       const dNodeId = `disc:${dName}`;
+      emittedLabelToId.set(foldLbl(dName), dNodeId);
+      emittedNodeIds.add(dNodeId);
       nodes.push({
         id: dNodeId,
         kind: "model",
@@ -330,6 +373,10 @@ export function latticeGraphOf(
   }
 
   for (const c of activeConcepts) {
+    const lk = foldLbl(c.label);
+    if (emittedLabelToId.has(lk)) continue;
+    emittedLabelToId.set(lk, c.nodeId);
+    emittedNodeIds.add(c.nodeId);
     const ci = conceptCluster.get(c.nodeId)!;
     const ids = [...c.books];
     nodes.push({

@@ -150,4 +150,26 @@ describe("the Ideas graph", () => {
     expect(lat.nodes.find(n => n.id === "b2")?.cluster).toBe(mathHub?.cluster);
     expect(lat.nodes.find(n => n.id === "b1")?.cluster).toBe(philHub?.cluster);
   });
+
+  it("never creates duplicate concept or discipline nodes regardless of tag casing, accents, or mode", () => {
+    const bs = ideaBooks(
+      [lb("b1", "Meditations", "Marcus Aurelius"), lb("b2", "Letters from a Stoic", "Seneca"), lb("b3", "Antifragile", "Nassim Taleb")],
+      bookStats([mk("b1", ["Philosophy", "Compounding"]), mk("b2", ["philosophy", "Philosophý"]), mk("b3", ["compounding", "Economics"])]),
+    );
+    const models = [
+      { id: "control", label: "Dichotomy of control", discipline: "Philosophy", line: "Focus on what you control.", books: ["b1"] },
+      { id: "compounding", label: "Compounding", discipline: "Mathematics", line: "Gains build on gains.", books: ["b3"] },
+    ];
+    for (const mode of ["models", "disciplines"] as const) {
+      const lat = latticeGraphOf(bs, [], models, mode);
+      const conceptNodes = lat.nodes.filter(n => n.kind === "model");
+      const folded = conceptNodes.map(n => n.label.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim());
+      expect(new Set(folded).size).toBe(folded.length);
+    }
+    const discLat = latticeGraphOf(bs, [], models, "disciplines");
+    const philNodes = discLat.nodes.filter(n => n.label.toLowerCase() === "philosophy");
+    expect(philNodes).toHaveLength(1);
+    expect(philNodes[0].id).toBe("disc:Philosophy");
+    expect(philNodes[0].books).toContain("b2");
+  });
 });
