@@ -299,7 +299,7 @@ function TreeView({
                 <summary><b>{d.name}</b><span class="m">{ms.length}</span></summary>
                 {ms.map(x => (
                   <div key={x.id} class="tmodel">
-                    <button type="button" class="tmrow" aria-expanded={open === x.id} onClick={() => setOpen(open === x.id ? null : x.id)}>
+                    <button type="button" class="tmrow tcatrow" aria-expanded={open === x.id} onClick={() => setOpen(open === x.id ? null : x.id)}>
                       <span><b>{x.name}</b>{x.line ? <span class="muted small"> · {x.line}</span> : null}</span>
                     </button>
                     {open === x.id && (
