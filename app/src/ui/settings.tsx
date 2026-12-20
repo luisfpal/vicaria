@@ -1,7 +1,8 @@
 import "../core/i18n-more";
-import { useEffect, useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import { books, library, use, toast, setLibrary, progressStore, store, BASE, prefs, setPrefs } from "./state";
 import { BgPicker } from "./background";
+import { useDictation } from "./mic";
 import { listBooks, type LibraryBook } from "../core/read";
 import { checkForUpdate, VERSION } from "./updates";
 import { fullLabels } from "./marks-ui";
@@ -11,7 +12,7 @@ import { WiserSettings } from "./wiser-settings";
 import { ROUTES, LOCAL_ROUTES, getKey, setKey, hasKey, setModel, setActive, routeById, activeRoute, listModelInfo, listLocalModels, cachedModels, saveModels, modelsFresh, pickModel, pickPlanModel, stream, AiError, detectRouteFromKey, detectLocalTools, getLocalEnabled, setLocalEnabled, type Route, type DetectedLocalTool, type ModelInfo } from "../ai/providers";
 import { CHATGPT } from "../ai/providers";
 import { chatgptAvailable, chatgptStatus, chatgptModels, signInChatGPT, signOutChatGPT, cancelSignIn, type ChatGPTStatus } from "../ai/chatgpt";
-import { startConnect as orStart, pendingCode as orPending, finishConnect as orFinish } from "../ai/openrouter";
+import { startConnect as orStart, nativeConnect as orNativeConnect, cancelNativeConnect as orNativeCancel, openExternal, pendingCode as orPending, finishConnect as orFinish } from "../ai/openrouter";
 import { isNative } from "./nativeupdate";
 import { Link } from "./app";
 import { loadSkills, addSkill, updateSkill, deleteSkill, resetExampleSkills, draftSkillFromIdea, onSkills, type Skill } from "../ai/skills";
@@ -77,7 +78,7 @@ export function Settings() {
           <div class="setcard">
             <h2>{t("settings.appearanceHeading")}</h2>
             <p class="muted small">{t("settings.appearanceBody")}</p>
-            <div class="row" style="margin-bottom:12px">
+            <div class="seg" style="margin-bottom:14px">
               {(["auto", "light", "sepia", "dark"] as const).map(th => (
                 <button key={th} type="button" class={`chip ${pr.theme === th ? "on" : ""}`} onClick={() => setPrefs({ theme: th })}>
                   {{ auto: t("reader.auto"), light: t("reader.light"), sepia: t("reader.sepia"), dark: t("reader.dark") }[th]}
@@ -299,6 +300,7 @@ function AiKey() {
   // use, and a list that cannot be had offers to try again (a typed name was a way to get it wrong)
   const [list, setList] = useState<ListState>("ok");
   const [state, setState] = useState<string>("");
+  const [orWaiting, setOrWaiting] = useState(false);
   const [localTools, setLocalTools] = useState<DetectedLocalTool[]>([]);
   const activeLocal = getLocalEnabled();
   useEffect(() => { void detectLocalTools().then(setLocalTools); }, []);
@@ -356,11 +358,47 @@ function AiKey() {
     if (guessed && guessed !== id) setId(guessed);
     if (await check(k, target)) { setKey(target, k); setActive(target); setVal(""); again(); }
   };
+  const connectOpenRouter = async () => {
+    if (!isNative()) { void orStart(location.origin + BASE + "/settings"); return; }
+    setOrWaiting(true); setState("");
+    try {
+      const k = await orNativeConnect();
+      if (k) {
+        setId("openrouter");
+        setKey("openrouter", k);
+        setActive("openrouter");
+        setState(t("settings.keyAccepted", { name: "OpenRouter" }));
+        void learnModels(routeById("openrouter")!, k);
+        again();
+      } else {
+        setState(t("settings.signInFailed"));
+      }
+    } catch (e) {
+      const msg = String((e as Error)?.message ?? e);
+      if (!msg.includes("denied")) setState(t("settings.signInFailed"));
+    } finally {
+      setOrWaiting(false);
+    }
+  };
+  const hasOr = hasKey("openrouter");
   return (
     <>
       <h2 id="ai">{t("settings.aiHeading")}</h2>
-      {(chatgptAvailable() || localTools.length > 0) && <h3 class="small">{t("settings.plansHeading")}</h3>}
+      {(chatgptAvailable() || localTools.length > 0 || !hasOr) && <h3 class="small">{t("settings.plansHeading")}</h3>}
       {chatgptAvailable() && <ChatGPTPlan again={again} />}
+      {!hasOr && (
+        <div class="row" style="margin-top:.35rem">
+          {orWaiting ? (
+            <>
+              <span class="muted small" role="status">{t("settings.openrouterWaiting")}</span>
+              <button type="button" class="link" onClick={() => { void orNativeCancel(); setOrWaiting(false); }}>{t("settings.cancelSignIn")}</button>
+            </>
+          ) : (
+            <button type="button" class="btn ghost" onClick={() => void connectOpenRouter()}>{t("settings.signInOpenRouter")}</button>
+          )}
+        </div>
+      )}
+      {!hasOr && <p class="muted small" style="margin-top:.2rem">{t("settings.openrouterHint")}</p>}
       {localTools.length > 0 && (
         <div class="row" role="group" aria-label={t("settings.yourPlans")}>
           {localTools.map(tool => {
@@ -397,10 +435,9 @@ function AiKey() {
             if (g && g !== id) setId(g);
           }} />
           <button class="btn" disabled={!val.trim()}>{t("settings.addKey")}</button>
-          <a href={r.keyUrl} target="_blank" rel="noopener">{t("settings.getKey")}</a>
+          <a href={r.keyUrl} target="_blank" rel="noopener" onClick={e => { if (isNative()) { e.preventDefault(); void openExternal(r.keyUrl); } }}>{t("settings.getKey")}</a>
         </form>
       )}
-      {id === "openrouter" && !has && !isNative() && <p><button class="btn ghost" onClick={() => void orStart(location.origin + BASE + "/settings")}>{t("settings.signInOpenRouter")}</button></p>}
       {state && <p class="muted small" role="status">{state}</p>}
       </details>
     </>
@@ -413,10 +450,18 @@ function SkillsSettings() {
   const [prompt, setPrompt] = useState("");
   const [idea, setIdea] = useState("");
   const [drafting, setDrafting] = useState(false);
-  const [listening, setListening] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
+  const ideaRef = useRef("");
   const ai = activeRoute();
   useEffect(() => onSkills(() => setList(loadSkills(lang))), []);
+
+  const updateIdea = (next: string | ((prev: string) => string)) => {
+    setIdea(prev => {
+      const val = typeof next === "function" ? next(prev) : next;
+      ideaRef.current = val;
+      return val;
+    });
+  };
 
   const draftFrom = async (text: string) => {
     if (!ai || !text.trim() || drafting) return;
@@ -425,7 +470,7 @@ function SkillsSettings() {
       const d = await draftSkillFromIdea(ai.route, ai.key, text, lang);
       setName(d.name);
       setPrompt(d.prompt);
-      setIdea("");
+      updateIdea("");
       toast(t("skills.draftReady"));
     } catch (err) {
       toast((err as Error).message || t("chat.somethingWrong"));
@@ -434,51 +479,14 @@ function SkillsSettings() {
     }
   };
 
-  const speakSkill = async () => {
-    const v = await import("../ai/voice");
-    if (listening) { setListening(false); return; }
-    const loc = navigator.language || "en-US";
-    const sup = v.voiceSupport();
-    if (sup !== "none") {
-      const mode = await v.voiceMode(loc);
-      if (mode.kind !== "none") {
-        let finalSpoken = "";
-        setListening(true);
-        const rec = v.listen(loc, mode, {
-          text: txt => { finalSpoken = txt; setIdea(txt); },
-          end: err => {
-            setListening(false);
-            if (err && err !== "aborted") toast(v.voiceError(err));
-            else if (finalSpoken.trim() && ai) void draftFrom(finalSpoken);
-          },
-        });
-        if (!rec) setListening(false);
-        return;
-      }
-    }
-    // Fallback to Whisper recording when browser speech recognition is absent
-    const wh = await import("../ai/whisper");
-    if (!wh.canRecord()) { toast(t("skills.voiceUnavailable")); return; }
-    setListening(true);
-    try {
-      const rec = await wh.record();
-      toast(t("skills.voiceListening"));
-      setTimeout(async () => {
-        try {
-          const text = await wh.transcribe(await rec.stop(), "auto");
-          setListening(false);
-          if (text.trim()) { setIdea(text); if (ai) void draftFrom(text); }
-          else toast(t("chat.nothingHeard"));
-        } catch {
-          setListening(false);
-          toast(t("chat.dictationFailed"));
-        }
-      }, 6500);
-    } catch {
-      setListening(false);
-      toast(t("skills.voiceUnavailable"));
-    }
-  };
+  const dictation = useDictation({
+    text: idea,
+    setText: updateIdea,
+    done: () => {
+      const spoken = ideaRef.current.trim();
+      if (spoken && ai) void draftFrom(spoken);
+    },
+  });
 
   return (
     <div class="skills-set">
@@ -489,10 +497,15 @@ function SkillsSettings() {
           e.preventDefault();
           await draftFrom(idea);
         }}>
-          <input value={idea} maxLength={400} placeholder={t("skills.creatorPlaceholder")} aria-label={t("skills.creatorPlaceholder")} onInput={e => setIdea((e.target as HTMLInputElement).value)} />
-          <button type="button" class={`chip ${listening ? "on" : ""}`} aria-label={t("skills.voiceBtn")} title={t("skills.voiceBtn")} onClick={() => void speakSkill()}>
-            {listening ? `⏹ ${t("voice.stop")}` : `🎙️ ${t("skills.voiceBtn")}`}
-          </button>
+          <input value={idea} maxLength={400} placeholder={t("skills.creatorPlaceholder")} aria-label={t("skills.creatorPlaceholder")} onInput={e => updateIdea((e.target as HTMLInputElement).value)} />
+          {dictation.available && (
+            <button type="button" class={`chip skill-mic ${dictation.listening ? "on" : ""}`} aria-pressed={dictation.listening} aria-label={t("skills.voiceBtn")} title={t("skills.voiceBtn")} onClick={() => void dictation.toggle()}>
+              {dictation.listening
+                ? <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><rect x="4" y="4" width="8" height="8" rx="1.5" fill="currentColor" /></svg>
+                : <svg width="14" height="14" viewBox="0 0 18 18" aria-hidden="true"><rect x="6.5" y="2.2" width="5" height="8.5" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.5" /><path d="M4.2 8.8a4.8 4.8 0 0 0 9.6 0M9 13.6v2.2M6.8 15.8h4.4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" /></svg>}
+              <span>{dictation.listening ? t("chat.stop") : t("skills.voiceBtn")}</span>
+            </button>
+          )}
           <button type="submit" class="btn ghost" disabled={!idea.trim() || drafting}>{drafting ? t("skills.drafting") : t("skills.draftBtn")}</button>
         </form>
       )}

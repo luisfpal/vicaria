@@ -54,7 +54,7 @@ export function App() {
       for (const S of [Reader, Ideas, Places, Discover, Settings, Privacy, Wiser]) void S.preload();
       books.warm();
       await moveLegacy();
-      books.call("refresh").then(bs => setLibrary(bs as never)).catch(() => {});
+      books.call("refresh").then(() => listBooks()).then(setLibrary).catch(() => {});
       applySyncedBg().catch(() => {});
       import("../core/docs").then(m => m.startDocs()).catch(e => console.warn("docs", e)); // shelves, review, links...: log to local copy
       if (localStorage.getItem("vic:wiser:notify")) import("../wiser/notify").then(m => m.start()).catch(() => {}); // the optional daily reminder
@@ -63,12 +63,24 @@ export function App() {
       if (localStorage.getItem("vicaria.models.wanted")) import("../models/client").then(m => m.checkModels()).catch(() => {});
       setTimeout(() => books.call("compact").catch(e => console.warn("compact", e)), 2000); // pack the mark log so big libraries stay fast to read, after start-up settles
     });
-    const drop = (e: DragEvent) => { e.preventDefault(); if (e.dataTransfer?.files.length) importFiles([...e.dataTransfer.files]); };
+    const isImg = (f: File) => f.type.startsWith("image/") || /\.(png|jpe?g|webp|gif|avif|heic|heif|bmp)$/i.test(f.name);
+    const routeIncomingFiles = (incoming: File[]) => {
+      const imgs = incoming.filter(isImg);
+      const rest = incoming.filter(f => !isImg(f));
+      if (imgs.length) void import("./share-intake").then(m => m.importSharedClips(imgs, { navigate: !rest.length }));
+      if (rest.length) void importFiles(rest);
+    };
+    const drop = (e: DragEvent) => { e.preventDefault(); if (e.dataTransfer?.files.length) routeIncomingFiles([...e.dataTransfer.files]); };
     const over = (e: DragEvent) => e.preventDefault();
     addEventListener("drop", drop); addEventListener("dragover", over);
     // files opened with Vicaria from the system (installed app or native Tauri shell)
     const lq = (window as unknown as { launchQueue?: { setConsumer(f: (p: { files: FileSystemFileHandle[] }) => void): void } }).launchQueue;
-    lq?.setConsumer(async p => { if (p.files?.length) importFiles(await Promise.all(p.files.map(f => f.getFile()))); });
+    lq?.setConsumer(async p => { if (p.files?.length) routeIncomingFiles(await Promise.all(p.files.map(f => f.getFile()))); });
+    if (/[?&]shared=1\b/.test(location.search)) {
+      const cleanUrl = location.pathname + location.search.replace(/([?&])shared=1(&|$)/, (_, a, b) => (b ? a : "")).replace(/[?&]$/, "");
+      history.replaceState(null, "", cleanUrl + location.hash);
+      void import("./share-intake").then(m => m.pickupPwaShareQueue());
+    }
     const onFocus = () => { if ("__TAURI_INTERNALS__" in window) void pickupNativeIncoming(); };
     if ("__TAURI_INTERNALS__" in window) {
       // Pull Android system bar insets immediately on startup if the bridge is present.

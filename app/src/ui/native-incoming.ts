@@ -1,6 +1,7 @@
 import { toast } from "./state";
 import { importFiles } from "./importer";
 import { t } from "../core/i18n";
+import { importSharedClips, isClipImageFile, mimeForIncomingName, saveSharedPhraseClip } from "./share-intake";
 
 interface AndroidIncomingBridge {
   listFiles(): string;
@@ -8,6 +9,7 @@ interface AndroidIncomingBridge {
   readChunkBase64(name: string, offset: number, length: number): string;
   consumeFile(name: string): void;
   popUrls(): string;
+  popClips?(): string;
   popErrors(): string;
 }
 
@@ -25,17 +27,25 @@ function readAndroidIncomingFile(bridge: AndroidIncomingBridge, name: string): F
     parts.push(arr);
   }
   if (!parts.length) return null;
-  const mime = /\.pdf$/i.test(name) ? "application/pdf" : "application/epub+zip";
-  return new File(parts as BlobPart[], name, { type: mime });
+  return new File(parts as BlobPart[], name, { type: mimeForIncomingName(name) });
 }
 
 async function importSharedUrl(url: string) {
   const id = toast(t("importer.adding", { name: url.replace(/^https?:\/\//, "").slice(0, 40) }), { sticky: true });
   try {
-    const [{ fetchArticleEpub }, { invoke }] = await Promise.all([import("../core/article"), import("@tauri-apps/api/core")]);
-    const { YOUTUBE_CLIENT } = await import("../core/article");
+    const [{ fetchArticleEpub, YOUTUBE_CLIENT }, { invoke }, ytAi] = await Promise.all([
+      import("../core/article"),
+      import("@tauri-apps/api/core"),
+      import("../ai/youtube"),
+    ]);
+    const fetchBytes = async (u: string) => {
+      try { return new Uint8Array(await invoke<ArrayBuffer>("native_fetch_bytes", { url: u })); } catch { return null; }
+    };
     const { bytes, filename } = await fetchArticleEpub(url, u => invoke<string>("native_fetch_text", { url: u }), {
+      allowWatchOnly: true,
       player: id => invoke<string>("native_youtube_player", { videoId: id, clientVersion: YOUTUBE_CLIENT }),
+      ...(ytAi.canWatchYouTubeWithGemini() ? { transcribeVideo: (id, meta) => ytAi.transcribeYouTubeWithGemini(id, meta) } : {}),
+      fetchBytes,
       describeImages: (imgs, ctx) => import("../ai/ties").then(m => m.transcribeSlides(imgs, ctx)),
     });
     const f = new File([bytes as BlobPart], filename, { type: "application/epub+zip" });
@@ -75,6 +85,10 @@ export async function pickupNativeIncoming() {
         const urls = JSON.parse(bridge.popUrls() || "[]") as string[];
         for (const url of urls) void importSharedUrl(url);
       } catch { /* ignore */ }
+      try {
+        const texts = JSON.parse(bridge.popClips?.() || "[]") as string[];
+        for (const txt of texts) void saveSharedPhraseClip(txt, { navigate: true });
+      } catch { /* ignore */ }
     }
     const { invoke } = await import("@tauri-apps/api/core");
     const names = await invoke<string[]>("native_list_incoming").catch(() => [] as string[]);
@@ -82,11 +96,13 @@ export async function pickupNativeIncoming() {
       if (seen.has(name)) continue;
       try {
         const buf = await invoke<ArrayBuffer>("native_read_incoming", { name });
-        const mime = /\.pdf$/i.test(name) ? "application/pdf" : "application/epub+zip";
-        files.push(new File([buf], name, { type: mime }));
+        files.push(new File([buf], name, { type: mimeForIncomingName(name) }));
       } catch { /* skip unreadable */ }
     }
-    if (files.length) await importFiles(files, true);
+    const imageFiles = files.filter(isClipImageFile);
+    const bookFiles = files.filter(f => !isClipImageFile(f));
+    if (imageFiles.length) await importSharedClips(imageFiles, { navigate: !bookFiles.length });
+    if (bookFiles.length) await importFiles(bookFiles, true);
   } catch { /* ignore */ }
   finally { checkingIncoming = false; }
 }

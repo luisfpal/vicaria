@@ -50,6 +50,7 @@ export const DEVICE_KEYS = [
   "vic:wiser:spend", "vic:wiser:notified", "vic:translate:lang", "vic:shell", "vic:sec", "vic:pod:pending", "vic:paint0",
   "vic:or:verifier", "vic:ops", "vic:note", "vic:mf:", "vic:marks", "vic:library", "vic:lib1", "vic:lang", "vic:head",
   "vic:graph", "vic:gmode", "vic:fold", "vic:libview", "vic:classic-id", "vic:ai:chatgpt", "vicaria.sys.voice",
+  "vic:voice:engine", "vic:voice:openai", "vic:voice:gemini", "vic:libchat:speak", "vic:yt:rate", "vic:yt:pos:", "vic:yt:cc", "vic:review:recall",
 ];
 
 // ---- pure: fold the log into documents ----

@@ -42,6 +42,21 @@
     </screenshot>
   </screenshots>
   <releases>
+    <release version="1.1.0" date="2026-12-20">
+      <description>
+        <p>Personal Clips and 1,000+ photo gallery with similarity grouping and exports, unified five-card Daily Review and Clips Revisit with Apply intentions and optional active recall, Library-wide Ask chat in Ideas, distraction-free YouTube video learning with transcripts, Gemini voices, OpenRouter sign-in, custom photo backgrounds, and Windows builds.</p>
+      </description>
+    </release>
+    <release version="1.0.5" date="2026-12-15">
+      <description>
+        <p>Unlimited people in Settings, unique Knowledge Graph nodes with two-finger rotation and accepted connections view, richer Ideas List previews, and Lesson audio progress ring.</p>
+      </description>
+    </release>
+    <release version="1.0.4" date="2026-12-15">
+      <description>
+        <p>Automatic and AI-assisted EPUB chapter repair, unified mental models lattice and discipline graph view, full X Articles with offline carousels, and first-principles TL;DR with follow-up chips in Ask.</p>
+      </description>
+    </release>
     <release version="1.0.3" date="2026-12-10">
       <description>
         <p>Isolated chapters for multi-chapter EPUBs, Listen resume that keeps your place in essays and books, on-the-spot voice picker with sample previews in the Listen bar and Settings, and custom disciplines and mental models in the Ideas tree.</p>

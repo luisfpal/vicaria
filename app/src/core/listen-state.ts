@@ -96,3 +96,37 @@ export function computeSmartRewind(
   const back = skipBySeconds(utterances, idx, rate, -rewindSec);
   return { index: back, rewound: back < idx };
 }
+
+// Persisted YouTube video playback position + Audible/Brave-style 10-second smart rewind after a break.
+const YT_POS_PREFIX = "vic:yt:pos:";
+
+export function loadVideoPos(videoId: string): { sec: number; updatedAt: number } | null {
+  if (!videoId) return null;
+  try {
+    const raw = localStorage.getItem(YT_POS_PREFIX + videoId);
+    if (!raw) return null;
+    const j = JSON.parse(raw) as { sec?: number; updatedAt?: number };
+    if (typeof j.sec === "number" && j.sec > 0) return { sec: j.sec, updatedAt: Number(j.updatedAt || 0) };
+  } catch { /* ignore */ }
+  return null;
+}
+
+export function saveVideoPos(videoId: string, sec: number): void {
+  if (!videoId || !Number.isFinite(sec) || sec < 1) return;
+  try {
+    localStorage.setItem(YT_POS_PREFIX + videoId, JSON.stringify({ sec: Math.floor(sec), updatedAt: Date.now() }));
+  } catch { /* ignore */ }
+}
+
+export function computeVideoResume(
+  saved: { sec: number; updatedAt: number } | null,
+  now = Date.now(),
+  rewindSec = SMART_REWIND_SEC,
+): { sec: number; rewound: boolean } {
+  if (!saved || saved.sec < 2) return { sec: 0, rewound: false };
+  const away = Math.max(0, now - saved.updatedAt);
+  if (away >= SMART_REWIND_AWAY_MS && saved.sec > rewindSec + 2) {
+    return { sec: Math.max(0, Math.floor(saved.sec) - rewindSec), rewound: true };
+  }
+  return { sec: Math.floor(saved.sec), rewound: false };
+}

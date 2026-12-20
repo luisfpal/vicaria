@@ -44,6 +44,21 @@ describe("interface language", () => {
       expect(es[k].includes("\u2014") || en[k].includes("\u2014"), `${k} has an em dash`).toBe(false);
     }
   });
+  it("every English and Spanish message formats cleanly with no leftover braces (catches nested ICU plurals)", () => {
+    const namesOf = (s: string) => {
+      const names = new Set<string>();
+      for (const m of s.matchAll(/\{(\w+)(?:,\s*(?:plural|select),|\})/g)) names.add(m[1]);
+      return [...names];
+    };
+    for (const k of Object.keys(en) as (keyof typeof en & keyof typeof es)[]) {
+      const args: Record<string, string | number> = {};
+      for (const name of namesOf(en[k])) args[name] = name === "k" ? "book" : 2;
+      for (const [lang, msg] of [["en", en[k]], ["es", es[k]]] as const) {
+        const out = format(lang, msg, args);
+        expect(out.includes("{") || out.includes("}"), `${lang}:${k} formatted with leftover brace: ${out}`).toBe(false);
+      }
+    }
+  });
 });
 
 import { tparts } from "../src/core/i18n";

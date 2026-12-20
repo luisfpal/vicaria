@@ -95,7 +95,7 @@ export function rankVoices<V extends VoiceInfo>(voices: V[], lang: string): V[] 
 
 const LANG_STOPWORDS: Record<string, Set<string>> = {
   en: new Set(["the", "and", "that", "with", "this", "from", "have", "they", "would", "there", "which", "their", "about", "what", "when", "your", "into", "more", "of", "to", "in", "is", "it", "for", "on", "are", "was", "be", "you", "not"]),
-  es: new Set(["que", "los", "las", "para", "con", "una", "por", "como", "pero", "sus", "este", "esta", "cuando", "todo", "donde", "entre", "desde", "tiene", "puede", "solo", "el", "la", "de", "del", "es", "en", "un", "al", "sin", "mas", "muy", "tambien"]),
+  es: new Set(["que", "los", "las", "para", "con", "una", "por", "como", "pero", "sus", "este", "esta", "cuando", "todo", "donde", "entre", "desde", "tiene", "puede", "solo", "el", "la", "de", "del", "es", "en", "un", "al", "sin", "mas", "muy", "tambien", "si", "claro", "sobre", "esto", "eso", "dime", "hola", "gracias", "quiero", "puedo", "cual", "quien", "aqui", "bueno", "creo", "mejor", "ahora"]),
   fr: new Set(["les", "des", "une", "que", "pour", "dans", "avec", "sur", "pas", "plus", "vous", "nous", "mais", "cette", "comme", "tout", "sont", "leur", "etre", "le", "la", "de", "du", "et", "est", "au", "ne", "qui", "par"]),
   de: new Set(["der", "die", "das", "und", "den", "von", "mit", "sich", "des", "auf", "fur", "ist", "nicht", "ein", "eine", "auch", "als", "werden", "oder", "aber", "zu", "im", "am", "er", "sie", "wir", "aus", "dem", "bei"]),
   pt: new Set(["que", "com", "uma", "para", "por", "mais", "como", "mas", "dos", "das", "isso", "este", "esta", "voce", "quando", "muito", "sobre", "tambem", "entre", "em", "um", "os", "as", "ao", "ou", "nao", "seu", "sua", "do", "da"]),
@@ -103,11 +103,12 @@ const LANG_STOPWORDS: Record<string, Set<string>> = {
 };
 
 // Lightweight language detector so narration speaks in the language the text is actually written in
-// (e.g. a Spanish lesson inside an English UI, or an English essay after switching back from Spanish).
+// (e.g. a Spanish lesson inside an English UI, or an English essay after switching back from Spanish,
+// or switching languages sentence-by-sentence inside a bilingual conversation).
 export function detectTextLang(text: string, fallback = "en"): string {
   const baseFallback = (fallback || "en").toLowerCase().slice(0, 2) || "en";
   const s = (text || "").trim();
-  if (s.length < 18) return baseFallback;
+  if (s.length < 4) return baseFallback;
   if (/[\u3040-\u30ff]/.test(s)) return "ja";
   if (/[\uac00-\ud7af]/.test(s)) return "ko";
   if (/[\u4e00-\u9fff]/.test(s)) return "zh";
@@ -115,9 +116,11 @@ export function detectTextLang(text: string, fallback = "en"): string {
   if (/[\u0400-\u04ff]/.test(s)) return "ru";
   if (/[\u0370-\u03ff]/.test(s)) return "el";
   if (/[\u0900-\u097f]/.test(s)) return "hi";
+  if (/[¿¡ñ]/i.test(s) && s.length < 18) return "es";
+  if (s.length < 14) return baseFallback;
 
   const words = s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").match(/[a-z]{2,}/g) || [];
-  if (words.length < 5) return baseFallback;
+  if (words.length < 3) return baseFallback;
   const scores: Record<string, number> = { en: 0, es: 0, fr: 0, de: 0, pt: 0, it: 0 };
   for (const w of words.slice(0, 120)) {
     for (const code of Object.keys(LANG_STOPWORDS)) {
@@ -135,5 +138,6 @@ export function detectTextLang(text: string, fallback = "en"): string {
   for (const [code, sc] of Object.entries(scores)) {
     if (sc > bestScore) { bestScore = sc; best = code; }
   }
-  return bestScore >= 3 ? best : baseFallback;
+  const threshold = words.length < 6 ? 2 : 3;
+  return bestScore >= threshold ? best : baseFallback;
 }

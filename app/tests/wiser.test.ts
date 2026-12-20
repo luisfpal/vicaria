@@ -101,6 +101,10 @@ describe("tiers and cold start", () => {
     const t = highlightThought(C("1", { text: "x".repeat(900), note: "my note" }), "d", NOW);
     expect(t.text.length).toBeLessThanOrEqual(400); expect(t.act).toBe("my note"); expect(t.from).toBe("Book 1"); expect(t.id).toBe("h-1");
   });
+  it("parseThought strips accidental markdown headings, bold, and follow-up markers", () => {
+    const p = parseThought('{"text":"## Reminder\\nFocus on **what is up to you** today.\\nFOLLOWUPS: A | B","uses":[1]}');
+    expect(p).toEqual({ text: "Reminder Focus on what is up to you today.", uses: [1] });
+  });
 });
 
 describe("caps", () => {

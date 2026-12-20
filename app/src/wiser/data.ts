@@ -7,8 +7,8 @@ import { newer } from "../core/ops";
 import { cleanTags } from "../core/tags";
 
 export type ThoughtSrc = "ai" | "mine" | "ideas" | "bundled";
-export type NuggetKind = "book" | "article" | "note" | "video";
-export interface Thought { id: string; text: string; act?: string; by?: string; from?: string; book?: string; domain?: string; tags?: string[]; kind?: NuggetKind; src: ThoughtSrc; day: string; made: number; gone?: boolean }
+export type NuggetKind = "book" | "article" | "note" | "video" | "quote" | "image";
+export interface Thought { id: string; text: string; act?: string; by?: string; from?: string; book?: string; domain?: string; tags?: string[]; kind?: NuggetKind; img?: string; imgW?: number; imgH?: number; ocr?: "none" | "done"; src: ThoughtSrc; day: string; made: number; gone?: boolean }
 export interface Lesson { id: string; title: string; body: string; people: string[]; models: string[]; summary: string; topics: string[]; lang: string; src: "ai" | "bundled"; made: number; fav?: boolean; gone?: boolean }
 export const TONES = ["plain", "warm", "blunt"] as const;
 export const LENGTHS = ["short", "medium", "long"] as const;
@@ -23,17 +23,21 @@ const str = (x: unknown, max: number) => typeof x === "string" ? x.slice(0, max)
 const strs = (x: unknown, n: number, max: number) => Array.isArray(x) ? x.filter((s): s is string => typeof s === "string" && !!s.trim()).map(s => s.trim().slice(0, max)).slice(0, n) : [];
 const num = (x: unknown, d: number) => typeof x === "number" && Number.isFinite(x) ? x : d;
 const SRC_T = ["ai", "mine", "ideas", "bundled"];
-const KIND_T = ["book", "article", "note", "video"];
+const KIND_T = ["book", "article", "note", "video", "quote", "image"];
 
 export function cleanThought(v: Record<string, unknown>, t = 0): Thought | null {
-  const id = str(v.id, 80), text = str(v.text, 1200);
-  if (!id || !text) return null;
+  const id = str(v.id, 80), text = str(v.text, 8000), img = str(v.img, 80).trim();
+  if (!id || (!text && !img)) return null;
   // tags (up to 8) replace the single domain; domain stays the first tag so an older device still reads it
   const tags = cleanTags(v.tags && Array.isArray(v.tags) ? v.tags : str(v.domain, 64).trim() ? [str(v.domain, 64)] : []);
   const domain = (tags[0] ?? str(v.domain, 40)).slice(0, 40).trim();
   const book = str(v.book, 32).trim();
+  const imgW = typeof v.imgW === "number" && Number.isFinite(v.imgW) && v.imgW > 0 ? Math.round(v.imgW) : 0;
+  const imgH = typeof v.imgH === "number" && Number.isFinite(v.imgH) && v.imgH > 0 ? Math.round(v.imgH) : 0;
+  const ocr = v.ocr === "done" || v.ocr === "none" ? v.ocr : undefined;
   return { id, text, ...(v.act ? { act: str(v.act, 400) } : {}), ...(v.by ? { by: str(v.by, 120) } : {}), ...(v.from ? { from: str(v.from, 300) } : {}),
     ...(book ? { book } : {}), ...(domain ? { domain } : {}), ...(tags.length ? { tags } : {}), ...(KIND_T.includes(v.kind as string) ? { kind: v.kind as NuggetKind } : {}),
+    ...(img ? { img } : {}), ...(img && imgW ? { imgW } : {}), ...(img && imgH ? { imgH } : {}), ...(ocr ? { ocr } : {}),
     src: SRC_T.includes(v.src as string) ? v.src as ThoughtSrc : "mine", day: str(v.day, 10), made: num(v.made, t), ...(v.gone === true ? { gone: true } : {}) };
 }
 export function cleanLesson(v: Record<string, unknown>, t = 0): Lesson | null {
@@ -51,7 +55,7 @@ export function cleanPrefs(v: Record<string, unknown>): Prefs {
     return true;
   });
   return { people, outside: v.outside !== false, tone: TONES.includes(v.tone as Tone) ? v.tone as Tone : "plain",
-    length: LENGTHS.includes(v.length as Length) ? v.length as Length : "medium", topics: strs(v.topics, 20, 60), template: str(v.template, 4000) };
+    length: LENGTHS.includes(v.length as Length) ? v.length as Length : "medium", topics: strs(v.topics, 500, 60), template: str(v.template, 4000) };
 }
 
 // the newest op of each record id

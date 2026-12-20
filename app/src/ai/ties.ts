@@ -4,6 +4,8 @@
 // and models that exist, at most two models a passage, a short reason.
 import { activeRoute, stream, type Part, type Route } from "./providers";
 import { allDisciplines, allModels, modelInfo, splitKey, tieKey, type Lang, type Passage, type Ties } from "../core/tree";
+import { passages as readBookPassages } from "../core/read";
+import { analyzeSource, inferSubject } from "../core/subjects";
 
 export const BATCH = 30, MAX_PASSAGES = 90;
 export function tiesPrompt(ps: Passage[], lang: Lang): { system: string; user: string } {
@@ -171,6 +173,12 @@ export async function proposeNewModels(
   return parseProposedModels(res.text, new Set(ps.map(p => p.id)), lang);
 }
 
+const SPOKEN_VOICE_RULES = [
+  "THIS IS A LIVE SPOKEN CONVERSATION. Your reply is read aloud immediately to someone listening, not reading.",
+  "Answer in 3 to 4 crisp, natural spoken sentences (about 75 words): lead with the core synthesis, weave in 1 or 2 specific books, authors, or mental models from their library naturally by name, and leave room for them to follow up.",
+  "No markdown, no headings, no bullet lists, no diagrams, no brackets, and NO FOLLOWUPS line. Speak warmly like a sharp thinking partner.",
+].join(" ");
+
 // ---- Deep explanation & Q&A for any mental model, grounded in the reader's own library ----
 export async function askAboutModel(
   route: Route,
@@ -183,6 +191,7 @@ export async function askAboutModel(
   lang: Lang,
   onDelta?: (chunk: string) => void,
   signal?: AbortSignal,
+  opts?: { skill?: { name: string; prompt: string } | null; spoken?: boolean },
 ): Promise<string> {
   const ctxLines: string[] = [
     `Mental model: ${model.name} (${model.discipline})`,
@@ -197,18 +206,298 @@ export async function askAboutModel(
     ctxLines.push("Books/articles in the reader's library (connect to relevant ones if genuinely applicable):");
     ctxLines.push(libraryBooks.slice(0, 20).map(b => `${b.title}${b.author ? ` (${b.author})` : ""}`).join("; "));
   }
+  const fallbackLang = lang === "es" ? "Spanish" : "English";
   const system = [
-    "You are a sharp, concise thinking partner helping a reader deeply understand and apply a mental model.",
-    `Answer in ${lang === "es" ? "Spanish" : "English"}. Use plain, clear prose with concrete examples and practical limits. No em dashes.`,
-    "Ground your answer in the reader's tied passages and library books whenever relevant, and clearly distinguish examples from the reader's library vs. general examples.",
+    "You are a sharp, clear thinking partner helping a reader deeply understand and apply a mental model.",
+    `Reply in the language of the reader's latest message (default to ${fallbackLang} if unclear). If the reader switches between English and Spanish, match them naturally. Never use em dashes.`,
+    opts?.skill ? `Active lens / custom skill ("${opts.skill.name}"): ${opts.skill.prompt}` : "",
+    opts?.spoken
+      ? SPOKEN_VOICE_RULES
+      : [
+          "Write crisp, structured markdown (short ## headings, **bold** key terms, concise lists where helpful, and plain connected prose). Do not repeat the model's name as a giant # heading at the top; dive straight into the insight.",
+          "Ground your answer in the reader's tied passages and library books whenever relevant, citing exact book/article titles in brackets like [Meditations], and clearly distinguish examples from the reader's library vs. general examples.",
+          "Use LaTeX ($...$ or $$...$$) if math clarifies the idea, and optionally a ```diagram JSON block only when visual geometry teaches more than prose.",
+          "At the very end, on its own line, add \"FOLLOWUPS:\" followed by 3 short, specific follow-up questions separated by \" | \" that deepen understanding or practical application.",
+        ].join("\n\n"),
     ctxLines.filter(Boolean).join("\n"),
-  ].join("\n\n");
+  ].filter(Boolean).join("\n\n");
   const msgs: { role: "system" | "user" | "assistant"; content: string }[] = [
     { role: "system", content: system },
-    ...history.slice(-6),
+    ...history.slice(-12),
     { role: "user", content: question },
   ];
-  const res = await stream(route, key, msgs, { maxTokens: 900, onText: onDelta, signal });
+  const res = await stream(route, key, msgs, { maxTokens: opts?.spoken ? 260 : 4096, onText: onDelta, signal });
+  return res.text;
+}
+
+export interface LibraryBrainModel {
+  id: string;
+  name: string;
+  discipline: string;
+  line: string;
+  books: string[];
+}
+
+export interface LibraryBrainLink {
+  from: string;
+  to: string;
+  rel: string;
+  note?: string;
+}
+
+export interface LibraryBrainThought {
+  text: string;
+  from?: string;
+  by?: string;
+  tags?: string[];
+}
+
+export interface LibraryBrainBook {
+  id: string;
+  title: string;
+  author: string;
+  kind?: string;
+  tags?: string[];
+}
+
+export interface LibraryBrainContext {
+  books: LibraryBrainBook[];
+  passages: Passage[];
+  models: LibraryBrainModel[];
+  links?: LibraryBrainLink[];
+  thoughts?: LibraryBrainThought[];
+  mentors?: string[];
+  skill?: { name: string; prompt: string } | null;
+  spoken?: boolean;
+}
+
+function queryTerms(q: string): string[] {
+  return [...new Set(
+    q.toLowerCase()
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/[^\p{L}\p{N}\s]+/gu, " ")
+      .split(/\s+/)
+      .filter(w => w.length >= 3),
+  )];
+}
+
+function normHay(s: string): string {
+  return s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+}
+
+// Lazily retrieve top matching text excerpts directly from books/articles in IndexedDB so even
+// unhighlighted books, essays, and X posts contribute grounded evidence to the Library Brain.
+export async function retrieveLibraryExcerpts(
+  question: string,
+  books: LibraryBrainBook[],
+  maxBooks = 6,
+  maxExcerpts = 8,
+): Promise<{ bookId: string; title: string; author: string; text: string }[]> {
+  if (!books.length) return [];
+  const terms = queryTerms(question);
+  const rankedBooks = books
+    .map((b, idx) => {
+      const hay = normHay(`${b.title} ${b.author} ${(b.tags || []).join(" ")}`);
+      let score = 0;
+      for (const term of terms) if (hay.includes(term)) score += 4;
+      score += Math.max(0, 1 - idx * 0.02);
+      return { b, score };
+    })
+    .sort((a, b) => b.score - a.score)
+    .slice(0, maxBooks);
+
+  const candidates: { bookId: string; title: string; author: string; text: string; score: number }[] = [];
+  await Promise.all(
+    rankedBooks.map(async ({ b }) => {
+      try {
+        const ps = await readBookPassages(b.id);
+        if (!ps || !ps.length) return;
+        const scored = ps.map((p, pi) => {
+          const hay = normHay(`${p.chapter} ${p.text}`);
+          let score = 0;
+          for (const term of terms) if (hay.includes(term)) score += 3;
+          if (score === 0 && p.text.length >= 160 && pi < 24) score = 0.4 + Math.min(0.4, p.text.length / 1000);
+          return { p, score };
+        });
+        scored.sort((a, b) => b.score - a.score);
+        for (const item of scored.slice(0, 2)) {
+          if (item.score > 0 && item.p.text.trim().length >= 50) {
+            candidates.push({
+              bookId: b.id,
+              title: b.title,
+              author: b.author,
+              text: item.p.text.trim().slice(0, 340),
+              score: item.score,
+            });
+          }
+        }
+      } catch { /* ignore unreadable book cache */ }
+    }),
+  );
+  candidates.sort((a, b) => b.score - a.score);
+  return candidates.slice(0, maxExcerpts).map(({ bookId, title, author, text }) => ({ bookId, title, author, text }));
+}
+
+// Library Brain AI chat (100% local retrieval over the entire interconnected network of ideas):
+// combines books/essays/posts, highlights & notes, full-text excerpts from unhighlighted books,
+// active mental models, verified lattice links, saved Thoughts, and an optional active Skill lens.
+export async function askLibrary(
+  route: Route,
+  key: string,
+  ctx: LibraryBrainContext,
+  history: { role: "user" | "assistant"; content: string }[],
+  question: string,
+  lang: Lang,
+  onDelta?: (chunk: string) => void,
+  signal?: AbortSignal,
+): Promise<string> {
+  const terms = queryTerms(question);
+
+  // 1. Highlights & notes across books with diversity cap so multiple authors contribute
+  const scoredPassages = ctx.passages.map(p => {
+    const hay = normHay(`${p.title} ${p.text} ${p.note}`);
+    let score = p.note ? 1.5 : 0.5;
+    for (const term of terms) if (hay.includes(term)) score += 3.5;
+    return { p, score };
+  });
+  scoredPassages.sort((a, b) => b.score - a.score);
+  const pickedPassages: Passage[] = [];
+  const perBook = new Map<string, number>();
+  for (const { p } of scoredPassages) {
+    const cnt = perBook.get(p.book) ?? 0;
+    if (cnt >= 3 && pickedPassages.length < 18) continue;
+    perBook.set(p.book, cnt + 1);
+    pickedPassages.push(p);
+    if (pickedPassages.length >= 24) break;
+  }
+
+  // 2. Full-text excerpts from books/articles (crucial when highlights are sparse or question hits unhighlighted books)
+  const excerpts = await retrieveLibraryExcerpts(question, ctx.books, 6, pickedPassages.length < 6 ? 10 : 6);
+
+  // 3. Mental models ranked by relevance + tied book richness
+  const scoredModels = ctx.models
+    .map(m => {
+      const hay = normHay(`${m.name} ${m.discipline} ${m.line} ${m.books.join(" ")}`);
+      let score = m.books.length > 0 ? 2 + Math.min(3, m.books.length * 0.5) : 0.2;
+      for (const term of terms) if (hay.includes(term)) score += 4;
+      return { m, score };
+    })
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 30)
+    .map(x => x.m);
+
+  // 4. Verified / active lattice links
+  const pickedLinks = (ctx.links ?? [])
+    .map(l => {
+      const hay = normHay(`${l.from} ${l.to} ${l.rel} ${l.note || ""}`);
+      let score = 1;
+      for (const term of terms) if (hay.includes(term)) score += 3;
+      return { l, score };
+    })
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 14)
+    .map(x => x.l);
+
+  // 5. Saved Thoughts & Personal Clips from Wiser / Places
+  const pickedThoughts = (ctx.thoughts ?? [])
+    .map(th => {
+      const hay = normHay(`${th.text} ${th.from || ""} ${th.by || ""} ${(th.tags || []).join(" ")}`);
+      let score = 0.5;
+      for (const term of terms) if (hay.includes(term)) score += 3.5;
+      return { th, score };
+    })
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 18)
+    .map(x => x.th);
+
+  // Rank library catalog by query relevance so large libraries (100+ items) never lose relevant works
+  const rankedCatalog = [...ctx.books]
+    .map((b, idx) => {
+      const hay = normHay(`${b.title} ${b.author} ${(b.tags || []).join(" ")}`);
+      let score = Math.max(0, 1 - idx * 0.005);
+      for (const term of terms) if (hay.includes(term)) score += 5;
+      return { b, score };
+    })
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 120)
+    .map(x => x.b);
+
+  const ctxLines: string[] = [];
+  if (rankedCatalog.length) {
+    ctxLines.push(`Reader's entire reading library (${ctx.books.length} books, articles, videos, and posts):`);
+    ctxLines.push(rankedCatalog.map(b => {
+      const a = analyzeSource({ title: b.title, author: b.author, kind: b.kind });
+      if (a.focus === "subject-first" && a.subjects.length) {
+        const who = a.subjects.join(" & ");
+        return a.creatorPerson ? `${b.title} (about ${who}; written/curated by ${a.creatorPerson})` : `${b.title} (about ${who})`;
+      }
+      if (a.focus === "ideas-only") {
+        return `${b.title} (ideas-focused ${b.kind || "item"})`;
+      }
+      const subj = inferSubject(b.title, b.author);
+      if (subj && b.author) return `${b.title} (by ${b.author}, about ${subj})`;
+      return `${b.title}${b.author ? ` (${b.author})` : ""}`;
+    }).join("; "));
+  }
+  if (ctx.mentors && ctx.mentors.length) {
+    ctxLines.push(`People the reader wants to learn from (mentors from Thoughts & lessons): ${ctx.mentors.slice(0, 150).join(", ")}`);
+  }
+  if (scoredModels.length) {
+    ctxLines.push("Interconnected mental models in the reader's lattice:");
+    for (const m of scoredModels) {
+      const linked = m.books.length ? ` (tied to: ${m.books.slice(0, 4).join(", ")})` : "";
+      ctxLines.push(`- ${m.name} (${m.discipline}): ${m.line}${linked}`);
+    }
+  }
+  if (pickedLinks.length) {
+    ctxLines.push("Connections in the reader's knowledge graph:");
+    for (const l of pickedLinks) {
+      ctxLines.push(`- ${l.from} [${l.rel}] ${l.to}${l.note ? `: ${l.note.slice(0, 140)}` : ""}`);
+    }
+  }
+  if (pickedPassages.length) {
+    ctxLines.push("Relevant highlights & notes from the reader's library:");
+    for (const p of pickedPassages) {
+      ctxLines.push(`- [${p.title}]: "${p.text.slice(0, 320)}"${p.note ? ` (Note: ${p.note.slice(0, 160)})` : ""}`);
+    }
+  }
+  if (excerpts.length) {
+    ctxLines.push("Direct excerpts from books and articles in the reader's library:");
+    for (const ex of excerpts) {
+      ctxLines.push(`- [${ex.title}${ex.author ? ` by ${ex.author}` : ""}]: "${ex.text}"`);
+    }
+  }
+  if (pickedThoughts.length) {
+    ctxLines.push("Reader's saved Clips, phrases, and reflections:");
+    for (const th of pickedThoughts) {
+      const attr = [th.by, th.from].filter(Boolean).join(", ");
+      ctxLines.push(`- "${th.text.slice(0, 360)}"${attr ? ` (${attr})` : ""}`);
+    }
+  }
+
+  const fallbackLang = lang === "es" ? "Spanish" : "English";
+  const system = [
+    "You are the thinking voice of the reader's entire reading library, lattice of mental models, and chosen mentors. Synthesize ideas across their books, essays, YouTube videos, posts, highlights, saved thoughts, mental models, and the people they want to learn from as one coherent mind, putting thinkers and disciplines into dialogue.",
+    "Distinguish the thinker/subject from the biographer, compiler, or YouTube channel uploader: for example, a biography of Steve Jobs by Walter Isaacson is about Steve Jobs, an Almanack of Naval Ravikant is about Naval Ravikant, and a video about Schopenhauer is about Arthur Schopenhauer. Credit and voice the actual thinker, not the compiler or channel.",
+    `Reply in the language of the reader's latest message (default to ${fallbackLang} if unclear). If the reader speaks or writes in Spanish, reply in natural neutral Spanish; if in English, reply in crisp English. Never use em dashes.`,
+    ctx.skill ? `Active lens / custom skill ("${ctx.skill.name}"): ${ctx.skill.prompt}` : "",
+    ctx.spoken
+      ? SPOKEN_VOICE_RULES
+      : [
+          "Write crisp, structured markdown (short ## headings, **bold** key terms, concise lists where helpful, and plain connected prose). Use LaTeX ($...$ or $$...$$) when math clarifies, or a ```diagram JSON block when a visual map beats prose.",
+          "Cite exact book, article, or video titles from the library in brackets like [Meditations] whenever drawing from them. When bringing in insights from the reader's chosen mentors who do not yet have a saved book in the library, label those clearly as mentor perspective rather than a library citation.",
+          "At the very end, on its own line, add \"FOLLOWUPS:\" followed by 3 short, specific follow-up questions separated by \" | \".",
+        ].join("\n\n"),
+    ctxLines.filter(Boolean).join("\n\n"),
+  ].filter(Boolean).join("\n\n");
+
+  const msgs: { role: "system" | "user" | "assistant"; content: string }[] = [
+    { role: "system", content: system },
+    ...history.slice(-12),
+    { role: "user", content: question },
+  ];
+  const res = await stream(route, key, msgs, { maxTokens: ctx.spoken ? 260 : 4096, onText: onDelta, signal });
   return res.text;
 }
 
@@ -269,4 +558,124 @@ export async function transcribeSlides(
     }
   }
   return out;
+}
+
+export interface ClipAnalysis {
+  text: string;
+  by?: string;
+  tags: string[];
+}
+
+export function parseClipAnalyses(raw: string, expected: number): ClipAnalysis[] {
+  const m = raw.match(/\{[\s\S]*\}/);
+  if (!m) return [];
+  try {
+    const j = JSON.parse(m[0]) as { items?: unknown[]; slides?: unknown[] };
+    const arr = Array.isArray(j.items) ? j.items : Array.isArray(j.slides) ? j.slides : [];
+    return arr.slice(0, expected).map(entry => {
+      if (typeof entry === "string") {
+        return { text: entry.replace(/\s+/g, " ").trim().slice(0, 1200), tags: [] };
+      }
+      if (!entry || typeof entry !== "object") return { text: "", tags: [] };
+      const o = entry as Record<string, unknown>;
+      const text = String(o.text ?? "").replace(/\s+/g, " ").trim().slice(0, 1200);
+      const by = typeof o.by === "string" ? o.by.replace(/\s+/g, " ").trim().slice(0, 120) : "";
+      const tags = Array.isArray(o.tags)
+        ? o.tags.filter((x): x is string => typeof x === "string").map(x => x.trim().toLowerCase().replace(/^#+/, "").slice(0, 32)).filter(Boolean).slice(0, 4)
+        : [];
+      return { text, ...(by ? { by } : {}), tags };
+    });
+  } catch {
+    return [];
+  }
+}
+
+// Vision AI extraction + auto-tagging + author detection for saved gallery images in one pass.
+export async function analyzeClipImages(
+  imgs: { mime: string; bytes: Uint8Array }[],
+  existingTags: string[],
+  lang: Lang = "en",
+  signal?: AbortSignal,
+): Promise<ClipAnalysis[]> {
+  if (!imgs.length) return [];
+  const r = activeRoute();
+  if (!r || !r.route.vision) return [];
+  const out: ClipAnalysis[] = imgs.map(() => ({ text: "", tags: [] }));
+  const vocabHint = existingTags.slice(0, 30).join(", ");
+  const BATCH_IMGS = 4;
+  for (let i = 0; i < imgs.length; i += BATCH_IMGS) {
+    if (signal?.aborted) break;
+    const slice = imgs.slice(i, i + BATCH_IMGS);
+    const parts: Part[] = [
+      {
+        type: "text",
+        text: [
+          `Analyze these ${slice.length} saved gallery images (quotes, book pages, screenshots, diagrams, or posts) in exact order.`,
+          "For each image return:",
+          '- "text": clean transcription of readable text or concise explanation of the visual idea/diagram (original language, default ' + (lang === "es" ? "Spanish" : "English") + "). Plain prose, no markdown, no em dashes.",
+          '- "by": author or speaker name ONLY if clearly shown or famous for the exact quote (else omit or empty string).',
+          '- "tags": 1 to 3 short lowercase topic tags (1-2 words each, e.g. "strategy", "stoicism", "compounding", "design") so similar ideas group together.',
+          vocabHint ? `Prefer reusing these existing tags whenever they fit: ${vocabHint}` : "",
+          'Return ONLY JSON: {"items":[{"text":"...","by":"","tags":["tag1","tag2"]}]}',
+        ].filter(Boolean).join("\n"),
+      },
+      ...slice.map(im => ({ type: "image" as const, mime: im.mime || "image/jpeg", data: bytesToBase64(im.bytes) })),
+    ];
+    try {
+      const res = await stream(r.route, r.key, [{ role: "user", content: parts }], { maxTokens: 2000, json: true, signal });
+      const parsed = parseClipAnalyses(res.text, slice.length);
+      for (let k = 0; k < parsed.length; k++) out[i + k] = parsed[k];
+    } catch {
+      // Graceful fallback per batch
+    }
+  }
+  return out;
+}
+
+// Text-only AI auto-tagging for untagged phrases & captioned clips (works with DeepSeek & every text model).
+export async function autoTagTextClips(
+  clips: { id: string; text: string; by?: string }[],
+  existingTags: string[],
+  lang: Lang = "en",
+  signal?: AbortSignal,
+): Promise<Map<string, { tags: string[]; by?: string }>> {
+  const result = new Map<string, { tags: string[]; by?: string }>();
+  if (!clips.length) return result;
+  const r = activeRoute();
+  if (!r) return result;
+  const vocabHint = existingTags.slice(0, 40).join(", ");
+  const BATCH = 12;
+  for (let i = 0; i < clips.length; i += BATCH) {
+    if (signal?.aborted) break;
+    const slice = clips.slice(i, i + BATCH);
+    const sys = [
+      "You organize a reader's personal gallery of quotes, thoughts, and captions so similar ideas group together cleanly.",
+      "For each item, assign 1 to 3 concise lowercase topic tags (1-2 words each) in " + (lang === "es" ? "Spanish" : "English") + ".",
+      vocabHint ? `Reuse these existing tags whenever they fit closely so clusters stay cohesive: ${vocabHint}` : "",
+      "If an item has no author ('by') and the text is a famous quote with an unmistakable author, you may include 'by'; otherwise omit 'by'.",
+      'Return ONLY JSON: {"items":[{"id":"...","tags":["tag1","tag2"],"by":""}]}',
+    ].filter(Boolean).join("\n");
+    const user = JSON.stringify(slice.map(c => ({ id: c.id, text: c.text.slice(0, 420), ...(c.by ? { by: c.by } : {}) })));
+    try {
+      const res = await stream(r.route, r.key, [{ role: "system", content: sys }, { role: "user", content: user }], { maxTokens: 1200, json: true, signal });
+      const m = res.text.match(/\{[\s\S]*\}/);
+      if (!m) continue;
+      const j = JSON.parse(m[0]) as { items?: unknown[] };
+      if (!Array.isArray(j.items)) continue;
+      for (const raw of j.items) {
+        if (!raw || typeof raw !== "object") continue;
+        const o = raw as Record<string, unknown>;
+        const id = typeof o.id === "string" ? o.id : "";
+        if (!id) continue;
+        const tags = Array.isArray(o.tags)
+          ? o.tags.filter((x): x is string => typeof x === "string").map(x => x.trim().toLowerCase().replace(/^#+/, "").slice(0, 32)).filter(Boolean).slice(0, 4)
+          : [];
+        const by = typeof o.by === "string" ? o.by.replace(/\s+/g, " ").trim().slice(0, 120) : "";
+        if (tags.length || by) result.set(id, { tags, ...(by ? { by } : {}) });
+      }
+    } catch {
+      // Skip failed batch cleanly
+    }
+  }
+  return result;
 }

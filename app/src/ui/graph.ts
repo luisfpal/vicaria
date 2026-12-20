@@ -256,7 +256,7 @@ export async function drawLatticeGraph(parent: HTMLElement, data: LatticeData, o
         labelVisibility: { attribute: "forceLabel", then: "visible", else: "auto" },
       },
     },
-    settings: { labelDensity: compact ? 0.5 : 0.75, labelGridCellSize: compact ? 130 : 100, labelRenderedSizeThreshold: compact ? 4 : 5, hideEdgesOnMove: true, minCameraRatio: 0.12, maxCameraRatio: 4.5, enableEdgeEvents: false, enableCameraRotation: true, enableCameraMouseRotation: true, labelPixelSnapping: true },
+    settings: { labelDensity: compact ? 0.32 : 0.45, labelGridCellSize: compact ? 150 : 135, labelRenderedSizeThreshold: compact ? 5.2 : 5.5, hideEdgesOnMove: true, minCameraRatio: 0.12, maxCameraRatio: 4.5, enableEdgeEvents: false, enableCameraRotation: true, enableCameraMouseRotation: true, labelPixelSnapping: true },
   });
   guardTinyBBox(sigma, g);
   const cam = sigma.getCamera();

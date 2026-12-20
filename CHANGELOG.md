@@ -2,6 +2,34 @@
 
 Notable changes for readers and contributors. Newest first. Versions follow `app/package.json`.
 
+## 1.1.0 (2026-12-20)
+
+- **Personal Clips and 1,000+ photo gallery.** Under Places > Clips, save standalone phrases, quotes, notes, and
+  screenshots or photos without cluttering your Library. Import hundreds of images at once from your gallery, paste
+  screenshots directly, drag and drop onto the app, or share images from Android's share sheet. Images are compressed
+  and deduplicated locally, rendered through a viewport-aware thumbnail cache, grouped by similarity, optionally
+  transcribed and auto-tagged with AI, and exportable as individual images or ZIP archives.
+- **Unified Daily Review, Clips Revisit, and Apply.** One synced spaced-repetition queue now resurfaces highlights,
+  saved phrases, gallery photos, and mental models in calm five-card sessions with date-seeded variety, kind
+  interleaving, and per-session photo limits. Cards open directly (with an opt-in Recall toggle), support Again / Keep
+  / Done (with Undo) and a non-penalizing Later snooze, and add a collapsed one-tap Apply field for If/Then behavior
+  commitments. Accessible from the Library daily card, Wiser > Today, and Places > Clips > Revisit.
+- **Ask across your whole library.** Ideas now includes a multi-thread Library Brain chat that draws across all your
+  books, articles, highlights, clips, and mental models, supports Saved prompts, connects to natural voice conversation
+  and full-book audio podcasts, and lets you switch thinkers or lenses per thread.
+- **Distraction-free YouTube video learning and spoken AI summaries.** Save YouTube talks to watch cleanly inside
+  Vicaria with background audio playback, searchable and highlightable transcripts, and timestamped AI Q&A. Tap Listen
+  on any AI summary or answer (in YouTube talks, books, Chapter Cards, Library Brain, Model Studio, or Wiser lesson
+  chats) to hear it aloud with pause/resume, speed controls, progress, clean timestamp stripping, and background
+  lock-screen playback.
+- **Windows builds, Gemini voices, and OpenRouter sign-in.** Release tags now build a signed Windows installer
+  (`Vicaria-Windows.exe`) alongside Mac, Linux, Android, and experimental iOS. Settings adds optional Gemini natural
+  voices, one-tap OpenRouter OAuth sign-in, and unlimited custom photo backgrounds with automatic WCAG contrast
+  protection.
+- **Visual and reading polish.** Tightened copy across Wiser, Clips, and Settings; fixed Saved prompts layout,
+  Appearance photo swatch alignment, and Thoughts & lessons persistence; expanded the thinker engine and improved
+  sentence-level narration flow.
+
 ## 1.0.5 (2026-12-15)
 
 - **Unlimited People in Settings with cleaner UI.** Removed the 40-person cap in Settings > Thoughts and lessons, added

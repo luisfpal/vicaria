@@ -10,6 +10,7 @@ const PLATFORM = [
   [/^Vicaria_.+_(x64|x86_64)\.app\.tar\.gz$/, "darwin-x86_64"],
   [/^Vicaria_.+_(amd64|x86_64)\.AppImage$/, "linux-x86_64"],
   [/^Vicaria_.+_aarch64\.AppImage$/, "linux-aarch64"],
+  [/^Vicaria_.+_(x64|x86_64)-setup\.exe$/, "windows-x86_64"],
 ];
 
 export function buildLatest({ version, notes = "", base, files, date = new Date() }) {

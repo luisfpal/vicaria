@@ -4,17 +4,19 @@
 // low-latency VAD recording for real-time voice conversations with a book.
 import { encodeWav } from "../core/wav";
 import { rankVoices, detectTextLang, speechLang } from "../core/speech";
-import { isNativeTts, initNativeTts, nativeTtsProgress, speakNativeTts, getStudioVoice, supportsNativeLang } from "../models/native-tts";
+import { normalizeForSpeech } from "../core/tts-normalize";
+import { isNativeTts, initNativeTts, nativeTtsProgress, speakNativeTts, getStudioVoice, STUDIO_VOICES, supportsNativeLang } from "../models/native-tts";
+import { activeCloudProvider, shouldUseCloudTts, synthesizeActiveCloudTts, getCloudVoice, getGeminiVoice, CLOUD_VOICES, GEMINI_VOICES, getVoiceEngine } from "./cloud-tts";
 
 interface NativeMediaBridge { update(title: string, chapter: string, playing: boolean): void; stop(): void }
 const androidMedia = (): NativeMediaBridge | undefined =>
   typeof window !== "undefined" ? (window as unknown as { VicariaMedia?: NativeMediaBridge }).VicariaMedia : undefined;
 
-// Shared background-audio session helper used by Lessons, Summaries, and Book Podcasts so Android
+// Shared background-audio session helper used by YouTube, Lessons, Summaries, and Book Podcasts so Android
 // MediaPlaybackService + browser MediaSession keep audio alive when switching apps or locking screen.
 export function updateBackgroundMedia(
-  meta: { title: string; subtitle: string; playing: boolean } | null,
-  handlers?: { onPlay?: () => void; onPause?: () => void; onStop?: () => void },
+  meta: { title: string; subtitle: string; playing: boolean; artwork?: string } | null,
+  handlers?: { onPlay?: () => void; onPause?: () => void; onStop?: () => void; onBack?: () => void; onFwd?: () => void },
 ): void {
   const bridge = androidMedia();
   if (!meta) {
@@ -30,35 +32,48 @@ export function updateBackgroundMedia(
       if (cmd === "pause") handlers.onPause?.();
       else if (cmd === "play") handlers.onPlay?.();
       else if (cmd === "toggle") (meta.playing ? handlers.onPause : handlers.onPlay)?.();
+      else if (cmd === "back") handlers.onBack?.();
+      else if (cmd === "fwd" || cmd === "forward") handlers.onFwd?.();
       else if (cmd === "stop") handlers.onStop?.();
     };
   }
   if (typeof navigator !== "undefined" && "mediaSession" in navigator) {
     try {
-      navigator.mediaSession.metadata = new MediaMetadata({ title: meta.title, artist: meta.subtitle || "Vicaria" });
+      navigator.mediaSession.metadata = new MediaMetadata({
+        title: meta.title,
+        artist: meta.subtitle || "Vicaria",
+        ...(meta.artwork ? { artwork: [{ src: meta.artwork }] } : {}),
+      });
       navigator.mediaSession.playbackState = meta.playing ? "playing" : "paused";
       if (handlers?.onPlay) navigator.mediaSession.setActionHandler("play", handlers.onPlay);
       if (handlers?.onPause) navigator.mediaSession.setActionHandler("pause", handlers.onPause);
       if (handlers?.onStop) navigator.mediaSession.setActionHandler("stop", handlers.onStop);
+      if (handlers?.onBack) navigator.mediaSession.setActionHandler("seekbackward", handlers.onBack);
+      if (handlers?.onFwd) navigator.mediaSession.setActionHandler("seekforward", handlers.onFwd);
     } catch { /* ignore */ }
   }
 }
 
 // Convert markdown / LaTeX / diagram answers into clean spoken prose.
-export function proseForSpeech(md: string): string {
-  return md
-    .replace(/```[\s\S]*?```/g, " ")              // drop fenced diagrams / code blocks
-    .replace(/\$\$[\s\S]*?\$\$/g, " ")            // drop display math blocks
-    .replace(/\$([^$\n]+)\$/g, "$1")              // keep inline math readable
-    .replace(/\[(\d+\.\d+)\]/g, "")               // drop passage citation tags like [12.4]
-    .replace(/!\[[^\]]*\]\([^)]*\)/g, "")         // drop images
-    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")      // markdown links -> label
-    .replace(/^#{1,6}\s+/gm, "")                  // headings
-    .replace(/^\s*[-*+]\s+/gm, "")                // list bullets
-    .replace(/^\s*\d+\.\s+/gm, "")                // numbered list markers
-    .replace(/[*_`~>|]/g, "")                     // inline emphasis/code/quotes
+export function proseForSpeech(md: string, lang?: string): string {
+  const stripped = md
+    .replace(/\n?\s*FOLLOW[_ ]?UPS\s*:[\s\S]*$/i, "") // never read follow-up suggestion prompts aloud
+    .replace(/```[\s\S]*?```/g, " ")                 // drop fenced diagrams / code blocks
+    .replace(/\$\$[\s\S]*?\$\$/g, " ")               // drop display math blocks
+    .replace(/\$([^$\n]+)\$/g, "$1")                 // keep inline math readable
+    .replace(/\[\s*\d+\.\d+(?:\s*,\s*\d+\.\d+)*\s*\]/g, "") // drop passage citation tags like [12.4]
+    .replace(/\[\s*\d{1,2}:\d{2}(?::\d{2})?(?:\s*[-–]\s*\d{1,2}:\d{2}(?::\d{2})?)?\s*\]/g, "") // drop video timestamp citations like [12:34] or [1:02:15]
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, "")            // drop images
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")         // markdown links -> label
+    .replace(/\[([^\]\n]{2,80})\]/g, "$1")           // inline book citations [Meditations] -> Meditations
+    .replace(/^#{1,6}\s+/gm, "")                     // headings
+    .replace(/^\s*[-*+]\s+/gm, "")                   // list bullets
+    .replace(/^\s*\d+\.\s+/gm, "")                   // numbered list markers
+    .replace(/[*_`~>|]/g, "")                        // inline emphasis/code/quotes
     .replace(/\s+/g, " ")
     .trim();
+  if (!stripped) return "";
+  return lang ? normalizeForSpeech(stripped, lang) : stripped;
 }
 
 export interface SpeechSegment {
@@ -66,9 +81,42 @@ export interface SpeechSegment {
   pauseAfterMs: number;
 }
 
+// Common English & Spanish abbreviations whose trailing period must NOT end a spoken sentence.
+const ABBR_RE = /(?:^|\s)(?:mr|mrs|ms|dr|prof|sr|sra|srta|jr|st|vs|etc|approx|aprox|fig|vol|no|ch|cap|ed|cf|ud|uds|p|pp|e\.g|i\.e|u\.s|u\.k|a\.m|p\.m|p\.ej|[a-z])\.$/i;
+const LIST_NUM_RE = /(?:^|\n)\s*\d+\.$/;
+
+function isFalsePeriod(before: string, after: string): boolean {
+  const trimmed = before.trimEnd();
+  if (ABBR_RE.test(trimmed)) return true;
+  if (LIST_NUM_RE.test(trimmed)) return true;
+  // Decimal numbers like 3.14 or 1.5
+  if (/\d\.$/.test(trimmed) && /^\d/.test(after)) return true;
+  return false;
+}
+
+function splitSentencesSafe(prose: string): string[] {
+  const out: string[] = [];
+  let start = 0;
+  const re = /([.!?…]["”’)]?)(?:\s+|$)/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(prose)) !== null) {
+    const end = m.index + m[1].length;
+    const before = prose.slice(start, end);
+    const after = prose.slice(m.index + m[0].length);
+    if (m[1].startsWith(".") && isFalsePeriod(before, after)) continue;
+    const chunk = before.trim();
+    if (chunk.length >= 2) out.push(chunk);
+    start = m.index + m[0].length;
+  }
+  const tail = prose.slice(start).trim();
+  if (tail.length >= 2) out.push(tail);
+  return out.length ? out : prose.trim() ? [prose.trim()] : [];
+}
+
 // Split markdown into natural spoken segments preserving pauses after headings, paragraphs, and sentences.
 export function segmentsForSpeech(md: string): SpeechSegment[] {
   const cleaned = md
+    .replace(/\n?\s*FOLLOW[_ ]?UPS\s*:[\s\S]*$/i, "")
     .replace(/```[\s\S]*?```/g, "\n\n")
     .replace(/\$\$[\s\S]*?\$\$/g, "\n\n")
     .replace(/\r\n/g, "\n");
@@ -78,7 +126,7 @@ export function segmentsForSpeech(md: string): SpeechSegment[] {
     const isHeading = /^#{1,6}\s+/.test(raw) || (/^\*\*[^*]{2,80}\*\*[:.]?$/.test(raw));
     const prose = proseForSpeech(raw);
     if (!prose) continue;
-    const sents = prose.match(/[^.!?…]+(?:[.!?…]+["”’)]*|$)/g)?.map(s => s.trim()).filter(s => s.length >= 2) || [prose];
+    const sents = splitSentencesSafe(prose);
     sents.forEach((s, idx) => {
       const isLastInBlock = idx === sents.length - 1;
       const pauseAfterMs = isHeading ? 480 : isLastInBlock ? 340 : 140;
@@ -89,16 +137,32 @@ export function segmentsForSpeech(md: string): SpeechSegment[] {
   return out;
 }
 
-// Incremental sentence splitter for streaming LLM tokens.
-// Emits completed sentences as soon as punctuation arrives so TTS starts speaking within ~1s.
+// Incremental sentence/clause splitter for streaming LLM tokens (Pipecat/LiveKit pattern):
+// - Guards against false splits on abbreviations (Dr., e.g., U.S., 3.14, 1.)
+// - Cuts off immediately if a FOLLOWUPS: block begins streaming
+// - Releases the first coherent clause early (>= 48 chars at , ; :) to slash time-to-first-audio
 export class SentenceStream {
   private buf = "";
   private inFence = false;
+  private stopped = false;
+  private emitted = 0;
 
   push(delta: string): string[] {
+    if (this.stopped) return [];
     this.buf += delta;
     const out: string[] = [];
     for (;;) {
+      const fu = /(?:^|\n)\s*FOLLOW[_ ]?UPS\s*:/i.exec(this.buf);
+      if (fu) {
+        const before = proseForSpeech(this.buf.slice(0, fu.index));
+        for (const piece of splitSentencesSafe(before)) {
+          out.push(piece);
+          this.emitted++;
+        }
+        this.buf = "";
+        this.stopped = true;
+        break;
+      }
       const fenceIdx = this.buf.indexOf("```");
       if (this.inFence) {
         if (fenceIdx < 0) { this.buf = this.buf.slice(-2); break; }
@@ -111,24 +175,54 @@ export class SentenceStream {
         this.buf = this.buf.slice(fenceIdx + 3);
         this.inFence = true;
         const clean = proseForSpeech(before);
-        if (clean) out.push(clean);
+        if (clean.length >= 2) { out.push(clean); this.emitted++; }
         continue;
       }
-      const m = /([.!?…]["”’)]?(?:\s+|\n+)|\n\n)/.exec(this.buf);
-      if (!m || m.index < 0) break;
-      const cut = m.index + m[0].length;
-      const chunk = proseForSpeech(this.buf.slice(0, cut));
-      this.buf = this.buf.slice(cut);
-      if (chunk.length >= 2) out.push(chunk);
+
+      // Scan for a true sentence boundary (. ! ? … followed by whitespace, or paragraph break)
+      const re = /([.!?…]["”’)]?(?:\s+|\n+)|\n\n)/g;
+      let hitCut = -1;
+      let m: RegExpExecArray | null;
+      while ((m = re.exec(this.buf)) !== null) {
+        const cut = m.index + m[0].length;
+        const candidate = this.buf.slice(0, cut);
+        const after = this.buf.slice(cut);
+        if (m[0].startsWith(".") && isFalsePeriod(candidate.trimEnd(), after)) continue;
+        hitCut = cut;
+        break;
+      }
+      if (hitCut > 0) {
+        const chunk = proseForSpeech(this.buf.slice(0, hitCut));
+        this.buf = this.buf.slice(hitCut);
+        if (chunk.length >= 2) { out.push(chunk); this.emitted++; }
+        continue;
+      }
+
+      // Low-latency first-clause release: if opening sentence runs long, emit at first clean clause boundary >= 48 chars
+      if (this.emitted === 0 && this.buf.length >= 56) {
+        const clause = /[,;:]\s+/.exec(this.buf.slice(42));
+        if (clause && clause.index >= 0) {
+          const cut = 42 + clause.index + clause[0].length;
+          const chunk = proseForSpeech(this.buf.slice(0, cut));
+          if (chunk.length >= 36) {
+            this.buf = this.buf.slice(cut);
+            out.push(chunk);
+            this.emitted++;
+            continue;
+          }
+        }
+      }
+      break;
     }
     return out;
   }
 
   flush(): string[] {
-    if (this.inFence) { this.buf = ""; this.inFence = false; return []; }
+    if (this.stopped || this.inFence) { this.buf = ""; this.inFence = false; return []; }
     const clean = proseForSpeech(this.buf);
     this.buf = "";
-    return clean.length >= 2 ? [clean] : [];
+    if (clean.length >= 2) { this.emitted++; return [clean]; }
+    return [];
   }
 }
 
@@ -208,8 +302,27 @@ let activeUrl: string | null = null;
 let webAudioCtx: AudioContext | null = null;
 let webAudioSrc: AudioBufferSourceNode | null = null;
 const prefetchCache = new Map<number, Promise<{ pcm: Float32Array; sampleRate: number } | null>>();
+const cloudPrefetchCache = new Map<number, Promise<Blob | null>>();
+let streamAbort: AbortController | null = null;
 const subs = new Set<() => void>();
 const notify = () => { for (const s of subs) s(); };
+
+export function activeVoiceLabel(): string {
+  const cloud = activeCloudProvider();
+  if (cloud === "openai") {
+    const v = CLOUD_VOICES.find(x => x.id === getCloudVoice());
+    return v ? `${v.name} · AI` : "Marin · AI";
+  }
+  if (cloud === "gemini") {
+    const v = GEMINI_VOICES.find(x => x.id === getGeminiVoice());
+    return v ? `${v.name} · Gemini` : "Kore · Gemini";
+  }
+  if (getVoiceEngine() !== "device" && isNativeTts() && nativeTtsProgress().status === "done") {
+    const v = STUDIO_VOICES.find(x => x.id === getStudioVoice());
+    return v ? v.name : "Sol";
+  }
+  return "Voice";
+}
 
 export const isSpeaking = () => speaking && !paused;
 export const getSpeakState = (): SpeakPlaybackState => ({
@@ -249,6 +362,9 @@ export function stopSpeaking(): void {
   curSourceId = "";
   curError = "";
   prefetchCache.clear();
+  cloudPrefetchCache.clear();
+  streamAbort?.abort();
+  streamAbort = null;
   haltAudio();
   updateBackgroundMedia(null);
   notify();
@@ -258,6 +374,8 @@ export function pauseSpeaking(): void {
   if (!speaking || paused) return;
   activeToken++;
   paused = true;
+  streamAbort?.abort();
+  streamAbort = null;
   haltAudio();
   updateBackgroundMedia({ title: curTitle, subtitle: `${curIndex + 1} / ${Math.max(1, curSegments.length)}`, playing: false }, {
     onPlay: resumeSpeaking,
@@ -268,23 +386,59 @@ export function pauseSpeaking(): void {
 }
 
 async function ensureStudioReady(): Promise<boolean> {
-  if (!isNativeTts()) return false;
+  if (getVoiceEngine() === "device" || !isNativeTts()) return false;
   if (nativeTtsProgress().status === "idle") {
     await initNativeTts().catch(() => {});
   }
   return nativeTtsProgress().status === "done";
 }
 
+function spokenText(text: string, lang: string): string {
+  return normalizeForSpeech(text, lang || "en") || text;
+}
+
 function prefetchStudio(idx: number, lang: string): Promise<{ pcm: Float32Array; sampleRate: number } | null> {
   if (prefetchCache.has(idx)) return prefetchCache.get(idx)!;
   const seg = curSegments[idx];
   if (!seg) return Promise.resolve(null);
-  const baseLang = (lang || "en").toLowerCase().slice(0, 2);
-  const p = speakNativeTts(seg.text, baseLang, getRate(), getStudioVoice())
+  const segLang = detectTextLang(seg.text, lang || "en").toLowerCase().slice(0, 2);
+  const p = speakNativeTts(spokenText(seg.text, segLang), segLang, getRate(), getStudioVoice())
     .then(r => (r.pcm.length ? r : null))
     .catch(() => null);
   prefetchCache.set(idx, p);
   return p;
+}
+
+function prefetchCloud(idx: number, signal?: AbortSignal): Promise<Blob | null> {
+  if (cloudPrefetchCache.has(idx)) return cloudPrefetchCache.get(idx)!;
+  const seg = curSegments[idx];
+  if (!seg) return Promise.resolve(null);
+  const segLang = detectTextLang(seg.text, curLang || "en").toLowerCase().slice(0, 2);
+  const p = synthesizeActiveCloudTts(spokenText(seg.text, segLang), getRate(), signal).catch(() => null);
+  cloudPrefetchCache.set(idx, p);
+  return p;
+}
+
+async function playBlob(blob: Blob, myToken: number): Promise<boolean> {
+  if (myToken !== activeToken || !blob.size) return false;
+  return new Promise<boolean>(resolve => {
+    if (myToken !== activeToken) { resolve(true); return; }
+    if (!audioEl) {
+      audioEl = new Audio();
+      audioEl.preload = "auto";
+      audioEl.setAttribute("playsinline", "true");
+    }
+    const url = URL.createObjectURL(blob);
+    if (activeUrl) URL.revokeObjectURL(activeUrl);
+    activeUrl = url;
+    let settled = false;
+    const done = (ok: boolean) => { if (!settled) { settled = true; clearTimeout(timer); resolve(ok); } };
+    const timer = window.setTimeout(() => done(true), 45_000);
+    audioEl.src = url;
+    audioEl.onended = () => done(true);
+    audioEl.onerror = () => done(false);
+    audioEl.play().catch(() => done(false));
+  });
 }
 
 async function playPcm(pcm: Float32Array, sampleRate: number, myToken: number): Promise<void> {
@@ -328,9 +482,10 @@ async function playPcm(pcm: Float32Array, sampleRate: number, myToken: number): 
 }
 
 async function runSegmentsFrom(startIdx: number, lang: string, my: number): Promise<void> {
-  const studio = supportsNativeLang(lang) && await ensureStudioReady();
+  const cloud = shouldUseCloudTts();
+  const studio = !cloud && supportsNativeLang(lang) && await ensureStudioReady();
   if (my !== activeToken) return;
-  if (!studio && typeof speechSynthesis === "undefined") {
+  if (!cloud && !studio && typeof speechSynthesis === "undefined") {
     curError = "Download Studio Voices in Settings > On-Device Models to listen on this device.";
     speaking = false;
     paused = false;
@@ -338,6 +493,10 @@ async function runSegmentsFrom(startIdx: number, lang: string, my: number): Prom
     notify();
     return;
   }
+
+  streamAbort?.abort();
+  const ac = new AbortController();
+  streamAbort = ac;
 
   for (let i = startIdx; i < curSegments.length; i++) {
     if (my !== activeToken) return;
@@ -349,17 +508,27 @@ async function runSegmentsFrom(startIdx: number, lang: string, my: number): Prom
     });
     notify();
     const seg = curSegments[i];
-    if (studio) {
+    const segLang = detectTextLang(seg.text, lang);
+    if (cloud) {
+      const curP = prefetchCloud(i, ac.signal);
+      if (i + 1 < curSegments.length) void prefetchCloud(i + 1, ac.signal);
+      cloudPrefetchCache.delete(i - 1);
+      const blob = await curP;
+      if (my !== activeToken) return;
+      const ok = blob ? await playBlob(blob, my) : false;
+      if (!ok && my === activeToken) await playOneSentence(seg.text, segLang, my);
+    } else if (studio && supportsNativeLang(segLang)) {
       // Prefetch next 2 segments so transitions are smooth and never stall
-      const curP = prefetchStudio(i, lang);
+      const curP = prefetchStudio(i, segLang);
       if (i + 1 < curSegments.length) void prefetchStudio(i + 1, lang);
       if (i + 2 < curSegments.length) void prefetchStudio(i + 2, lang);
       prefetchCache.delete(i - 1);
       const res = await curP;
       if (my !== activeToken) return;
       if (res) await playPcm(res.pcm, res.sampleRate, my);
+      else await playOneSentence(seg.text, segLang, my);
     } else {
-      await playOneSentence(seg.text, lang, my);
+      await playOneSentence(seg.text, segLang, my);
     }
     if (my !== activeToken) return;
     if (seg.pauseAfterMs > 0 && i < curSegments.length - 1) {
@@ -372,6 +541,7 @@ async function runSegmentsFrom(startIdx: number, lang: string, my: number): Prom
     paused = false;
     curIndex = 0;
     prefetchCache.clear();
+    cloudPrefetchCache.clear();
     updateBackgroundMedia(null);
     notify();
   }
@@ -400,43 +570,33 @@ export function getSpeakRate(): number {
 export function setSpeakRate(rate: number): number {
   const clamped = Math.max(0.7, Math.min(2, Math.round(rate * 100) / 100));
   try { localStorage.setItem("vicaria.rate", String(clamped)); } catch { /* ignore */ }
+  notify();
   return clamped;
 }
 
 function getRate(): number { return getSpeakRate(); }
 
 function canUseStudio(lang: string): boolean {
-  return isNativeTts() && supportsNativeLang(lang) && nativeTtsProgress().status === "done";
+  return getVoiceEngine() !== "device" && isNativeTts() && supportsNativeLang(lang) && nativeTtsProgress().status === "done";
 }
 
 function playOneSentence(sentence: string, lang: string, myToken: number): Promise<void> {
   if (myToken !== activeToken || !sentence.trim()) return Promise.resolve();
-  const baseLang = (lang || "en").toLowerCase().slice(0, 2);
+  const baseLang = detectTextLang(sentence, lang || "en").toLowerCase().slice(0, 2);
+  const text = spokenText(sentence, baseLang);
+  if (!text) return Promise.resolve();
   if (canUseStudio(baseLang)) {
-    return speakNativeTts(sentence, baseLang, getRate(), getStudioVoice()).then(({ pcm, sampleRate }) => {
+    return speakNativeTts(text, baseLang, getRate(), getStudioVoice()).then(({ pcm, sampleRate }) => {
       if (myToken !== activeToken || !pcm.length) return;
-      return new Promise<void>(resolve => {
-        if (!audioEl) {
-          audioEl = new Audio();
-          audioEl.preload = "auto";
-          audioEl.setAttribute("playsinline", "true");
-        }
-        const url = URL.createObjectURL(encodeWav(pcm, sampleRate));
-        if (activeUrl) URL.revokeObjectURL(activeUrl);
-        activeUrl = url;
-        audioEl.src = url;
-        audioEl.onended = () => resolve();
-        audioEl.onerror = () => resolve();
-        audioEl.play().catch(() => resolve());
-      });
+      return playPcm(pcm, sampleRate, myToken);
     }).catch(() => {});
   }
   return new Promise<void>(resolve => {
     if (typeof speechSynthesis === "undefined" || myToken !== activeToken) { resolve(); return; }
-    const u = new SpeechSynthesisUtterance(sentence);
-    const v = rankVoices(speechSynthesis.getVoices(), lang || "en")[0];
+    const u = new SpeechSynthesisUtterance(text);
+    const v = rankVoices(speechSynthesis.getVoices(), baseLang || "en")[0];
     if (v) u.voice = v;
-    u.lang = v?.lang || speechLang(lang || "en");
+    u.lang = v?.lang || speechLang(baseLang || "en");
     u.rate = getRate();
     u.onend = () => resolve();
     u.onerror = () => resolve();
@@ -451,17 +611,31 @@ export interface SpeechQueue {
 }
 
 // Create a streaming speech queue: call pushDelta() on every LLM token and finish() at stream end.
+// Automatically detects English/Spanish per sentence and prefetches the next sentence for zero-gap flow.
 export function createSpeechStream(lang: string): SpeechQueue {
   stopSpeaking();
   const my = ++activeToken;
   speaking = true;
   notify();
+  const ac = new AbortController();
+  streamAbort = ac;
   const splitter = new SentenceStream();
-  const queue: string[] = [];
+  type QueueItem = { text: string; lang: string; cloud?: Promise<Blob | null>; studio?: Promise<{ pcm: Float32Array; sampleRate: number } | null> };
+  const queue: QueueItem[] = [];
   let running = false;
   let ended = false;
   let doneResolve: (() => void) | null = null;
   const donePromise = new Promise<void>(r => { doneResolve = r; });
+
+  const startPrefetch = (item: QueueItem) => {
+    const clean = spokenText(item.text, item.lang);
+    if (!clean) return;
+    if (shouldUseCloudTts()) {
+      if (!item.cloud) item.cloud = synthesizeActiveCloudTts(clean, getRate(), ac.signal).catch(() => null);
+    } else if (canUseStudio(item.lang)) {
+      if (!item.studio) item.studio = speakNativeTts(clean, item.lang, getRate(), getStudioVoice()).then(r => (r.pcm.length ? r : null)).catch(() => null);
+    }
+  };
 
   const pump = async () => {
     if (running) return;
@@ -469,7 +643,28 @@ export function createSpeechStream(lang: string): SpeechQueue {
     while (my === activeToken) {
       const next = queue.shift();
       if (next) {
-        await playOneSentence(next, lang, my);
+        startPrefetch(next);
+        if (queue[0]) startPrefetch(queue[0]);
+        if (next.cloud) {
+          const blob = await next.cloud;
+          if (my !== activeToken) break;
+          const ok = blob ? await playBlob(blob, my) : false;
+          if (!ok && my === activeToken) await playOneSentence(next.text, next.lang, my);
+        } else if (next.studio) {
+          const res = await next.studio;
+          if (my !== activeToken) break;
+          if (res) await playPcm(res.pcm, res.sampleRate, my);
+          else await playOneSentence(next.text, next.lang, my);
+        } else {
+          await playOneSentence(next.text, next.lang, my);
+        }
+        if (my !== activeToken) break;
+        // Subtle natural breath between spoken sentences; shorter after an opening clause comma
+        if (queue.length > 0 || !ended) {
+          const isSoft = /[,;:]$/.test(next.text.trim());
+          const breathMs = Math.round((isSoft ? 35 : 115) / Math.max(0.75, Math.min(1.5, getSpeakRate())));
+          await new Promise(r => setTimeout(r, breathMs));
+        }
         continue;
       }
       if (ended) break;
@@ -485,7 +680,12 @@ export function createSpeechStream(lang: string): SpeechQueue {
 
   const enqueue = (items: string[]) => {
     if (!items.length || my !== activeToken) return;
-    queue.push(...items);
+    for (const text of items) {
+      const segLang = detectTextLang(text, lang || "en").toLowerCase().slice(0, 2);
+      const item: QueueItem = { text, lang: segLang };
+      queue.push(item);
+      if (queue.length <= 2) startPrefetch(item);
+    }
     void pump();
   };
 
@@ -497,7 +697,7 @@ export function createSpeechStream(lang: string): SpeechQueue {
       if (!running) void pump();
       return donePromise;
     },
-    cancel() { if (my === activeToken) stopSpeaking(); ended = true; doneResolve?.(); },
+    cancel() { ac.abort(); if (my === activeToken) stopSpeaking(); ended = true; doneResolve?.(); },
   };
 }
 

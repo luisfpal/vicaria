@@ -2,8 +2,9 @@
 // Unlike AudioContext.createBufferSource(), an active <audio> element registers with iOS/iPadOS/Android
 // MediaSession and keeps reading aloud when the screen locks.
 
-export function encodeWavBytes(pcm: Float32Array, sampleRate: number): Uint8Array {
-  const n = pcm.length;
+export function encodeWavBytes(pcm: Float32Array, sampleRate: number, tailSilenceMs = 0): Uint8Array {
+  const pad = tailSilenceMs > 0 ? Math.min(sampleRate * 2, Math.round((sampleRate * tailSilenceMs) / 1000)) : 0;
+  const n = pcm.length + pad;
   const buf = new ArrayBuffer(44 + n * 2);
   const v = new DataView(buf);
   const writeStr = (off: number, s: string) => {
@@ -23,13 +24,13 @@ export function encodeWavBytes(pcm: Float32Array, sampleRate: number): Uint8Arra
   writeStr(36, "data");
   v.setUint32(40, n * 2, true);
   const out = new Int16Array(buf, 44, n);
-  for (let i = 0; i < n; i++) {
+  for (let i = 0; i < pcm.length; i++) {
     const s = pcm[i];
     out[i] = s <= -1 ? -32768 : s >= 1 ? 32767 : Math.round(s * 32767);
   }
   return new Uint8Array(buf);
 }
 
-export function encodeWav(pcm: Float32Array, sampleRate: number): Blob {
-  return new Blob([encodeWavBytes(pcm, sampleRate) as BlobPart], { type: "audio/wav" });
+export function encodeWav(pcm: Float32Array, sampleRate: number, tailSilenceMs = 0): Blob {
+  return new Blob([encodeWavBytes(pcm, sampleRate, tailSilenceMs) as BlobPart], { type: "audio/wav" });
 }

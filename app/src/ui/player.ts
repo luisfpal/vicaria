@@ -93,6 +93,8 @@ export function speechText(text: string): string {
     .replace(/https?:\/\/\S+/gi, " ")
     .replace(/[↗→←]/g, " ")
     .replace(NOTE_MARK, " ")
+    .replace(/\[\d{1,2}:\d{2}(?::\d{2})?\]/g, " ")
+    .replace(/\s*\|\s*/g, ", ")
     // a sentence glued to the last in the source ("pandering.The audience"): the voice gets the space
     .replace(/(\p{Ll}{2}[.!?])(\p{Lu}\p{Ll})/gu, "$1 $2"));
 }
@@ -326,15 +328,18 @@ if (typeof addEventListener !== "undefined") {
 
 // Android foreground MediaPlaybackService bridge
 const androidMedia = (): NativeMediaBridge | undefined => (window as unknown as { VicariaMedia?: NativeMediaBridge }).VicariaMedia;
-if (typeof window !== "undefined") {
+function bindListenMediaActions() {
+  if (typeof window === "undefined") return;
   (window as unknown as { __vicMediaAction?: (cmd: string) => void }).__vicMediaAction = (cmd: string) => {
     if (cmd === "pause") pause();
     else if (cmd === "play") resume();
+    else if (cmd === "toggle") toggle();
     else if (cmd === "back") skipSeconds(-10);
-    else if (cmd === "fwd") skipSeconds(15);
+    else if (cmd === "fwd" || cmd === "forward") skipSeconds(15);
     else if (cmd === "stop") stop();
   };
 }
+bindListenMediaActions();
 
 // A chunk's blob URL is revoked only once nothing plays from it. The chunk on the speaker keeps its URL until the
 // next chunk replaces it; a chunk whose URL is gone plays from its samples through WebAudio instead.
@@ -368,6 +373,15 @@ function show(u: Utt | undefined) {
   if (Date.now() - userScrolled > 4000 && (box.top < 70 || box.bottom > innerHeight - bar - 30)) scrollBy({ top: box.top - innerHeight * 0.35, behavior: "smooth" });
 }
 
+function breathMsFor(k: number, nativeTrimmed: boolean): number {
+  const u = list[k], nxt = list[k + 1];
+  if (!u || !nxt) return 0;
+  const raw = nativeTrimmed
+    ? (u.heading ? 850 : nxt.block !== u.block ? 880 : u.cont ? 120 : 440)
+    : (u.heading ? 440 : nxt.block !== u.block ? 320 : 120);
+  return raw ? Math.round(raw / Math.max(0.75, Math.min(1.5, listen.rate))) : 0;
+}
+
 function neuralChunk(k: number): Promise<PcmChunk | null> {
   let p = ahead.get(k);
   if (!p) {
@@ -377,12 +391,13 @@ function neuralChunk(k: number): Promise<PcmChunk | null> {
     const run = () => isNativeTts()
       ? speakNativeTts(u.speech, lang, rate, voice)
       : voiceWorker.call<{ pcm: Float32Array; sampleRate: number }>("speak", [lang, normalizeForSpeech(u.speech, lang), rate]);
+    const tailMs = breathMsFor(k, isNativeTts());
     // a transient error gets one more try before it counts as a failure
     p = run().catch(() => run()).then(r => {
       if (!r.pcm.length) return null;
       noteSuccess();
       const url = typeof URL !== "undefined" && typeof URL.createObjectURL === "function"
-        ? URL.createObjectURL(encodeWav(r.pcm, r.sampleRate))
+        ? URL.createObjectURL(encodeWav(r.pcm, r.sampleRate, tailMs))
         : undefined;
       return { pcm: r.pcm, sampleRate: r.sampleRate, url };
     }).catch(() => { noteFailure(); if (ahead.get(k) === p) ahead.delete(k); return null; });
@@ -462,18 +477,11 @@ async function play(k: number) {
   let neuralTrimmed = useNeural && isNativeTts(); // false again if this sentence falls back to the device voice
   listen.engine = useNeural ? "neural" : synth() ? "system" : "none"; listen.playing = true; emit();
   media();
-  const next = () => {
+  const next = (bakedBreath = false) => {
     if (my !== token || !listen.playing) return;
-    const nxt = list[i + 1];
-    // Designed pauses. The native voice's clips are trimmed to the voice, so the pause is all the player's: a comma's
-    // length inside a sentence cut for length, a narrator's breath between sentences, more at a paragraph or heading.
-    // The other voices carry silence of their own and keep the shorter pauses.
-    // (audiobook practice: about 0.5 s between sentences, 1 s between paragraphs; with the voice at 0.93 that is
-    // about 160 words a minute heard, eval/ears/narration.py pace)
-    const rawPause = !nxt ? 0 : neuralTrimmed
-      ? (u.heading ? 900 : nxt.block !== u.block ? 950 : u.cont ? 120 : 480)
-      : (u.heading ? 480 : nxt.block !== u.block ? 340 : 140);
-    const delay = rawPause ? Math.round(rawPause / Math.max(0.75, Math.min(1.5, listen.rate))) : 0;
+    // When neural <audio> already baked the natural audiobook breath silence into the WAV tail,
+    // advance straight into the next prefetched chunk with zero paused gap so iOS/Android lock screens stay continuous.
+    const delay = bakedBreath ? 0 : breathMsFor(i, neuralTrimmed);
     if (delay > 0) {
       clearTimeout(pauseTimer);
       pauseTimer = window.setTimeout(() => { if (my === token && listen.playing) void play(i + 1); }, delay);
@@ -493,10 +501,10 @@ async function play(k: number) {
       // the device voice too, rather than skipped.
       if (broken) { void play(k); return; }
       neuralTrimmed = false;
-      if (!speakSystem(u, my, next)) next();
+      if (!speakSystem(u, my, () => next(false))) next(false);
       return;
     }
-    await playChunk(chunk, my, next);
+    await playChunk(chunk, my, () => next(!!chunk.url));
     const prev = ahead.get(k - 1);
     if (prev) { ahead.delete(k - 1); void prev.then(release); }
   } else {
@@ -673,6 +681,7 @@ export function stop() {
 }
 
 function media() {
+  if (listen.on) bindListenMediaActions();
   const am = androidMedia();
   if (am) {
     if (!listen.on) am.stop();

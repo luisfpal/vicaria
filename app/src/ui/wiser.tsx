@@ -16,11 +16,12 @@ import { onOp } from "../core/ops";
 import { foldLessons, foldThoughts, foldPrefs, putLesson, putThought, searchLessons, type Lesson, type Thought, type Prefs } from "../wiser/data";
 import { makeLesson, LimitError, UnreadableError, chatMessages, loadThread, saveThread, needsSummary, foldThread, summarize } from "../wiser/lesson";
 import { dayOf } from "../wiser/budget";
-import { buildReviewQueue, scheduleReview, nextIntervalDays, loadReviewState, saveReviewState, loadDomains, saveDomains, recallCue, type ReviewState, type ReviewGrade } from "../wiser/review";
+import { buildReviewQueue, scheduleReview, snoozeReview, loadReviewState, saveReviewState, loadDomains, saveDomains, type ReviewState, type ReviewGrade, type ReviewItem } from "../wiser/review";
+import { ReviewDeck } from "./review-deck";
+import { SpeakControls } from "./speak-controls";
 import type { Source } from "../wiser/pick";
 import type { Today } from "../wiser/today";
 import { t, lang } from "../core/i18n";
-import { useDictation, MicButton } from "./mic";
 import { buildVocab, hasTag, toggled, cleanTags } from "../core/tags";
 import { TagChips, TagFilter } from "./tagbar";
 
@@ -44,26 +45,27 @@ function useAll() {
 }
 
 type Tab = "today" | "thoughts" | "lessons";
-// what an item of the library is, for "Open the article"
 const kindIn = (id: string) => kindOf(library.get().find(b => b.id === id) ?? {});
 
 export function Wiser() {
   const r = use(route);
+  const path = r.split("?")[0];
   // the tab names come first so "thoughts" and "lessons" are never read as a lesson id
-  const tab = r.match(/^\/wiser\/(today|thoughts|lessons)\/?$/)?.[1] as Tab | undefined;
-  const id = tab ? undefined : r.match(/^\/wiser\/([\w-]+)/)?.[1];
+  const tab = path.match(/^\/wiser\/(today|thoughts|lessons)\/?$/)?.[1] as Tab | undefined;
+  const id = tab ? undefined : path.match(/^\/wiser\/([\w-]+)/)?.[1];
+  const autoReview = /[?&]review=1\b/.test(r) || (typeof location !== "undefined" && /[?&]review=1\b/.test(location.search));
   const all = useAll();
   // old links: /wiser#thoughts and /wiser#lessons
   useEffect(() => {
-    if (!/^\/wiser\/?$/.test(r)) return;
+    if (!/^\/wiser\/?$/.test(path)) return;
     const h = location.hash.replace(/^#/, "");
     if (h === "thoughts" || h === "lessons") go(`/wiser/${h}`, true);
-  }, [r]);
+  }, [path]);
   if (!all) return <section class="page wiser" />;
-  return id ? <LessonView id={id} all={all} /> : <Home all={all} tab={tab ?? "today"} />;
+  return id ? <LessonView id={id} all={all} /> : <Home all={all} tab={tab ?? "today"} autoReview={autoReview} />;
 }
 
-function Home({ all, tab }: { all: All; tab: Tab }) {
+function Home({ all, tab, autoReview }: { all: All; tab: Tab; autoReview?: boolean }) {
   const ai = activeRoute();
   const [today, setToday] = useState<Today | null>(null);
   const [refreshing, setRefreshing] = useState(false);
@@ -121,23 +123,43 @@ function Home({ all, tab }: { all: All; tab: Tab }) {
     return out;
   }, [source]);
 
+  const SESSION_GOAL = 5;
+  const [reviewRound, setReviewRound] = useState(0);
+  const [doneInSession, setDoneInSession] = useState(0);
+  // Freeze the review snapshot for the active 5-card round so round-robin interleaving advances through every kind instead of resetting to slot 0 after each grade.
+  const [sessionRevSnap, setSessionRevSnap] = useState<ReviewState>(loadReviewState);
+  const [gradedIds, setGradedIds] = useState<Set<string>>(() => new Set());
+
   const reviewQueue = useMemo(() => {
-    const raw = buildReviewQueue(source, all.thoughts, revState, Date.now(), 16, activeDomain || undefined, modelReviews);
+    const raw = buildReviewQueue(
+      source,
+      all.thoughts,
+      sessionRevSnap,
+      Date.now(),
+      SESSION_GOAL + 4,
+      activeDomain || undefined,
+      modelReviews,
+      { includeImages: true, seed: `${dayOf()}:${reviewRound}`, interleaveKinds: true },
+    );
     const todayKey = normText(today?.thought.text);
     const seen = new Set<string>(todayKey ? [todayKey] : []);
     return raw.filter(item => {
+      if (item.img && !item.text.trim()) return true;
       const k = normText(item.text);
       if (!k || seen.has(k)) return false;
       seen.add(k);
       return true;
     });
-  }, [source, all.thoughts, revState, activeDomain, today?.thought.text, modelReviews]);
-  const currentReview = reviewQueue[0] ?? null;
-  // the passage stays hidden until the reader has tried to recall it (src/wiser/review.ts recallCue)
-  const [revealed, setRevealed] = useState(false);
-  const [recalled, setRecalled] = useState(""); // what the reader said or typed before looking (optional)
-  const recallMic = useDictation({ text: recalled, setText: setRecalled });
-  useEffect(() => { setRevealed(false); setRecalled(""); }, [currentReview?.id]);
+  }, [source, all.thoughts, sessionRevSnap, activeDomain, today?.thought.text, modelReviews, reviewRound]);
+
+  const activeSessionItems = useMemo(
+    () => (doneInSession >= SESSION_GOAL ? [] : reviewQueue.filter(it => !gradedIds.has(it.id)).slice(0, Math.max(0, SESSION_GOAL - doneInSession))),
+    [doneInSession, reviewQueue, gradedIds],
+  );
+  const hasMoreReview = useMemo(
+    () => activeSessionItems.length > 0 || buildReviewQueue(source, all.thoughts, revState, Date.now(), 1, activeDomain || undefined, modelReviews, { includeImages: true }).length > 0,
+    [activeSessionItems.length, source, all.thoughts, revState, activeDomain, modelReviews],
+  );
 
   const shown = useMemo(() => {
     const base = searchLessons(all.lessons, q);
@@ -147,7 +169,7 @@ function Home({ all, tab }: { all: All; tab: Tab }) {
   }, [all.lessons, q, activeDomain]);
 
   const shownThoughts = useMemo(() => {
-    let list = all.thoughts;
+    let list = all.thoughts.filter(th => th.text.trim().length > 0);
     if (activeDomain) {
       list = list.filter(th => hasTag(th.tags ?? (th.domain ? [th.domain] : []), activeDomain));
     }
@@ -171,15 +193,58 @@ function Home({ all, tab }: { all: All; tab: Tab }) {
     finally { setRefreshing(false); }
   }
 
-  function gradeReview(grade: ReviewGrade) {
-    if (!currentReview) return;
-    const next: ReviewState = { ...revState, [currentReview.id]: scheduleReview(revState[currentReview.id], grade) };
+  function gradeReview(item: ReviewItem, action: ReviewGrade | "snooze") {
+    const prevEntry = revState[item.id];
+    const nextEntry = action === "snooze" ? snoozeReview(prevEntry, 3) : scheduleReview(prevEntry, action);
+    const next: ReviewState = { ...revState, [item.id]: nextEntry };
+    const snap = revState;
     setRevState(next);
-    saveReviewState(next, revState).catch(() => toast(t("reader.saveFailed")));
+    setGradedIds(prev => { const s = new Set(prev); s.add(item.id); return s; });
+    setDoneInSession(n => n + 1);
+    saveReviewState(next, snap).catch(() => toast(t("reader.saveFailed")));
+    if (action === "mastered") {
+      toast(t("wiser.reviewRetired"), {
+        ms: 6000,
+        action: {
+          label: t("wiser.undo"),
+          run: () => {
+            const cur = loadReviewState();
+            const restored: ReviewState = { ...cur };
+            if (prevEntry) restored[item.id] = prevEntry;
+            else delete restored[item.id];
+            setRevState(restored);
+            setGradedIds(prev => { const s = new Set(prev); s.delete(item.id); return s; });
+            setDoneInSession(n => Math.max(0, n - 1));
+            saveReviewState(restored, cur).catch(() => {});
+          },
+        },
+      });
+    }
+  }
+
+  async function applyReviewIntention(item: ReviewItem, intention: string) {
+    const existing = item.thoughtId ? all.thoughts.find(x => x.id === item.thoughtId) : undefined;
+    if (existing) {
+      await putThought({ ...existing, act: intention });
+      return;
+    }
+    const now = Date.now();
+    await putThought({
+      id: `act-${now.toString(36)}${Math.floor(Math.random() * 1296).toString(36)}`,
+      text: item.text.slice(0, 600),
+      act: intention,
+      ...(item.by ? { by: item.by } : {}),
+      ...(item.from ? { from: item.from } : {}),
+      ...(item.tags.length ? { tags: cleanTags(item.tags), domain: item.tags[0] } : {}),
+      kind: "note",
+      src: "mine",
+      day: dayOf(now),
+      made: now,
+    });
   }
 
   function updateDomains(next: string[]) {
-    const clean = [...new Set(next.map(d => d.trim().slice(0, 40)).filter(Boolean))].slice(0, 30);
+    const clean = [...new Set(next.map(d => d.trim().slice(0, 40)).filter(Boolean))].slice(0, 500);
     setDomains(clean);
     saveDomains(clean).catch(() => toast(t("reader.saveFailed")));
     if (activeDomain && !clean.includes(activeDomain)) setActiveDomain("");
@@ -215,9 +280,9 @@ function Home({ all, tab }: { all: All; tab: Tab }) {
   const row = (l: Lesson) => <li key={l.id}><a class="lrow" href={`${BASE}/wiser/${l.id}`} onClick={e => { e.preventDefault(); go(`/wiser/${l.id}`); }}><b>{l.fav ? "♥ " : ""}{l.title}</b><span class="muted small">{[...l.people, ...l.models].join(" · ")}</span></a></li>;
 
   const hasReviewMaterial = (source?.items.length ?? 0) > 0 || all.thoughts.length > 0 || modelReviews.length > 0;
-  const keepDays = currentReview ? nextIntervalDays(revState[currentReview.id], "keep") : 1;
-  // Today is the thought; the review is one line until the reader opens it (it showed a full card and "16 due")
-  const [reviewOpen, setReviewOpen] = useState(false);
+  // Today is the thought; the review opens on tap or directly when arriving from Library's Review link
+  const [reviewOpen, setReviewOpen] = useState(!!autoReview);
+  useEffect(() => { if (autoReview) setReviewOpen(true); }, [autoReview]);
 
   return (
     <section class="page wiser">
@@ -248,68 +313,19 @@ function Home({ all, tab }: { all: All; tab: Tab }) {
           ) : <p class="muted">{t("wiser.thinking")}</p>}
 
           {hasReviewMaterial && !reviewOpen && reviewQueue.length > 0 && (
-            <p><button type="button" class="link" onClick={() => setReviewOpen(true)}>{t("wiser.reviewOpen", { n: reviewQueue.length })}</button></p>
+            <p><button type="button" class="link" onClick={() => setReviewOpen(true)}>{t("wiser.reviewOpen", { n: Math.min(SESSION_GOAL, reviewQueue.length) })}</button></p>
           )}
           {hasReviewMaterial && reviewOpen && (
-            <div class="revbox">
-              <div class="row revhead">
-                <h2>{t("wiser.reviewTitle")}</h2>
-                {reviewQueue.length > 0 && <span class="muted small">{t("wiser.reviewDue", { n: reviewQueue.length })}</span>}
-              </div>
-              {currentReview ? (
-                !revealed ? (
-                <article class="revcard recall">
-                  {currentReview.kind === "model" ? (
-                    <>
-                      <p class="muted small">{t("wiser.modelBadge")} · {currentReview.discipline}</p>
-                      <h3 style="margin:6px 0 8px">{currentReview.modelName}</h3>
-                      <p class="small">{t("wiser.modelRecallAsk")}</p>
-                    </>
-                  ) : (
-                    <>
-                      <p class="muted small">{[currentReview.by, currentReview.from].filter(Boolean).join(" · ")}{currentReview.tags.length ? ` · ${currentReview.tags.join(", ")}` : ""}</p>
-                      {recallCue(currentReview.text) && <blockquote class="wtext cue">{recallCue(currentReview.text)}…</blockquote>}
-                      <p class="small">{t("wiser.recallAsk")}</p>
-                    </>
-                  )}
-                  <div class="saybox">
-                    <textarea rows={1} value={recalled} placeholder={recallMic.available ? t("wiser.recallSay") : t("wiser.recallType")} aria-label={t("wiser.recallAsk")} maxLength={600} onInput={e => setRecalled((e.target as HTMLTextAreaElement).value)} />
-                    <MicButton d={recallMic} label={t("close.say")} />
-                  </div>
-                  <div class="row revact"><button type="button" class="btn small" onClick={() => setRevealed(true)}>{t("wiser.recallShow")}</button></div>
-                </article>
-                ) : (
-                <article class="revcard">
-                  {recalled.trim() && <p class="small muted">{t("close.yours")} <i>{recalled.trim()}</i></p>}
-                  {currentReview.kind === "model" && <h3 style="margin:0 0 6px">{currentReview.modelName}</h3>}
-                  {currentReview.tags.map(x => <span key={x} class="revdom">{x}</span>)}
-                  <blockquote class="wtext">{currentReview.text}</blockquote>
-                  {currentReview.examples && currentReview.examples.length > 0 && (
-                    <ul class="small muted" style="margin:8px 0;padding-left:18px">
-                      {currentReview.examples.map((ex, ei) => <li key={ei}>{ex}</li>)}
-                    </ul>
-                  )}
-                  {currentReview.note && <p class="wact">{currentReview.note}</p>}
-                  <p class="muted small">{[currentReview.by, currentReview.from].filter(Boolean).join(" · ")}</p>
-                  <div class="row revact">
-                    <button type="button" class="btn ghost small" onClick={() => gradeReview("soon")}>{t("wiser.reviewSoon")}</button>
-                    <button type="button" class="btn small" onClick={() => gradeReview("keep")}>{t("wiser.reviewKeep", { n: keepDays })}</button>
-                    <button type="button" class="btn ghost small" onClick={() => gradeReview("mastered")}>{t("wiser.reviewMastered")}</button>
-                    <span class="grow" />
-                    <button type="button" class="link small" onClick={() => import("./share").then(m => m.openShare({ text: currentReview.text, note: currentReview.note, author: currentReview.by, source: currentReview.from, domain: currentReview.domain }))}>{t("share.button")}</button>
-                    <button type="button" class="link small" onClick={async () => {
-                      const sp = await import("../ai/speak");
-                      if (sp.isSpeaking()) sp.stopSpeaking();
-                      else void sp.speakMarkdown(currentReview.text, lang);
-                    }}>{t("voice.listen")}</button>
-                    {currentReview.book && <button type="button" class="link small" onClick={() => go(`/book/${currentReview.book}`)}>{t("wiser.reviewOpenBook", { k: kindIn(currentReview.book) })}</button>}
-                  </div>
-                </article>
-                )
-              ) : (
-                <p class="muted small">{t("wiser.reviewDone")}</p>
-              )}
-            </div>
+            <ReviewDeck
+              items={activeSessionItems}
+              revState={revState}
+              doneInSession={doneInSession}
+              sessionGoal={SESSION_GOAL}
+              onGrade={gradeReview}
+              onApply={applyReviewIntention}
+              hasMore={hasMoreReview}
+              onMore={() => { setSessionRevSnap(revState); setGradedIds(new Set()); setDoneInSession(0); setReviewRound(n => n + 1); }}
+            />
           )}
         </>
       )}
@@ -355,11 +371,11 @@ function Home({ all, tab }: { all: All; tab: Tab }) {
             }
             const entries = [...groups.entries()].sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]));
             return <>
-              <h3>📚 {t("wiser.yours")} ({shown.length})</h3>
+              <h3 class="wiser-sub"><svg width="15" height="15" viewBox="0 0 18 18" aria-hidden="true"><path d="M3 4.5h5a2 2 0 0 1 2 2v8a1.5 1.5 0 0 0-1.5-1.5H3V4.5zm12 0h-5a2 2 0 0 0-2 2v8a1.5 1.5 0 0 1 1.5-1.5H15V4.5z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" /></svg><span>{t("wiser.yours")} ({shown.length})</span></h3>
               {all.lessons.length > 3 && <input type="search" placeholder={t("wiser.search")} aria-label={t("wiser.search")} value={q} onInput={e => { setQ((e.target as HTMLInputElement).value); setLessonLimit(25); }} />}
               {entries.length > 1 ? entries.map(([folder, items], idx) => (
                 <details key={folder} class="folder" open={idx < 2 || !!q || !!activeDomain}>
-                  <summary><b>📁 {folder}</b> <span class="muted small">({items.length})</span></summary>
+                  <summary><svg width="15" height="15" viewBox="0 0 18 18" aria-hidden="true"><path d="M2.5 5.2A1.5 1.5 0 0 1 4 3.7h3.2l1.6 1.6H14a1.5 1.5 0 0 1 1.5 1.5v6A1.5 1.5 0 0 1 14 14.3H4a1.5 1.5 0 0 1-1.5-1.5V5.2z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" /></svg><b>{folder}</b> <span class="muted small">({items.length})</span></summary>
                   <ul class="lessons">{items.map(row)}</ul>
                 </details>
               )) : <ul class="lessons">{visibleLessons.map(row)}</ul>}
@@ -387,7 +403,7 @@ function Home({ all, tab }: { all: All; tab: Tab }) {
           )}
           {addingNugget && (
             <form class="nugform" onSubmit={e => { e.preventDefault(); void saveNugget(); }}>
-              <textarea rows={3} maxLength={1200} placeholder={t("wiser.nuggetPlaceholder")} aria-label={t("wiser.nuggetPlaceholder")} value={nuggetText} onInput={e => setNuggetText((e.target as HTMLTextAreaElement).value)} />
+              <textarea rows={3} maxLength={8000} placeholder={t("wiser.nuggetPlaceholder")} aria-label={t("wiser.nuggetPlaceholder")} value={nuggetText} onInput={e => setNuggetText((e.target as HTMLTextAreaElement).value)} />
               <div class="row">
                 <input type="text" class="grow" maxLength={120} placeholder={t("wiser.nuggetSource")} aria-label={t("wiser.nuggetSource")} value={nuggetBy} onInput={e => setNuggetBy((e.target as HTMLInputElement).value)} />
                 <button class="btn small" disabled={!nuggetText.trim()}>{t("wiser.nuggetSave")}</button>
@@ -585,15 +601,26 @@ function LessonChat({ lesson }: { lesson: Lesson }) {
       <h2>{t("wiser.chatLabel")}</h2>
       <div class="turns" aria-live="polite">
         {turns.map((turn, i) => turn.role === "user" ? <div key={i} class="turn me"><p>{turn.text}</p></div>
-          : <div key={i} class="turn ai">{turn.text && <RichText text={turn.text} />}{turn.error && <p class="err">{turn.error}</p>}</div>)}
+          : <div key={i} class="turn ai">
+              {turn.text && <RichText text={turn.text} />}
+              {turn.text && (
+                <div class="row ans-tools">
+                  <SpeakControls text={turn.text} lang={lesson.lang || lang} title={lesson.title} sourceId={`lessonchat:${lesson.id}:${i}`} />
+                </div>
+              )}
+              {turn.error && <p class="err">{turn.error}</p>}
+            </div>)}
         {live !== null && <div class="turn ai">{live ? <RichText text={live} /> : <p class="muted thinking">{t("wiser.thinking")}</p>}</div>}
       </div>
       <form class="askbox" onSubmit={e => { e.preventDefault(); send(); }}>
         <textarea rows={2} value={q} placeholder={t("wiser.chatPlaceholder")} aria-label={t("wiser.chatLabel")} onInput={e => setQ((e.target as HTMLTextAreaElement).value)}
           onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } }} />
         <div class="row">
-          <button type="button" class={`chip small ${mic !== "idle" ? "on" : ""}`} disabled={mic === "transcribing" || live !== null} aria-label={t("chat.dictate")} onClick={() => void toggleMic()}>
-            {mic === "listening" ? `⏹ ${t("voice.stop")}` : mic === "transcribing" ? "…" : `🎙 ${t("chat.dictate")}`}
+          <button type="button" class={`chip small ico-inline ${mic !== "idle" ? "on" : ""}`} disabled={mic === "transcribing" || live !== null} aria-label={t("chat.dictate")} onClick={() => void toggleMic()}>
+            {mic === "listening"
+              ? <svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true"><rect x="3.5" y="3.5" width="9" height="9" rx="1.5" fill="currentColor" /></svg>
+              : mic === "transcribing" ? null : <svg width="14" height="14" viewBox="0 0 18 18" aria-hidden="true"><rect x="6.5" y="2.2" width="5" height="8.5" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.5" /><path d="M4.2 8.8a4.8 4.8 0 0 0 9.6 0M9 13.6v2.2M6.8 15.8h4.4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" /></svg>}
+            <span>{mic === "listening" ? t("voice.stop") : mic === "transcribing" ? "…" : t("chat.dictate")}</span>
           </button>
           <span class="grow" />
           {turns.length > 0 && live === null && <button type="button" class="link" onClick={async () => { setTurns([]); await saveThread(lesson.id, []); }}>{t("wiser.clearChat")}</button>}

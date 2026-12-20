@@ -167,7 +167,7 @@ export function LookupPopover(p: {
   return (
     <div class="lookup-sheet" role="dialog" aria-label={t("lookup.title")}>
       <div class="row" style="justify-content:space-between">
-        <div class="row">
+        <div class="seg">
           <button type="button" class={`chip small ${tab === "define" ? "on" : ""}`} onClick={() => setTab("define")}>{t("lookup.define")}</button>
           <button type="button" class={`chip small ${tab === "translate" ? "on" : ""}`} onClick={() => setTab("translate")}>{t("lookup.translate")}</button>
         </div>

@@ -204,8 +204,19 @@ fn native_list_incoming(app: AppHandle) -> Vec<String> {
                 if p.is_file() {
                     if let Some(n) = p.file_name().and_then(|x| x.to_str()) {
                         let low = n.to_lowercase();
+                        let allowed_ext = low.ends_with(".epub")
+                            || low.ends_with(".pdf")
+                            || low.ends_with(".jpg")
+                            || low.ends_with(".jpeg")
+                            || low.ends_with(".png")
+                            || low.ends_with(".webp")
+                            || low.ends_with(".gif")
+                            || low.ends_with(".avif")
+                            || low.ends_with(".heic")
+                            || low.ends_with(".heif")
+                            || low.ends_with(".bmp");
                         if !low.starts_with('.')
-                            && (low.ends_with(".epub") || low.ends_with(".pdf"))
+                            && allowed_ext
                             && !names.iter().any(|x| x == n)
                         {
                             names.push(n.to_string());
@@ -247,36 +258,69 @@ async fn native_fetch_bytes(url: String) -> Result<Response, String> {
     Ok(Response::new(bytes))
 }
 
-// YouTube's player API, asked as its Android client asks: the answer lists caption tracks whose URLs work without the
-// token the watch page's own caption URLs now need. Only this endpoint, only a video id: not a general POST proxy.
+// YouTube's player API, asked across mobile/embedded clients: Android first, then iOS, then TV embedded.
+// Caption URLs from these clients work without the watch page's PO token; if a video has no captions at all,
+// we still return the videoDetails JSON so the app can fall back to Gemini native video understanding.
 const YOUTUBE_PLAYER: &str = "https://www.youtube.com/youtubei/v1/player";
-fn youtube_player_body(video_id: &str, client_version: &str) -> Result<String, String> {
+fn youtube_player_body_for(video_id: &str, client_name: &str, client_version: &str) -> Result<String, String> {
     let id_ok = video_id.len() == 11 && video_id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
     let ver_ok = !client_version.is_empty() && client_version.len() <= 20 && client_version.chars().all(|c| c.is_ascii_digit() || c == '.');
-    if !id_ok || !ver_ok {
+    let name_ok = !client_name.is_empty() && client_name.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_');
+    if !id_ok || !ver_ok || !name_ok {
         return Err("Not a YouTube video id.".into());
     }
-    Ok(format!(r#"{{"context":{{"client":{{"clientName":"ANDROID","clientVersion":"{client_version}","hl":"en"}}}},"videoId":"{video_id}"}}"#))
+    Ok(format!(r#"{{"context":{{"client":{{"clientName":"{client_name}","clientVersion":"{client_version}","hl":"en"}}}},"videoId":"{video_id}"}}"#))
+}
+
+#[cfg(test)]
+fn youtube_player_body(video_id: &str, client_version: &str) -> Result<String, String> {
+    youtube_player_body_for(video_id, "ANDROID", client_version)
 }
 
 #[tauri::command]
 async fn native_youtube_player(video_id: String, client_version: String) -> Result<String, String> {
-    let body = youtube_player_body(&video_id, &client_version)?;
-    let resp = build_safe_client()?
-        .post(YOUTUBE_PLAYER)
-        .header("content-type", "application/json")
-        .body(body)
-        .send()
-        .await
-        .map_err(|e| format!("YouTube did not answer: {e}"))?;
-    if !resp.status().is_success() {
-        return Err(format!("HTTP {}", resp.status().as_u16()));
+    let clients: [(&str, &str, &str); 3] = [
+        ("ANDROID", &client_version, "com.google.android.youtube/20.10.38 (Linux; U; Android 14)"),
+        ("IOS", "20.10.4", "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3 like Mac OS X)"),
+        ("TVHTML5_SIMPLY_EMBEDDED_PLAYER", "2.0", "Mozilla/5.0 (SMART-TV; Linux; Tizen 6.0) AppleWebKit/537.36"),
+    ];
+    let http = build_safe_client()?;
+    let mut best_fallback: Option<String> = None;
+    let mut last_err = String::from("YouTube did not answer.");
+    for (name, ver, ua) in clients {
+        let body = youtube_player_body_for(&video_id, name, ver)?;
+        let resp = match http
+            .post(YOUTUBE_PLAYER)
+            .header("content-type", "application/json")
+            .header("user-agent", ua)
+            .body(body)
+            .send()
+            .await
+        {
+            Ok(r) => r,
+            Err(e) => { last_err = format!("YouTube did not answer: {e}"); continue; }
+        };
+        if !resp.status().is_success() {
+            last_err = format!("HTTP {}", resp.status().as_u16());
+            continue;
+        }
+        let bytes = match resp.bytes().await {
+            Ok(b) => b,
+            Err(e) => { last_err = format!("read response: {e}"); continue; }
+        };
+        if bytes.len() > MAX_ARTICLE_BYTES {
+            last_err = "File is too large.".into();
+            continue;
+        }
+        let text = String::from_utf8_lossy(&bytes).into_owned();
+        if text.contains("\"captionTracks\"") {
+            return Ok(text);
+        }
+        if best_fallback.is_none() && text.contains("\"videoDetails\"") {
+            best_fallback = Some(text);
+        }
     }
-    let bytes = resp.bytes().await.map_err(|e| format!("read response: {e}"))?;
-    if bytes.len() > MAX_ARTICLE_BYTES {
-        return Err("File is too large.".into());
-    }
-    Ok(String::from_utf8_lossy(&bytes).into_owned())
+    best_fallback.ok_or(last_err)
 }
 
 #[tauri::command]
@@ -443,6 +487,24 @@ fn chatgpt_stop(req_id: String) {
     siwc::stop(req_id)
 }
 
+// Sign in with OpenRouter in the system browser + safe HTTPS external launcher
+#[tauri::command]
+async fn openrouter_begin() -> Result<String, String> {
+    siwc::or_app_begin().await
+}
+#[tauri::command]
+async fn openrouter_finish() -> Result<String, String> {
+    siwc::or_finish(None).await
+}
+#[tauri::command]
+async fn openrouter_cancel() {
+    siwc::or_cancel().await
+}
+#[tauri::command]
+fn open_external_url(url: String) -> Result<(), String> {
+    siwc::open_external(&url)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = tauri::Builder::default()
@@ -465,6 +527,10 @@ pub fn run() {
             chatgpt_models,
             chatgpt_ask,
             chatgpt_stop,
+            openrouter_begin,
+            openrouter_finish,
+            openrouter_cancel,
+            open_external_url,
             native_tts_status,
             native_tts_download,
             native_tts_pause,
@@ -529,6 +595,20 @@ mod tests {
         }
         assert!(youtube_player_body("arj7oStGLkU", "20\",\"x").is_err());
         assert!(youtube_player_body("arj7oStGLkU", "").is_err());
+    }
+
+    #[test]
+    fn youtube_player_cascade_clients_validate_strictly() {
+        for (client, ver) in [
+            ("ANDROID", "20.10.38"),
+            ("IOS", "20.10.4"),
+            ("TVHTML5_SIMPLY_EMBEDDED_PLAYER", "2.0"),
+        ] {
+            let body = youtube_player_body_for("U35Ufbup_m0", client, ver).unwrap();
+            assert!(body.contains(&format!(r#""clientName":"{client}""#)));
+            assert!(body.contains(r#""videoId":"U35Ufbup_m0""#));
+        }
+        assert!(youtube_player_body_for("U35Ufbup_m0", "bad\"client", "2.0").is_err());
     }
 
     // VIC_YT_LIVE=1 cargo test live_youtube -- --nocapture: asks YouTube for a TED talk's caption tracks

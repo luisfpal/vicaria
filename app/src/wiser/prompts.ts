@@ -30,7 +30,15 @@ function jsonOf(text: string): Record<string, unknown> | null {
 }
 export function parseThought(raw: string): { text: string; uses: number[] } | null {
   const j = jsonOf(raw);
-  const text = typeof j?.text === "string" ? j.text.trim() : j ? "" : raw.trim();
+  const base = typeof j?.text === "string" ? j.text.trim() : j ? "" : raw.trim();
+  // Strip accidental markdown headings, bold/italic wrappers, or follow-up markers if a model ignores plain-text rules.
+  const text = base
+    .replace(/\s*FOLLOWUPS\s*:[\s\S]*$/i, "")
+    .replace(/^#{1,4}\s+/gm, "")
+    .replace(/\*\*([^*]+)\*\*/g, "$1")
+    .replace(/__([^_]+)__/g, "$1")
+    .replace(/\s+/g, " ")
+    .trim();
   if (!text || text.length > 600) return null;
   return { text, uses: Array.isArray(j?.uses) ? (j!.uses as unknown[]).filter((n): n is number => Number.isInteger(n)) : [] };
 }

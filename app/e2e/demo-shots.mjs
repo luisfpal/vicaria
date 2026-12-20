@@ -14,7 +14,7 @@ await fetchBooks(EPUBS);
 const chats = JSON.parse(readFileSync(join(STATE, "chats.json"), "utf8")), cards = JSON.parse(readFileSync(join(STATE, "cards.json"), "utf8"));
 const MED = "marcus-aurelius_meditations_george-long";
 const ESSAYS = ["Self-Reliance", "As We May Think", "Politics and the English Language"];
-const ESSAY_HOSTS = ["emersoncentral.com", "www.w3.org", "www.orwellfoundation.com"];
+const ESSAY_HOSTS = ["en.wikisource.org", "emersoncentral.com", "www.w3.org", "www.orwellfoundation.com"];
 
 // the device voice of listen.e2e.mjs: speaks each sentence for a moment, so the reading bar and highlight show
 const fakeSpeech = () => {
@@ -50,7 +50,9 @@ for (const scheme of ["light", "dark"]) for (const [form, viewport, dsf] of [["d
   await nativeNetwork(ctx, ESSAY_HOSTS);
   for (const title of ESSAYS) {
     await p.goto(BASE + "/discover"); await p.locator(".artcard button.chip").first().waitFor({ timeout: 15000 });
-    await p.locator(".artcard button.chip", { hasText: title }).click();
+    const chip = p.locator(".artcard button.chip", { hasText: title });
+    if (!(await chip.count())) await p.locator(".artcard .essay-picks button.link").first().click().catch(() => {});
+    await chip.click();
     await p.waitForFunction(t => [...document.querySelectorAll("a.book-card, .toast")].length && !document.querySelector(".artcard button.chip[disabled]"), title, { timeout: 60000 }).catch(() => {});
     await p.waitForTimeout(1500);
   }

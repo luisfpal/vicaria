@@ -34,6 +34,7 @@ const HTML_SINK_ALLOWLIST = new Set([
   "main.tsx",
   "ui/chat.tsx",
   "ui/chapter-close.tsx", // renderAnswer only, as chat.tsx: raw HTML escaped, images as text, http(s) links only
+  "ui/model-studio.tsx",  // renderAnswer only, as chat.tsx: raw HTML escaped, images as text, http(s) links only
   "ui/reader.tsx",
   "ui/wiser.tsx",
   "ui/pdf-view.tsx",

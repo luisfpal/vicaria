@@ -84,8 +84,44 @@ function isolated(r) {
   h.set("Cross-Origin-Opener-Policy", "same-origin");
   return new Response(r.body, { status: r.status, statusText: r.statusText, headers: h });
 }
+// Dedicated IndexedDB queue for PWA Web Share Target payloads (kept separate from Vicaria's main DB schema).
+const SHARE_DB = "vic-share-queue";
+function openShareDb() {
+  return new Promise((ok, bad) => {
+    const req = indexedDB.open(SHARE_DB, 1);
+    req.onupgradeneeded = () => {
+      if (!req.result.objectStoreNames.contains("items")) req.result.createObjectStore("items", { keyPath: "id", autoIncrement: true });
+    };
+    req.onsuccess = () => ok(req.result);
+    req.onerror = () => bad(req.error);
+  });
+}
+async function handleShareTarget(req) {
+  try {
+    const fd = await req.formData();
+    const files = fd.getAll("media").filter(f => f && typeof f === "object" && "size" in f && f.size > 0);
+    const title = String(fd.get("title") || "").trim();
+    const text = String(fd.get("text") || "").trim();
+    const url = String(fd.get("url") || "").trim();
+    if (files.length || text || url || title) {
+      const db = await openShareDb();
+      await new Promise((ok, bad) => {
+        const tx = db.transaction("items", "readwrite");
+        tx.objectStore("items").add({ t: Date.now(), title, text, url, files });
+        tx.oncomplete = () => ok(undefined);
+        tx.onerror = () => bad(tx.error);
+      });
+      db.close();
+    }
+  } catch { /* ignore malformed share payload */ }
+  return Response.redirect(BASE + "/places?tab=clips&shared=1", 303);
+}
 self.addEventListener("fetch", e => {
   const req = e.request, u = new URL(req.url);
+  if (req.method === "POST" && u.origin === location.origin && u.pathname === BASE + "/_share-target") {
+    e.respondWith(handleShareTarget(req));
+    return;
+  }
   if (req.method !== "GET" || u.origin !== location.origin || !u.pathname.startsWith(BASE + "/")) return;
   if (u.pathname === BASE + "/update.json" || u.pathname === BASE + "/sw.js") return;
   e.respondWith(servingCache().then(name => (req.mode === "navigate"

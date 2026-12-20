@@ -13,5 +13,43 @@
     { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
     { "src": "icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
   ],
-  "file_handlers": [{ "action": "./", "accept": { "application/epub+zip": [".epub"] } }]
+  "file_handlers": [
+    {
+      "action": "./",
+      "accept": {
+        "application/epub+zip": [".epub"],
+        "application/pdf": [".pdf"],
+        "image/jpeg": [".jpg", ".jpeg"],
+        "image/png": [".png"],
+        "image/webp": [".webp"],
+        "image/gif": [".gif"],
+        "image/avif": [".avif"]
+      }
+    }
+  ],
+  "share_target": {
+    "action": "./_share-target",
+    "method": "POST",
+    "enctype": "multipart/form-data",
+    "params": {
+      "title": "title",
+      "text": "text",
+      "url": "url",
+      "files": [
+        {
+          "name": "media",
+          "accept": [
+            "image/jpeg", ".jpg", ".jpeg",
+            "image/png", ".png",
+            "image/webp", ".webp",
+            "image/gif", ".gif",
+            "image/avif", ".avif",
+            "image/heic", ".heic",
+            "image/heif", ".heif",
+            "image/bmp", ".bmp"
+          ]
+        }
+      ]
+    }
+  }
 }

@@ -172,12 +172,14 @@ function ShareDialog({ payload, onClose }: { payload: SharePayload; onClose: () 
           <button type="button" class="icon" aria-label={t("wiser.close")} onClick={onClose}>×</button>
         </div>
         <canvas ref={canvasRef} class="share-preview" aria-label={t("share.cardPreview")} />
-        <div class="row share-themes" role="group" aria-label={t("share.style")}>
-          {(["obsidian", "paper", "ink"] as CardTheme[]).map(k => (
-            <button key={k} type="button" class={`chip small ${theme === k ? "on" : ""}`} aria-pressed={theme === k} onClick={() => setTheme(k)}>
-              {t(`share.theme.${k}`)}
-            </button>
-          ))}
+        <div class="row share-themes">
+          <div class="seg" role="group" aria-label={t("share.style")}>
+            {(["obsidian", "paper", "ink"] as CardTheme[]).map(k => (
+              <button key={k} type="button" class={`chip small ${theme === k ? "on" : ""}`} aria-pressed={theme === k} onClick={() => setTheme(k)}>
+                {t(`share.theme.${k}`)}
+              </button>
+            ))}
+          </div>
         </div>
         <div class="row share-actions">
           <button type="button" class="btn" onClick={() => void saveOrSharePng()}>{t("share.savePng")}</button>

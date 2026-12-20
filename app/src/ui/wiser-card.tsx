@@ -4,7 +4,7 @@
 import "../core/i18n-more";
 import "../core/i18n-reader";
 import { useEffect, useState } from "preact/hooks";
-import { getToday, openLessons } from "./wiser-data";
+import { getToday, openLessons, openReview } from "./wiser-data";
 import { putThought, readAll, type Thought } from "../wiser/data";
 import { dayOf } from "../wiser/budget";
 import type { Today } from "../wiser/today";
@@ -47,7 +47,8 @@ export function DailyCard() {
       <div class="whead"><b class="small muted">{t("wiser.cardLabel")}</b><button class="icon wclose" aria-label={t("wiser.close")} onClick={() => { seen(); setOpen(false); }}>×</button></div>
       <ThoughtView today={today}>
         <span class="grow" />
-        <button class="link" onClick={() => { seen(); setOpen(false); openLessons(); }}>{t("wiser.offer")}</button>
+        <button type="button" class="link small" onClick={() => { seen(); setOpen(false); openReview(); }}>{t("wiser.reviewLink")}</button>
+        <button type="button" class="link" onClick={() => { seen(); setOpen(false); openLessons(); }}>{t("wiser.offer")}</button>
       </ThoughtView>
     </aside>
   );

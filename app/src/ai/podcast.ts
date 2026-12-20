@@ -4,9 +4,11 @@
 // supporting customizable tone, depth, format (solo or two-host), and natural-language direction.
 import { stream, type Route } from "./providers";
 import { rankVoices, speechLang } from "../core/speech";
+import { normalizeForSpeech } from "../core/tts-normalize";
 import { encodeWav } from "../core/wav";
 import { get as idbGet, put as idbPut } from "../core/idb";
 import { isNativeTts, initNativeTts, nativeTtsProgress, speakNativeTts, getStudioVoice } from "../models/native-tts";
+import { activeCloudProvider, getCloudVoice, getGeminiVoice, shouldUseCloudTts, synthesizeCloudTts, synthesizeGeminiTts } from "./cloud-tts";
 import { getSpeakRate, updateBackgroundMedia } from "./speak";
 
 export type PodcastStyle = "solo" | "duo";
@@ -355,32 +357,51 @@ export async function playPodcast(
   stopPodcast();
   const my = podToken;
   const baseLang = (ep.lang || "en").toLowerCase().slice(0, 2);
-  if (isNativeTts() && nativeTtsProgress().status === "idle") {
+  const cloudProvider = shouldUseCloudTts() ? activeCloudProvider() : null;
+  if (!cloudProvider && isNativeTts() && nativeTtsProgress().status === "idle") {
     await initNativeTts().catch(() => {});
   }
   if (my !== podToken) return;
-  const useStudio = isNativeTts() && nativeTtsProgress().status === "done";
+  const useStudio = !cloudProvider && isNativeTts() && nativeTtsProgress().status === "done";
 
-  if (!useStudio && typeof speechSynthesis === "undefined") {
+  if (!cloudProvider && !useStudio && typeof speechSynthesis === "undefined") {
     onError?.("Download Studio Voices in Settings > On-Device Models to play podcasts on this device.");
     onDone?.();
     return;
   }
 
-  const ranked = !useStudio && typeof speechSynthesis !== "undefined" ? rankVoices(speechSynthesis.getVoices(), ep.lang || "en") : [];
+  const ranked = !cloudProvider && !useStudio && typeof speechSynthesis !== "undefined" ? rankVoices(speechSynthesis.getVoices(), ep.lang || "en") : [];
   const voiceA = ranked[0];
   const voiceB = ranked.find(v => v.name !== voiceA?.name) || voiceA;
-  // Calm, consistent voices: user's chosen voice for solo, warm Leo (M5) & Sol (F5) for duo dialogue
+  // Calm, consistent voices: user's chosen voice for solo; distinct complementary voices for duo dialogue
   const studioA = ep.style === "duo" ? "M5" : (getStudioVoice() || "F5");
   const studioB = "F5";
+  const openaiA = ep.style === "duo" ? "cedar" : getCloudVoice();
+  const openaiB = "marin";
+  const geminiA = ep.style === "duo" ? "Charon" : getGeminiVoice();
+  const geminiB = "Kore";
   const measuredPerTurn: number[] = [];
 
   const synthTurn = (idx: number): Promise<{ url: string; sec: number } | null> => {
     const tr = ep.turns[idx];
-    if (!tr || !useStudio) return Promise.resolve(null);
-    const voice = tr.speaker === "Maya" ? studioB : studioA;
+    if (!tr) return Promise.resolve(null);
+    const spoken = normalizeForSpeech(tr.text, baseLang) || tr.text;
     const rate = Math.min(1.35, Math.max(0.8, getSpeakRate()));
-    return speakNativeTts(tr.text, baseLang, rate, voice)
+    if (cloudProvider === "openai") {
+      const voice = tr.speaker === "Maya" ? openaiB : openaiA;
+      return synthesizeCloudTts(spoken, rate, voice)
+        .then(blob => (blob ? { url: URL.createObjectURL(blob), sec: Math.max(2, spoken.split(/\s+/).length / 2.5) } : null))
+        .catch(() => null);
+    }
+    if (cloudProvider === "gemini") {
+      const voice = tr.speaker === "Maya" ? geminiB : geminiA;
+      return synthesizeGeminiTts(spoken, voice)
+        .then(blob => (blob ? { url: URL.createObjectURL(blob), sec: Math.max(2, spoken.split(/\s+/).length / 2.5) } : null))
+        .catch(() => null);
+    }
+    if (!useStudio) return Promise.resolve(null);
+    const voice = tr.speaker === "Maya" ? studioB : studioA;
+    return speakNativeTts(spoken, baseLang, rate, voice)
       .then(({ pcm, sampleRate }) => {
         if (!pcm.length) return null;
         return { url: URL.createObjectURL(encodeWav(pcm, sampleRate)), sec: pcm.length / Math.max(8000, sampleRate) };
@@ -388,7 +409,8 @@ export async function playPodcast(
       .catch(() => null);
   };
 
-  let nextPrefetch: Promise<{ url: string; sec: number } | null> | null = useStudio ? synthTurn(startIdx) : null;
+  const useAudioFile = Boolean(cloudProvider || useStudio);
+  let nextPrefetch: Promise<{ url: string; sec: number } | null> | null = useAudioFile ? synthTurn(startIdx) : null;
 
   for (let i = startIdx; i < ep.turns.length; i++) {
     if (my !== podToken) return;
@@ -398,12 +420,27 @@ export async function playPodcast(
       { onPause: pausePodcast, onStop: stopPodcast },
     );
     const turn = ep.turns[i];
-    if (useStudio) {
+    const spoken = normalizeForSpeech(turn.text, baseLang) || turn.text;
+    if (useAudioFile) {
       const res = await (nextPrefetch ?? synthTurn(i));
       nextPrefetch = i + 1 < ep.turns.length ? synthTurn(i + 1) : null;
       if (my !== podToken) { if (res?.url) URL.revokeObjectURL(res.url); return; }
       if (!res) {
-        onError?.("Audio synthesis failed for this segment.");
+        if (typeof speechSynthesis !== "undefined") {
+          await new Promise<void>(resolve => {
+            if (my !== podToken) { resolve(); return; }
+            const u = new SpeechSynthesisUtterance(spoken);
+            const v = turn.speaker === "Maya" ? voiceB : voiceA;
+            if (v) u.voice = v;
+            u.lang = v?.lang || speechLang(ep.lang || "en");
+            u.rate = getSpeakRate();
+            u.onend = () => resolve();
+            u.onerror = () => resolve();
+            speechSynthesis.speak(u);
+          });
+        } else {
+          onError?.("Audio synthesis failed for this segment.");
+        }
         continue;
       }
       measuredPerTurn[i] = res.sec;
@@ -428,7 +465,7 @@ export async function playPodcast(
     } else {
       await new Promise<void>(resolve => {
         if (my !== podToken) { resolve(); return; }
-        const u = new SpeechSynthesisUtterance(turn.text);
+        const u = new SpeechSynthesisUtterance(spoken);
         const v = turn.speaker === "Maya" ? voiceB : voiceA;
         if (v) u.voice = v;
         u.lang = v?.lang || speechLang(ep.lang || "en");

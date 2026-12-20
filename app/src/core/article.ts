@@ -6,6 +6,7 @@ import type { AnyNode, Element } from "domhandler";
 import { zipSync, strToU8 } from "fflate";
 import type { ContentKind } from "./types";
 
+export interface ArticleImage { id: string; href: string; mime: string; bytes: Uint8Array; cover?: boolean }
 export interface ExtractedArticle {
   title: string;
   author: string;
@@ -15,7 +16,7 @@ export interface ExtractedArticle {
   platform?: string;
   bodyHtml: string;
   wordCount: number;
-  images?: { id: string; href: string; mime: string; bytes: Uint8Array; cover?: boolean }[];
+  images?: ArticleImage[];
 }
 
 const TRACKING_PARAMS = /^(utm_.*|si|sci|fbclid|gclid|igshid|mc_cid|mc_eid|ref|ref_src|feature|t|s)$/i;
@@ -598,25 +599,83 @@ export function videoTitleAuthor(title: string, channel: string): { title: strin
   }
   return { title, author: channel };
 }
-export function youtubeXmlToArticle(xml: string, meta: { title: string; author: string; lang: string; sourceUrl: string }): ExtractedArticle {
+export interface VideoChapter { at: number; title: string }
+
+/** Parse chapter timestamps like "0:00 Intro", "03:45 Lesson 1", "1:02:15 Conclusion" from a YouTube description. */
+export function parseDescriptionChapters(desc: string): VideoChapter[] {
+  if (!desc) return [];
+  const out: VideoChapter[] = [];
+  for (const rawLine of desc.replace(/\r\n/g, "\n").split("\n")) {
+    const line = rawLine.trim();
+    const m = line.match(/^(?:[-•*]\s*)?(?:\[|\()?(\d{1,2}):(\d{2})(?::(\d{2}))?(?:\]|\))?\s*[-\u2013\u2014|:]?\s+(.{2,100})$/);
+    if (!m) continue;
+    const at = m[3] != null ? (+m[1]) * 3600 + (+m[2]) * 60 + (+m[3]) : (+m[1]) * 60 + (+m[2]);
+    const title = m[4].replace(/^\s*[-\u2013\u2014|:]\s*/, "").trim();
+    if (!title || /^https?:\/\//i.test(title)) continue;
+    if (out.length && at <= out[out.length - 1].at) continue;
+    out.push({ at, title });
+    if (out.length >= 40) break;
+  }
+  return out.length >= 2 ? out : [];
+}
+
+export function formatTimestamp(sec: number): string {
+  const s = Math.max(0, Math.floor(sec));
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), r = s % 60;
+  return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${String(r).padStart(2, "0")}` : `${m}:${String(r).padStart(2, "0")}`;
+}
+
+export function youtubeXmlToArticle(
+  xml: string,
+  meta: { title: string; author: string; lang: string; sourceUrl: string; chapters?: VideoChapter[]; images?: ArticleImage[]; timestamps?: boolean },
+): ExtractedArticle {
   const doc = parseDocument(xml, { xmlMode: true });
   const cues = (DomUtils.findAll(n => isEl(n) && (n.name === "text" || n.name === "p"), doc.children) as Element[])
     .map(e => ({ at: e.name === "p" ? Number(e.attribs.t || 0) / 1000 : Number(e.attribs.start || 0), text: DomUtils.textContent(e).replace(/\s+/g, " ").trim() }))
     // sound cues are not words anyone said: "[Music]", "(Laughter)", "(Applause)" (the voice would read them out)
     .map(c => ({ ...c, text: c.text.replace(CUES, "").replace(/\s+/g, " ").trim() }))
     .filter(c => c.text);
-  const paras: string[] = [];
+  const chapters = meta.chapters ?? [];
+  const withTs = !!meta.timestamps || chapters.length > 0;
+  let chapIdx = 0;
+  const htmlBlocks: string[] = [];
+  const plainParts: string[] = [];
   let buf: string[] = [], from = -1;
+  const flush = () => {
+    if (!buf.length) return;
+    const text = buf.join(" ");
+    const sec = Math.max(0, Math.floor(from));
+    htmlBlocks.push(withTs ? `<p id="yt-${sec}">${esc(text)}</p>` : `<p>${esc(text)}</p>`);
+    plainParts.push(text);
+    buf = [];
+    from = -1;
+  };
   for (const c of cues) {
+    while (chapIdx < chapters.length && c.at >= chapters[chapIdx].at - 1) {
+      flush();
+      const ch = chapters[chapIdx++];
+      htmlBlocks.push(`<h2 id="yt-${Math.max(0, Math.floor(ch.at))}">${esc(ch.title)}</h2>`);
+    }
     if (from < 0) from = c.at;
-    if (c.at - from >= 45 && buf.length && /[.?!…"”]$/.test(buf[buf.length - 1])) { paras.push(buf.join(" ")); buf = []; from = c.at; }
+    if (c.at - from >= 45 && buf.length && /[.?!…"”]$/.test(buf[buf.length - 1])) {
+      flush();
+      from = c.at;
+    }
     buf.push(c.text);
   }
-  if (buf.length) paras.push(buf.join(" "));
-  if (!paras.length) throw new ArticleError("noCaptions");
-  const bodyHtml = paras.map(p => `<p>${esc(p)}</p>`).join("\n");
-  const wordCount = paras.join(" ").split(/\s+/).filter(Boolean).length;
-  return { title: meta.title, author: meta.author, lang: meta.lang, sourceUrl: meta.sourceUrl, bodyHtml, wordCount };
+  flush();
+  if (!plainParts.length) throw new ArticleError("noCaptions");
+  const bodyHtml = htmlBlocks.join("\n");
+  const wordCount = plainParts.join(" ").split(/\s+/).filter(Boolean).length;
+  return {
+    title: meta.title,
+    author: meta.author,
+    lang: meta.lang,
+    sourceUrl: meta.sourceUrl,
+    bodyHtml,
+    wordCount,
+    ...(meta.images?.length ? { images: meta.images } : {}),
+  };
 }
 
 // The caption track to read: one a person wrote in the language spoken in the video (the automatic track's language
@@ -705,6 +764,24 @@ export class ArticleError extends Error { constructor(public problem: ArticlePro
 export const YOUTUBE_CLIENT = "20.10.38";
 export const isMediaUrl = (url: string) => !!youtubeIdFromUrl(url) || !!spotifyEpisodeFromUrl(url);
 
+export interface AudioStreamPick { url: string; mime: string; bitrate: number }
+
+/** Pick the cleanest compact audio-only stream from a YouTube InnerTube player JSON (preferring MP4/AAC for universal decodeAudioData). */
+export function pickAudioStreamUrl(playerJson: {
+  streamingData?: {
+    adaptiveFormats?: { url?: string; mimeType?: string; bitrate?: number; contentLength?: string }[];
+  };
+}): AudioStreamPick | null {
+  const fmts = (playerJson?.streamingData?.adaptiveFormats ?? [])
+    .filter(f => typeof f.url === "string" && /^https:\/\/[^/]*googlevideo\.com\//i.test(f.url) && /^audio\//i.test(f.mimeType || ""));
+  if (!fmts.length) return null;
+  const mp4 = fmts.filter(f => /^audio\/mp4/i.test(f.mimeType || ""));
+  const pool = mp4.length ? mp4 : fmts;
+  pool.sort((a, b) => (a.bitrate ?? 9e9) - (b.bitrate ?? 9e9));
+  const best = pool[0];
+  return { url: best.url!, mime: best.mimeType || "audio/mp4", bitrate: best.bitrate ?? 0 };
+}
+
 // Link ingestion: X post/thread, Substack, or web essay -> clean EPUB bytes. General import is text-first, so
 // YouTube and Spotify links are refused unless a caller opts in with `allowMedia` (a dedicated media flow).
 export async function fetchArticleEpub(
@@ -712,31 +789,148 @@ export async function fetchArticleEpub(
   fetchText: (u: string) => Promise<string>,
   // player: YouTube's player API answer for a video id, which only the apps can ask for (src-tauri native_youtube_player)
   // describeImages: optional Vision AI hook to transcribe slides/figures into searchable, highlightable <figcaption> text
+  // transcribeAudio: optional zero-API-key on-device Whisper transcription from InnerTube audio stream
+  // transcribeVideo: optional Gemini native YouTube video understanding fallback (logged-in CLI or API key)
+  // fetchBytes: optional binary fetcher to embed YouTube thumbnails as EPUB covers
+  // allowWatchOnly: save a watch-first distraction-free video card with title/chapters/overview even when no transcript is available yet
   opts: {
     allowMedia?: boolean;
+    allowWatchOnly?: boolean;
     player?: (videoId: string) => Promise<string>;
+    transcribeAudio?: (stream: AudioStreamPick, meta: { title?: string; author?: string; lang?: string }) => Promise<{ title: string; author: string; lang: string; bodyHtml: string; wordCount: number } | null>;
+    transcribeVideo?: (videoId: string, meta: { title?: string; author?: string; lang?: string }) => Promise<{ title: string; author: string; lang: string; bodyHtml: string; wordCount: number } | null>;
+    fetchBytes?: (url: string) => Promise<Uint8Array | null>;
     describeImages?: (imgs: { mime: string; bytes: Uint8Array }[], context: string) => Promise<string[]>;
   } = {},
 ): Promise<{ title: string; bytes: Uint8Array; filename: string; sourceKind: "youtube" | "podcast" | "x" | "essay" }> {
   const clean = cleanTrackingUrl(rawUrl);
   if (!/^https:\/\//i.test(clean)) throw new ArticleError("https");
-  if (youtubeIdFromUrl(clean) && !opts.player) throw new ArticleError("video");
+  if (youtubeIdFromUrl(clean) && !opts.player && !opts.transcribeVideo && !opts.allowWatchOnly) throw new ArticleError("video");
   if (spotifyEpisodeFromUrl(clean) && !opts.allowMedia) throw new ArticleError("media");
 
   const ytId = youtubeIdFromUrl(clean);
-  if (ytId && opts.player) {
-    // the transcript: caption URLs from the player API work without the page's token, which the watch page's own
-    // caption URLs now require (they came back empty, and videos were saved as their description, 2026-12-09)
-    let j: { videoDetails?: { title?: string; author?: string }; captions?: { playerCaptionsTracklistRenderer?: { captionTracks?: CaptionTrack[] } } };
-    try { j = JSON.parse(await opts.player(ytId)); } catch { throw new ArticleError("noCaptions"); }
-    const track = pickCaptionTrack(j.captions?.playerCaptionsTracklistRenderer?.captionTracks ?? []);
-    if (!track) throw new ArticleError("noCaptions");
+  if (ytId && (opts.player || opts.transcribeVideo || opts.allowWatchOnly)) {
+    // Tier 1: YouTube InnerTube player API caption tracks (instant, zero API key, ~95% of videos)
+    // Tier 2: Local on-device Whisper STT from InnerTube audio stream (zero API key, works for captionless videos)
+    // Tier 3: Gemini native YouTube video understanding (desktop signed-in Gemini CLI or API key)
+    // Tier 4: Watch-first distraction-free video entry (title + thumbnail + chapters/overview, zero dead-ends)
+    let j: {
+      videoDetails?: { title?: string; author?: string; shortDescription?: string };
+      captions?: { playerCaptionsTracklistRenderer?: { captionTracks?: CaptionTrack[] } };
+      streamingData?: { adaptiveFormats?: { url?: string; mimeType?: string; bitrate?: number; contentLength?: string }[] };
+    } = {};
+    if (opts.player) {
+      try { j = JSON.parse(await opts.player(ytId)); } catch { j = {}; }
+    }
+    const watchUrl = `https://www.youtube.com/watch?v=${ytId}`;
+    // If on Web without Tauri player, resolve real title/author CORS-free via noembed
+    if (!j.videoDetails?.title && opts.allowWatchOnly) {
+      try {
+        const oe = JSON.parse(await fetchText(`https://noembed.com/embed?url=${encodeURIComponent(watchUrl)}`)) as { title?: string; author_name?: string };
+        if (oe.title) j.videoDetails = { title: oe.title, author: oe.author_name || "YouTube" };
+      } catch { /* ignore */ }
+    }
+    // Fetch YouTube video thumbnail as EPUB cover when possible (best-effort)
+    const images: ArticleImage[] = [];
+    if (opts.fetchBytes) {
+      try {
+        const bytes = await opts.fetchBytes(`https://i.ytimg.com/vi/${ytId}/hqdefault.jpg`);
+        if (bytes && bytes.length > 50 && bytes.length < 3 * 1024 * 1024) {
+          images.push({ id: "ytcover", href: "cover.jpg", mime: "image/jpeg", bytes, cover: true });
+        }
+      } catch { /* cover is optional */ }
+    }
     const named = videoTitleAuthor(j.videoDetails?.title || "YouTube video", j.videoDetails?.author || "YouTube");
-    const art = youtubeXmlToArticle(await fetchText(track.baseUrl), {
-      title: named.title.slice(0, 220), author: named.author.slice(0, 140),
-      lang: track.languageCode.split("-")[0] || "en", sourceUrl: `https://www.youtube.com/watch?v=${ytId}`,
-    });
-    art.kind = "video"; art.platform = "YouTube";
+    const chapters = parseDescriptionChapters(j.videoDetails?.shortDescription || "");
+    const track = pickCaptionTrack(j.captions?.playerCaptionsTracklistRenderer?.captionTracks ?? []);
+
+    let art: ExtractedArticle | null = null;
+    if (track) {
+      try {
+        art = youtubeXmlToArticle(await fetchText(track.baseUrl), {
+          title: named.title.slice(0, 220),
+          author: named.author.slice(0, 140),
+          lang: track.languageCode.split("-")[0] || "en",
+          sourceUrl: watchUrl,
+          chapters,
+          images,
+          timestamps: true,
+        });
+      } catch {
+        art = null;
+      }
+    }
+    // Tier 2: Zero-API-key on-device Whisper transcription from InnerTube audio stream
+    if (!art && opts.transcribeAudio) {
+      const streamPick = pickAudioStreamUrl(j);
+      if (streamPick) {
+        const local = await opts.transcribeAudio(streamPick, {
+          title: j.videoDetails?.title ? named.title : undefined,
+          author: j.videoDetails?.author ? named.author : undefined,
+        }).catch(() => null);
+        if (local) {
+          const lNamed = videoTitleAuthor(local.title, local.author);
+          art = {
+            title: lNamed.title.slice(0, 220),
+            author: lNamed.author.slice(0, 140),
+            lang: local.lang || "en",
+            sourceUrl: watchUrl,
+            bodyHtml: local.bodyHtml,
+            wordCount: local.wordCount,
+            ...(images.length ? { images } : {}),
+          };
+        }
+      }
+    }
+    // Tier 3: Gemini native video understanding (signed-in CLI or API key)
+    if (!art && opts.transcribeVideo) {
+      const gem = await opts.transcribeVideo(ytId, {
+        title: j.videoDetails?.title ? named.title : undefined,
+        author: j.videoDetails?.author ? named.author : undefined,
+      }).catch(() => null);
+      if (gem) {
+        const gNamed = videoTitleAuthor(gem.title, gem.author);
+        art = {
+          title: gNamed.title.slice(0, 220),
+          author: gNamed.author.slice(0, 140),
+          lang: gem.lang || "en",
+          sourceUrl: watchUrl,
+          bodyHtml: gem.bodyHtml,
+          wordCount: gem.wordCount,
+          ...(images.length ? { images } : {}),
+        };
+      }
+    }
+    // Tier 4: Watch-first distraction-free save when no transcript exists yet (zero dead-end wall)
+    if (!art && opts.allowWatchOnly && j.videoDetails?.title) {
+      const parts: string[] = [];
+      if (chapters.length) {
+        for (const ch of chapters) parts.push(`<h2 id="yt-${ch.at}">${esc(ch.title)}</h2>`);
+      }
+      const desc = (j.videoDetails.shortDescription || "")
+        .replace(/\r\n/g, "\n")
+        .split(/\n{2,}/)
+        .map(p => p.replace(/https?:\/\/\S+/g, "").replace(/\s+/g, " ").trim())
+        .filter(p => p.length >= 20)
+        .slice(0, 8);
+      for (const p of desc) parts.push(`<p>${esc(p)}</p>`);
+      if (!parts.length) {
+        parts.push(`<p>${esc(named.title)} by ${esc(named.author)}.</p>`);
+      }
+      const htmlBody = parts.join("\n");
+      art = {
+        title: named.title.slice(0, 220),
+        author: named.author.slice(0, 140),
+        lang: "en",
+        sourceUrl: watchUrl,
+        bodyHtml: htmlBody,
+        wordCount: htmlBody.replace(/<[^>]+>/g, " ").split(/\s+/).filter(Boolean).length,
+        ...(images.length ? { images } : {}),
+      };
+    }
+    if (!art) throw new ArticleError("noCaptions");
+    art.kind = "video";
+    art.platform = "YouTube";
     const slug = art.title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 48) || "youtube-video";
     return { title: art.title, bytes: buildArticleEpub(art), filename: `${slug}.epub`, sourceKind: "youtube" };
   }

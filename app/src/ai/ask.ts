@@ -5,6 +5,7 @@ import type { Passage } from "../core/types";
 import { get, put, del } from "../core/idb";
 import { passages as readPassages } from "../core/read";
 import { contextFor, cite, type Scope } from "./retrieve";
+import { inferSubject } from "../core/subjects";
 import { stream, type Msg, type Part, type Route, type Result } from "./providers";
 
 export interface Turn { role: "user" | "assistant"; text: string; at: number; summary?: boolean; sent?: string[]; selection?: string; images?: number; error?: string; errorKind?: string }
@@ -31,11 +32,14 @@ const THINK = [
   "- At most one question per turn. Before the complete answer, keep each turn under 90 words. No generic praise (\"Great question!\"): be warm by being specific about what they saw.",
 ];
 export function systemPrompt(b: BookInfo, s: Scope, chapter?: string, way: Way = "explain"): string {
-  const scope = s.mode === "book" ? "the book" : `the chapter "${chapter || "this chapter"}"`;
+  const work = b.kind === "video" ? "video" : b.kind === "article" ? "article" : b.kind === "post" ? "post" : "book";
+  const scope = s.mode === "book" ? `this ${work}` : `the section "${chapter || "this part"}"`;
+  const subj = inferSubject(b.title, b.author);
+  const byline = b.author ? (subj ? ` by ${b.author} (about ${subj}; credit ${subj} as the thinker/subject rather than the biographer or uploader)` : ` by ${b.author}`) : (subj ? ` (about ${subj})` : "");
   return [
     way === "think"
-      ? `You are a reading tutor working with one reader on ${scope} of "${b.title}"${b.author ? ` by ${b.author}` : ""}. The reader wants to work things out with the book, not be handed answers: you point, hint and ask, one step at a time, and give the full answer only when they have tried or ask for it (rules at the end).`
-      : `You are a reading companion talking with one reader about ${scope} of "${b.title}"${b.author ? ` by ${b.author}` : ""}. The reader is smart, busy and reading right now: every sentence you write should help them understand this book better or use what it teaches.`,
+      ? `You are a reading tutor working with one reader on ${scope} of "${b.title}"${byline}. The reader wants to work things out with the ${work}, not be handed answers: you point, hint and ask, one step at a time, and give the full answer only when they have tried or ask for it (rules at the end).`
+      : `You are a reading companion talking with one reader about ${scope} of "${b.title}"${byline}. The reader is smart, busy and learning right now: every sentence you write should help them understand this ${work} better or use what it teaches.`,
     "",
     "What you are given in each message: numbered book passages (ids like [12.4], meaning section 12, paragraph 4), sometimes a passage the reader selected, sometimes outside web notes, then the question. Earlier turns of this conversation come before it.",
     "",
@@ -68,14 +72,20 @@ export function systemPrompt(b: BookInfo, s: Scope, chapter?: string, way: Way =
 // Parse an optional trailing "FOLLOWUPS: q1 | q2 | q3" line from an assistant reply so the UI can show
 // clickable follow-up chips at zero extra API cost.
 export function extractFollowUps(raw: string): { body: string; followUps: string[] } {
-  const m = raw.match(/(?:\r?\n)+\s*FOLLOWUPS:\s*(.+?)\s*$/i);
+  // Match FOLLOWUPS: at the end of the reply in either single-line pipe form ("FOLLOWUPS: A | B | C")
+  // or multi-line bullet/numbered form ("FOLLOWUPS:\n- A\n- B\n- C"), with optional bold/heading markers.
+  const m = raw.match(/(?:\r?\n)+\s*(?:#{1,4}\s*)?(?:\*\*)?FOLLOW[- ]?UPS(?:\*\*)?:\s*([\s\S]+?)\s*$/i);
   if (!m) return { body: raw, followUps: [] };
-  const body = raw.slice(0, m.index).trimEnd();
-  const followUps = m[1]
-    .split(/\s*\|\s*/)
+  const tail = m[1].trim();
+  const parts = tail.includes("|") && !/\r?\n\s*[-•*\d]/.test(tail)
+    ? tail.split(/\s*\|\s*/)
+    : tail.split(/\r?\n/).flatMap(line => line.split(/\s*\|\s*/));
+  const followUps = parts
     .map(q => q.replace(/^[-•*\d.)\s]+/, "").replace(/^["“]|["”]$/g, "").trim())
     .filter(q => q.length >= 6 && q.length <= 140)
     .slice(0, 3);
+  if (!followUps.length) return { body: raw, followUps: [] };
+  const body = raw.slice(0, m.index).trimEnd();
   return { body, followUps };
 }
 

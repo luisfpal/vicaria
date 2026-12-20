@@ -172,6 +172,10 @@ export function Library() {
           <svg width="16" height="16" viewBox="0 0 18 18" aria-hidden="true"><path d="M3 4.5h5a2 2 0 0 1 2 2v8a1.5 1.5 0 0 0-1.5-1.5H3V4.5zm12 0h-5a2 2 0 0 0-2 2v8a1.5 1.5 0 0 1 1.5-1.5H15V4.5z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" /></svg>
           <span>{t("library.navLessons")}</span>
         </a>
+        <a class="qnav" href={BASE + "/ideas?tab=chat"} onClick={e => { e.preventDefault(); go("/ideas?tab=chat"); }}>
+          <svg width="16" height="16" viewBox="0 0 18 18" aria-hidden="true"><path d="M3.2 4.2h11.6a1.4 1.4 0 0 1 1.4 1.4v6.6a1.4 1.4 0 0 1-1.4 1.4H7.2l-3.6 2.6v-2.6h-.4a1.4 1.4 0 0 1-1.4-1.4V5.6a1.4 1.4 0 0 1 1.4-1.4z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" /></svg>
+          <span>{t("library.navAsk")}</span>
+        </a>
       </nav>}
       <div class="lib-tools">
         {bs.length > 4 && <input type="search" placeholder={t("library.search", { what: howMany(bs) })} aria-label={t("library.searchLabel")} value={q} onInput={e => setQ((e.target as HTMLInputElement).value)} />}

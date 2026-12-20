@@ -22,7 +22,8 @@ export const PRESETS: Record<string, Preset> = {
   ember: { name: "Ember", angle: 155, stops: [[0, "#1c1317"], [0.55, "#5c271c"], [1, "#b44b24"]] },
   sage: { name: "Sage", angle: 165, stops: [[0, "#eef2ea"], [0.55, "#cfd9c8"], [1, "#9fb29a"]] },
 };
-export interface Bg { kind: "none" | "preset" | "photo"; preset: string; dim: number; blur: number; auto: boolean; sync: boolean; appWide?: boolean; cells?: RGB[]; t?: number }
+export interface BgPhotoEntry { id: string; cells: RGB[] }
+export interface Bg { kind: "none" | "preset" | "photo"; preset: string; photoId?: string; dim: number; blur: number; auto: boolean; sync: boolean; appWide?: boolean; cells?: RGB[]; t?: number }
 const DEFAULT: Bg = { kind: "none", preset: "dawn", dim: 0.5, blur: 12, auto: true, sync: false, appWide: true };
 export const bg = store<Bg>({ ...DEFAULT, ...JSON.parse(localStorage.getItem("vic:bg") || "{}") });
 export function setBg(p: Partial<Bg>, fromSync = false) {
@@ -55,20 +56,140 @@ const presetCells = (p: Preset) => cellsOf((g, w, h) => {
   g.fillStyle = gr; g.fillRect(0, 0, w, h);
 });
 
-export async function choosePhoto(file: File) {
+const BG_IMG_PREFIX = "~bg";
+const bgGallery = store<BgPhotoEntry[]>([]);
+const bgUrls = store<Record<string, string>>({});
+let galleryLoaded = false;
+
+async function ensureBgGallery(): Promise<BgPhotoEntry[]> {
+  if (galleryLoaded) return bgGallery.get();
+  galleryLoaded = true;
+  const saved = (await get<BgPhotoEntry[]>("kv", "bg:photos").catch(() => undefined)) || [];
+  let list = Array.isArray(saved) ? saved.filter(x => x && typeof x.id === "string" && Array.isArray(x.cells)) : [];
+  // Seamless migration of legacy single "bg:photo" into the unlimited gallery
+  if (!list.length) {
+    const legacy = await get<Blob>("kv", "bg:photo").catch(() => undefined);
+    if (legacy) {
+      const id = "legacy";
+      await put("images", legacy, [BG_IMG_PREFIX, id]).catch(() => {});
+      const cur = bg.get();
+      list = [{ id, cells: cur.cells ?? [] }];
+      await put("kv", list, "bg:photos").catch(() => {});
+      if (cur.kind === "photo" && !cur.photoId) setBg({ photoId: id }, true);
+    }
+  }
+  bgGallery.set(list);
+  const urls: Record<string, string> = { ...bgUrls.get() };
+  await Promise.all(list.map(async item => {
+    if (urls[item.id]) return;
+    const blob = await get<Blob>("images", [BG_IMG_PREFIX, item.id]).catch(() => undefined);
+    if (blob) urls[item.id] = URL.createObjectURL(blob);
+  }));
+  bgUrls.set(urls);
+  const activeId = bg.get().photoId || list[0]?.id;
+  if (activeId && urls[activeId]) photoUrl.set(urls[activeId]);
+  return list;
+}
+
+async function encodeBgPhoto(file: File): Promise<{ blob: Blob; cells: RGB[] }> {
+  const bmp = await createImageBitmap(file);
   try {
-    const bmp = await createImageBitmap(file);
     const scale = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
-    const c = document.createElement("canvas"); c.width = Math.round(bmp.width * scale); c.height = Math.round(bmp.height * scale);
+    const c = document.createElement("canvas");
+    c.width = Math.max(1, Math.round(bmp.width * scale));
+    c.height = Math.max(1, Math.round(bmp.height * scale));
     c.getContext("2d")!.drawImage(bmp, 0, 0, c.width, c.height);
     const blob = await new Promise<Blob>((ok, bad) => c.toBlob(b => b ? ok(b) : bad(new Error("no image")), "image/jpeg", 0.85));
     const cells = cellsOf((g, w, h) => g.drawImage(bmp, 0, 0, w, h));
-    await put("kv", blob, "bg:photo");
-    photoUrl.set(URL.createObjectURL(blob));
-    setBg({ kind: "photo", cells });
-  } catch { toast(t("reader.badPicture")); }
+    return { blob, cells };
+  } finally {
+    bmp.close?.();
+  }
 }
-export async function clearPhoto() { await del("kv", "bg:photo"); photoUrl.set(""); setBg({ kind: "none", cells: undefined }); }
+
+export async function choosePhotos(files: FileList | File[]) {
+  const arr = Array.from(files);
+  if (!arr.length) return;
+  let list = await ensureBgGallery();
+  const urls = { ...bgUrls.get() };
+  let last: BgPhotoEntry | null = null;
+  let failed = 0;
+  for (let i = 0; i < arr.length; i++) {
+    try {
+      const { blob, cells } = await encodeBgPhoto(arr[i]);
+      const id = `p-${Date.now().toString(36)}-${i.toString(36)}${Math.floor(Math.random() * 1296).toString(36)}`;
+      await put("images", blob, [BG_IMG_PREFIX, id]);
+      await put("kv", blob, "bg:photo").catch(() => {});
+      const u = URL.createObjectURL(blob);
+      urls[id] = u;
+      const entry: BgPhotoEntry = { id, cells };
+      list = [...list, entry];
+      last = entry;
+    } catch {
+      failed++;
+    }
+  }
+  if (last) {
+    await put("kv", list, "bg:photos");
+    bgGallery.set(list);
+    bgUrls.set(urls);
+    photoUrl.set(urls[last.id]);
+    setBg({ kind: "photo", photoId: last.id, cells: last.cells });
+  } else if (failed) {
+    toast(t("reader.badPicture"));
+  }
+}
+
+export async function choosePhoto(file: File) {
+  await choosePhotos([file]);
+}
+
+export async function selectBgPhoto(id: string) {
+  const list = await ensureBgGallery();
+  const entry = list.find(x => x.id === id);
+  if (!entry) return;
+  let u = bgUrls.get()[id];
+  if (!u) {
+    const blob = await get<Blob>("images", [BG_IMG_PREFIX, id]).catch(() => undefined);
+    if (blob) {
+      u = URL.createObjectURL(blob);
+      bgUrls.set({ ...bgUrls.get(), [id]: u });
+    }
+  }
+  if (u) photoUrl.set(u);
+  setBg({ kind: "photo", photoId: entry.id, cells: entry.cells });
+}
+
+export async function clearPhoto() {
+  const list = await ensureBgGallery();
+  const curId = bg.get().photoId || list[0]?.id;
+  if (!curId) {
+    await del("kv", "bg:photo").catch(() => {});
+    photoUrl.set("");
+    setBg({ kind: "none", photoId: undefined, cells: undefined });
+    return;
+  }
+  const rest = list.filter(x => x.id !== curId);
+  await del("images", [BG_IMG_PREFIX, curId]).catch(() => {});
+  const urls = { ...bgUrls.get() };
+  if (urls[curId]) {
+    URL.revokeObjectURL(urls[curId]);
+    delete urls[curId];
+  }
+  bgGallery.set(rest);
+  bgUrls.set(urls);
+  if (rest.length) {
+    await put("kv", rest, "bg:photos");
+    const next = rest[rest.length - 1];
+    photoUrl.set(urls[next.id] || "");
+    setBg({ kind: "photo", photoId: next.id, cells: next.cells });
+  } else {
+    await del("kv", "bg:photos").catch(() => {});
+    await del("kv", "bg:photo").catch(() => {});
+    photoUrl.set("");
+    setBg({ kind: "none", photoId: undefined, cells: undefined });
+  }
+}
 const photoUrl = store("");
 
 function themeColors(): { ink: RGB; paper: RGB } {
@@ -102,8 +223,13 @@ export function BgLayer(props: { textShown: boolean; appWideOnly?: boolean }) {
   }, [props.textShown]);
   useEffect(() => {
     if (!ready || !allowed || b.kind !== "photo" || url) return;
-    get<Blob>("kv", "bg:photo").then(x => { if (x) photoUrl.set(URL.createObjectURL(x)); });
-  }, [ready, allowed, b.kind, url]);
+    void ensureBgGallery().then(list => {
+      const target = b.photoId || list[0]?.id;
+      const u = target ? bgUrls.get()[target] : "";
+      if (u) photoUrl.set(u);
+      else get<Blob>("kv", "bg:photo").then(x => { if (x) photoUrl.set(URL.createObjectURL(x)); });
+    });
+  }, [ready, allowed, b.kind, b.photoId, url]);
   const on = ready && allowed && !!look && (b.kind === "preset" || !!url);
   // body paints its own page color above a layer behind it; let the layer show while it is up
   useEffect(() => { document.documentElement.classList.toggle("hasbg", on); return () => document.documentElement.classList.remove("hasbg"); }, [on]);
@@ -113,21 +239,37 @@ export function BgLayer(props: { textShown: boolean; appWideOnly?: boolean }) {
   const [r, g, bl] = look.paper;
   return (
     <div class="readbg" aria-hidden="true">
-      <div class="img" style={{ backgroundImage: image, filter: b.blur ? `blur(${b.blur}px)` : "" }} />
+      <div class="img" style={{ inset: b.blur ? "-60px" : "0px", backgroundImage: image, filter: b.blur ? `blur(${b.blur}px)` : "" }} />
       <div class="veil" style={{ background: `rgba(${r}, ${g}, ${bl}, ${look.dim})` }} />
     </div>
   );
 }
 
 export function BgPicker() {
-  const b = use(bg), look = useBgLook();
+  const b = use(bg), url = use(photoUrl), look = useBgLook();
+  const gallery = use(bgGallery), urls = use(bgUrls);
   const ratio = look ? look.contrast.toFixed(1) : "";
+  useEffect(() => {
+    void ensureBgGallery();
+  }, [b.kind, b.photoId]);
+  const extraPhotos = gallery.length > 1 ? gallery : [];
   return (
     <div class="bgpick">
       <div class="row">
-        <button class={`swb none ${b.kind === "none" ? "on" : ""}`} onClick={() => setBg({ kind: "none" })} aria-label={t("reader.bgNoneLabel")}>{t("reader.bgNone")}</button>
-        {Object.entries(PRESETS).map(([k, p]) => { const name = t(("reader.preset." + k) as Key); return <button key={k} class={`swb ${b.kind === "preset" && b.preset === k ? "on" : ""}`} style={{ backgroundImage: css(p) }} aria-label={name} title={name} onClick={() => setBg({ kind: "preset", preset: k })} />; })}
-        <label class={`swb photo ${b.kind === "photo" ? "on" : ""}`} title={t("reader.bgYourPhoto")}>{t("reader.bgPhoto")}<input type="file" accept="image/*" hidden onChange={e => { const f = (e.target as HTMLInputElement).files?.[0]; if (f) choosePhoto(f); }} /></label>
+        <button type="button" class={`swb none ${b.kind === "none" ? "on" : ""}`} onClick={() => setBg({ kind: "none" })} aria-label={t("reader.bgNoneLabel")}>{t("reader.bgNone")}</button>
+        {Object.entries(PRESETS).map(([k, p]) => { const name = t(("reader.preset." + k) as Key); return <button key={k} type="button" class={`swb ${b.kind === "preset" && b.preset === k ? "on" : ""}`} style={{ backgroundImage: css(p) }} aria-label={name} title={name} onClick={() => setBg({ kind: "preset", preset: k })} />; })}
+        {extraPhotos.map((item, idx) => (
+          <button
+            key={item.id}
+            type="button"
+            class={`swb ${b.kind === "photo" && b.photoId === item.id ? "on" : ""}`}
+            style={urls[item.id] ? { backgroundImage: `url("${urls[item.id]}")` } : undefined}
+            aria-label={`${t("reader.bgPhoto")} ${idx + 1}`}
+            title={`${t("reader.bgPhoto")} ${idx + 1}`}
+            onClick={() => void selectBgPhoto(item.id)}
+          />
+        ))}
+        <label class={`swb photo ${b.kind === "photo" && extraPhotos.length === 0 ? "on" : ""}`} style={b.kind === "photo" && extraPhotos.length === 0 && url ? { backgroundImage: `url("${url}")`, color: "transparent" } : undefined} title={t("reader.bgYourPhoto")}>{extraPhotos.length > 0 ? `+ ${t("reader.bgPhoto")}` : t("reader.bgPhoto")}<input type="file" accept="image/*" multiple hidden onChange={e => { const inp = e.target as HTMLInputElement; const fs = inp.files; if (fs && fs.length) void choosePhotos(fs); inp.value = ""; }} /></label>
       </div>
       {b.kind !== "none" && look && <>
         <label>{t("reader.dim")} <input type="range" min="0" max="0.95" step="0.05" value={look.dim} onInput={e => setBg({ dim: +(e.target as HTMLInputElement).value, auto: false })} /></label>

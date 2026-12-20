@@ -40,4 +40,42 @@ describe("spoken AI utilities", () => {
     for (let k = 0; k < 4; k++) expect(vad.step(0.003)).toBe("continue");
     expect(vad.step(0.003)).toBe("done");
   });
+
+  it("strips FOLLOWUPS trailers, cleans [Book] citations, and normalizes spoken numbers", () => {
+    const md = "In [Meditations], Book IV cost $3.50 in 1984 (about 25%).\n\nFOLLOWUPS: Ask A? | Ask B?";
+    const out = proseForSpeech(md, "en");
+    expect(out).not.toContain("FOLLOWUPS");
+    expect(out).not.toContain("[Meditations]");
+    expect(out).toContain("Meditations");
+    expect(out).toContain("Book four");
+    expect(out).toContain("three dollars and fifty cents");
+    expect(out).toContain("nineteen eighty-four");
+    expect(out).toContain("twenty-five percent");
+  });
+
+  it("strips YouTube timestamp citations so video summaries read as natural prose", () => {
+    const md = "He explains compounding early [04:12] and returns to incentives later [1:02:15] through [1:05:00-1:06:30].";
+    const out = proseForSpeech(md, "en");
+    expect(out).not.toContain("04:12");
+    expect(out).not.toContain("1:02:15");
+    expect(out).not.toContain("1:05:00");
+    expect(out).toContain("He explains compounding early");
+    expect(out).toContain("returns to incentives later");
+  });
+
+  it("does not split prematurely on abbreviations or decimals, cuts off FOLLOWUPS, and releases long opening clauses early", () => {
+    const s = new SentenceStream();
+    expect(s.push("Dr. Feynman said e.g. 3.14 works ")).toEqual([]);
+    expect(s.push("great. Next thought.\nFOLLOWUPS: Q1? | Q2?")).toEqual([
+      "Dr. Feynman said e.g. 3.14 works great.",
+      "Next thought.",
+    ]);
+    expect(s.flush()).toEqual([]);
+
+    const fast = new SentenceStream();
+    const first = fast.push("When Marcus Aurelius wakes up each morning to face difficult people, he reminds ");
+    expect(first).toEqual(["When Marcus Aurelius wakes up each morning to face difficult people,"]);
+    expect(fast.push("himself to stay calm.")).toEqual([]);
+    expect(fast.flush()).toEqual(["he reminds himself to stay calm."]);
+  });
 });

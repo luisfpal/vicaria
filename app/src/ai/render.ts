@@ -5,21 +5,30 @@
 import { Marked, type Tokens } from "marked";
 import { renderDiagram } from "./diagram";
 
-type Slot = { k: "math"; tex: string; display: boolean } | { k: "cite"; ids: string[] };
+type Slot = { k: "math"; tex: string; display: boolean } | { k: "cite"; ids: string[] } | { k: "ts"; sec: number; label: string };
 export interface KatexLike { renderToString(tex: string, o: { displayMode: boolean; throwOnError: boolean; output?: "html" | "htmlAndMathml" | "mathml" }): string }
-export interface RenderOpts { sent?: Set<string>; katex?: KatexLike | null; label?: (id: string) => string }
+export interface RenderOpts { sent?: Set<string>; katex?: KatexLike | null; label?: (id: string) => string; videoTimestamps?: boolean }
 
 const esc = (s: string) => s.replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!));
 const OPEN = "\uE000", CLOSE = "\uE001"; // private-use characters: never in a model's answer, kept as they are by marked
 const MATH = /\$\$([\s\S]+?)\$\$|\\\[([\s\S]+?)\\\]|\\\(([\s\S]+?)\\\)|\$(?=[^\s$\d])((?:\\\$|[^$\n])+?)(?<=[^\s\\])\$(?!\d)/g;
 const CITE_WS = /([ \t]*)\[(\d+\.\d+(?:\s*[,;]\s*\d+\.\d+)*)\]/g;
+const TS_RE = /\[(\d{1,2}):(\d{2})(?::(\d{2}))?\]/g;
 
 // math and citations become slots, outside code (fenced blocks and inline code are left exactly as written)
-function protect(md: string, sent: Set<string> | undefined, slots: Slot[]): string {
+function protect(md: string, sent: Set<string> | undefined, slots: Slot[], videoTimestamps = false): string {
   const parts = md.split(/(```[\s\S]*?(?:```|$)|`[^`\n]*`)/g);
   return parts.map((p, i) => {
     if (i % 2) return p;
     p = p.replace(MATH, (_m, a, b, c, d) => { slots.push({ k: "math", tex: (a ?? b ?? c ?? d).trim(), display: a !== undefined || b !== undefined }); return OPEN + (slots.length - 1) + CLOSE; });
+    if (videoTimestamps) {
+      p = p.replace(TS_RE, (_m, a: string, b: string, c?: string) => {
+        const sec = c != null ? (+a) * 3600 + (+b) * 60 + (+c) : (+a) * 60 + (+b);
+        const label = c != null ? `${a}:${b}:${c}` : `${a}:${b}`;
+        slots.push({ k: "ts", sec, label });
+        return OPEN + (slots.length - 1) + CLOSE;
+      });
+    }
     // a citation of a passage that was not sent is dropped with the space before it ("the target [9.9]." was "the target .")
     return p.replace(CITE_WS, (_m, ws: string, list: string) => {
       const ids = list.split(/\s*[,;]\s*/).filter(id => !sent || sent.has(id));
@@ -66,10 +75,11 @@ const BARE_DIAGRAM = /^[ \t]*\{\s*"?type"?\s*:\s*"(?:cause|process|cycle|map|com
 export function renderAnswer(text: string, o: RenderOpts = {}): string {
   const slots: Slot[] = [];
   text = text.split(/(```[\s\S]*?(?:```|$))/).map((part, i) => i % 2 ? part : part.replace(BARE_DIAGRAM, m => (renderDiagram(m) ? "\n```diagram\n" + m.trim() + "\n```\n" : ""))).join("");
-  const html = md.parse(protect(text, o.sent, slots)) as string;
+  const html = md.parse(protect(text, o.sent, slots, o.videoTimestamps)) as string;
   return html.replace(new RegExp(`${OPEN}(\\d+)${CLOSE}`, "g"), (_m, n) => {
     const s = slots[+n]; if (!s) return "";
     if (s.k === "cite") return s.ids.map(id => `<button type="button" class="cite" data-cite="${esc(id)}">${esc(o.label?.(id) ?? id)}</button>`).join("");
+    if (s.k === "ts") return `<button type="button" class="cite ts" data-sec="${s.sec}">▶ ${esc(s.label)}</button>`;
     if (!o.katex) return `<code class="tex">${esc(s.tex)}</code>`;
     try { return o.katex.renderToString(s.tex, { displayMode: s.display, throwOnError: false, output: "htmlAndMathml" }); }
     catch { return `<code class="tex">${esc(s.tex)}</code>`; }

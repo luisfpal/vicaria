@@ -19,8 +19,11 @@ import {
   type OwnDisciplines, type OwnModels, type Passage, type Tie, type Ties,
 } from "../core/tree";
 import type { ProposedModel } from "../ai/ties";
+import { LIBRARY_SCOPE, loadThreadCounts } from "../ai/model-chats";
+import { ModelStudio, type StudioTarget } from "./model-studio";
+import { LibraryChat } from "./library-chat";
 
-type View = "tree" | "list" | "graph";
+type View = "tree" | "list" | "graph" | "chat";
 const dark = () => document.documentElement.dataset.theme === "dark";
 const groupName = (h: string) => h === NO_TOPIC ? t("ideas.noTopic") : h;
 
@@ -36,12 +39,30 @@ const REL_LABELS = {
 export function Ideas() {
   const lib = use(library);
   const [stats, setStats] = useState<Record<string, BookStat> | null>(null);
-  const [view, setView] = useState<View>((sessionStorage.getItem("vic:ideas") as View) || "tree");
+  const [seedAsk, setSeedAsk] = useState<string | null>(() => {
+    try { return new URLSearchParams(location.search).get("ask"); } catch { return null; }
+  });
+  const [view, setView] = useState<View>(() => {
+    try {
+      const tab = new URLSearchParams(location.search).get("tab");
+      if (tab === "tree" || tab === "list" || tab === "graph" || tab === "chat") return tab;
+    } catch { /* ignore */ }
+    return (sessionStorage.getItem("vic:ideas") as View) || "tree";
+  });
   const [by, setBy] = useState<GroupBy>((localStorage.getItem("vic:ideasby") as GroupBy) || "topic");
   const [kindFilter, setKindFilter] = useState<string>("all");
   const [q, setQ] = useState("");
   const [focusModel, setFocusModel] = useState<string | null>(null);
   const [focusNode, setFocusNode] = useState<string | null>(null);
+  useEffect(() => {
+    try {
+      const sp = new URLSearchParams(location.search);
+      const tab = sp.get("tab"), ask = sp.get("ask");
+      if (tab === "tree" || tab === "list" || tab === "graph" || tab === "chat") setView(tab);
+      if (ask) setSeedAsk(ask);
+      if (tab || ask) history.replaceState(history.state, "", `${BASE}/ideas`);
+    } catch { /* ignore */ }
+  }, []);
   useEffect(() => { books.call("ideas").then(s => { setStats(s); mark("vic:ideas"); }).catch(() => setStats({})); }, [lib.length]);
   useEffect(() => sessionStorage.setItem("vic:ideas", view), [view]);
   useEffect(() => localStorage.setItem("vic:ideasby", by), [by]);
@@ -56,15 +77,21 @@ export function Ideas() {
   const foundAll = useMemo(() => search(all, q), [all, q]);
 
   return (
-    <section class="page ideas">
+    <section class={`page ideas ${view === "chat" ? "chat-mode" : ""}`}>
       <h1>{t("ideas.title")}</h1>
       <div class="lib-tools">
-        <input type="search" placeholder={view === "tree" ? t("tree.search") : placeholder} aria-label={view === "tree" ? t("tree.search") : t("ideas.searchLabel")} value={q} onInput={e => setQ((e.target as HTMLInputElement).value)} />
+        {view !== "chat" && (
+          <input type="search" placeholder={view === "tree" ? t("tree.search") : placeholder} aria-label={view === "tree" ? t("tree.search") : t("ideas.searchLabel")} value={q} onInput={e => setQ((e.target as HTMLInputElement).value)} />
+        )}
         {view === "list" && <select aria-label={t("ideas.groupBy")} value={by} onChange={e => setBy((e.target as HTMLSelectElement).value as GroupBy)}>
           <option value="topic">{t("ideas.byTopic")}</option><option value="author">{t("ideas.byAuthor")}</option><option value="title">{t("ideas.byTitle")}</option>
         </select>}
         <div class="seg" role="tablist">
-          {(["tree", "list", "graph"] as View[]).map(v => <button key={v} role="tab" aria-selected={view === v} class={`chip ${view === v ? "on" : ""}`} onClick={() => setView(v)}>{v === "tree" ? t("tree.tab") : v === "list" ? t("ideas.list") : t("ideas.graph")}</button>)}
+          {(["tree", "list", "graph", "chat"] as View[]).map(v => (
+            <button key={v} role="tab" aria-selected={view === v} class={`chip ${view === v ? "on" : ""}`} onClick={() => setView(v)}>
+              {v === "tree" ? t("tree.tab") : v === "list" ? t("ideas.list") : v === "graph" ? t("ideas.graph") : t("studio.chatTab")}
+            </button>
+          ))}
         </div>
       </div>
       {view === "list" && kinds.length > 1 && (
@@ -77,7 +104,8 @@ export function Ideas() {
           ))}
         </div>
       )}
-      {!all.length && <p class="muted">{t("ideas.empty")}</p>}
+      {view === "chat" && <LibraryChat booksList={all} initialPrompt={seedAsk} onSeedConsumed={() => setSeedAsk(null)} />}
+      {!all.length && view !== "chat" && <p class="muted">{t("ideas.empty")}</p>}
       {all.length > 0 && view === "tree" && (
         <TreeView
           q={q}
@@ -85,9 +113,10 @@ export function Ideas() {
           focusModel={focusModel}
           onClearFocus={() => setFocusModel(null)}
           onSeeInGraph={modelId => { setFocusNode(`mm:${modelId}`); setView("graph"); }}
+          onOpenLibraryChat={() => setView("chat")}
         />
       )}
-      {all.length > 0 && stats && view !== "tree" && (view === "list"
+      {all.length > 0 && stats && (view === "list" || view === "graph") && (view === "list"
         ? <VList
             bs={found}
             all={all}
@@ -105,7 +134,7 @@ export function Ideas() {
             onClearFocus={() => setFocusNode(null)}
             onOpenModel={modelId => { setFocusModel(modelId); setView("tree"); }}
           />)}
-      {q && view !== "tree" && !found.length && <p class="muted">{t("ideas.noMatch", { q })}</p>}
+      {q && (view === "list" || view === "graph") && (view === "graph" ? !foundAll.length : !found.length) && <p class="muted">{t("ideas.noMatch", { q })}</p>}
     </section>
   );
 }
@@ -115,13 +144,14 @@ export function Ideas() {
 // trunk so the reader sees what can grow.
 const L = lang === "es" ? "es" : "en";
 function TreeView({
-  q, booksList, focusModel, onClearFocus, onSeeInGraph,
+  q, booksList, focusModel, onClearFocus, onSeeInGraph, onOpenLibraryChat,
 }: {
   q: string;
   booksList: IdeaBook[];
   focusModel: string | null;
   onClearFocus: () => void;
   onSeeInGraph: (modelId: string) => void;
+  onOpenLibraryChat: () => void;
 }) {
   const lib = use(library), kinds = useMemo(() => new Map(lib.map(b => [b.id, kindOf(b)])), [lib]);
   const kindAt = (id: string) => kinds.get(id) ?? "book";
@@ -147,9 +177,21 @@ function TreeView({
   const [ps, setPs] = useState<Passage[] | null>(null);
   useEffect(() => { books.call("wiserSource").then(s => setPs(s.items)).catch(() => setPs([])); }, []);
   const [open, setOpen] = useState<string | null>(focusModel);
+  const [openDiscs, setOpenDiscs] = useState<Record<string, boolean>>({});
+  const [threadCounts, setThreadCounts] = useState<Record<string, number>>({});
+  const [studio, setStudio] = useState<{ target: StudioTarget; startFresh?: boolean } | null>(null);
   const [ai, setAi] = useState<[number, number] | null>(null);
+  useEffect(() => { loadThreadCounts().then(setThreadCounts).catch(() => {}); }, []);
+  const toggleDisc = (did: string, currentlyOpen: boolean) => {
+    setOpenDiscs(prev => ({ ...prev, [did]: !currentlyOpen }));
+  };
   useEffect(() => {
-    if (focusModel) { setOpen(focusModel); onClearFocus(); }
+    if (focusModel) {
+      setOpen(focusModel);
+      const info = modelInfo(focusModel, L);
+      if (info) setOpenDiscs(prev => ({ ...prev, [info.d]: true }));
+      onClearFocus();
+    }
   }, [focusModel]);
   const discs = useMemo(() => allDisciplines(L), [myDiscs]);
   const everyModel = useMemo(() => allModels(L), [myModels, myDiscs]);
@@ -247,10 +289,19 @@ function TreeView({
       </div>
     </div>
   );
-  const openInfo = open ? modelInfo(open, L) : null;
+  const openModelStudio = (
+    model: { id: string; name: string; line: string; discipline: string },
+    tied: Passage[],
+    startFresh = false,
+  ) => setStudio({ target: { kind: "model", model, tied }, startFresh });
+
+  const libChatCount = threadCounts[LIBRARY_SCOPE] ?? 0;
   return (
     <div class="tree">
       <div class="tree-actions" role="toolbar" aria-label={t("tree.tab")}>
+        <button type="button" class="chip small on" onClick={onOpenLibraryChat}>
+          {t("studio.askLibraryBtn")}{libChatCount > 0 ? ` (${libChatCount})` : ""}
+        </button>
         <button type="button" class={`chip small ${addMode === "model" ? "on" : ""}`} onClick={() => setAddMode(addMode === "model" ? null : "model")}>{t("tree.addModel")}</button>
         <button type="button" class={`chip small ${addMode === "disc" ? "on" : ""}`} onClick={() => setAddMode(addMode === "disc" ? null : "disc")}>{t("tree.addDiscipline")}</button>
         <button type="button" class="chip small" disabled={discoverBusy} onClick={() => void discover()}>{discoverBusy ? t("tree.discovering") : t("tree.discoverModels")}</button>
@@ -299,123 +350,94 @@ function TreeView({
             const f = q.trim().toLowerCase();
             const ms = everyModel.filter(m => m.d === d.id).filter(m => !f || `${m.name} ${m.line} ${d.name}`.toLowerCase().includes(f));
             if (!ms.length && !d.custom) return null;
-            const hasOpen = !!openInfo && openInfo.d === d.id;
+            const isOpen = !!f || (d.id in openDiscs ? openDiscs[d.id] : !!d.custom);
             return (
-              <details key={d.id} class="tcat" open={!!f || !!d.custom || hasOpen}>
-                <summary><b>{d.name}</b><span class="m">{ms.length}</span></summary>
-                {ms.map(x => (
-                  <div key={x.id} class="tmodel">
-                    <button type="button" class="tmrow tcatrow" aria-expanded={open === x.id} onClick={() => setOpen(open === x.id ? null : x.id)}>
-                      <span><b>{x.name}</b>{x.line ? <span class="muted small"> · {x.line}</span> : null}</span>
-                    </button>
-                    {open === x.id && (
-                      <div class="tmbody">
-                        {x.line && <p class="muted small">{x.line}</p>}
-                        <ModelAsk model={{ id: x.id, name: x.name, line: x.line, discipline: d.name }} tied={[]} booksList={booksList} />
-                      </div>
-                    )}
-                  </div>
-                ))}
+              <details key={d.id} class="tcat" open={isOpen}>
+                <summary onClick={e => { e.preventDefault(); toggleDisc(d.id, isOpen); }}><b>{d.name}</b><span class="m">{ms.length}</span></summary>
+                {ms.map(x => {
+                  const savedN = threadCounts[x.id] ?? 0;
+                  return (
+                    <div key={x.id} class="tmodel">
+                      <button type="button" class="tmrow tcatrow" aria-expanded={open === x.id} onClick={() => setOpen(open === x.id ? null : x.id)}>
+                        <span><b>{x.name}</b>{x.line ? <span class="muted small"> · {x.line}</span> : null}</span>
+                        {savedN > 0 && <span class="m tchat-badge">{t("studio.savedCount", { n: savedN })}</span>}
+                      </button>
+                      {open === x.id && (
+                        <div class="tmbody">
+                          <div class="row small" style="gap:8px;flex-wrap:wrap;margin:4px 0 6px">
+                            <button type="button" class="btn small" onClick={() => openModelStudio({ id: x.id, name: x.name, line: x.line, discipline: d.name }, [], false)}>
+                              {savedN > 0 ? t("studio.openChats", { n: savedN }) : t("studio.exploreAsk")}
+                            </button>
+                            {savedN > 0 && (
+                              <button type="button" class="chip small" onClick={() => openModelStudio({ id: x.id, name: x.name, line: x.line, discipline: d.name }, [], true)}>
+                                + {t("studio.newThread")}
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
               </details>
             );
           })}
         </div>
       ) : tree.map(d => {
-        const hasOpen = d.models.some(m => m.id === open);
+        const isOpen = !!q || (d.id in openDiscs ? openDiscs[d.id] : tree.length <= 2);
         return (
-          <details key={d.id} open={tree.length <= 2 || !!q || hasOpen}>
-            <summary><b>{d.name}</b><span class="m">{d.count}</span></summary>
-            {d.models.map(m => (
-              <div key={m.id} class="tmodel">
-                <button type="button" class="tmrow" aria-expanded={open === m.id} onClick={() => setOpen(open === m.id ? null : m.id)}>
-                  <span>{m.name}</span><span class="m">{m.kept.length}{m.suggested.length ? ` · ${t("tree.toReview", { n: m.suggested.length })}` : ""}</span>
-                </button>
-                {open === m.id && (
-                  <div class="tmbody">
-                    <p class="muted small">{m.line}</p>
-                    {m.kept.map(p => leaf(p, m.id, false))}
-                    {m.suggested.map(p => leaf(p, m.id, true))}
-                    <div class="row small" style="gap:8px;margin:8px 0;flex-wrap:wrap">
-                      {(m.kept.length > 0 || m.suggested.length > 0) && (
-                        <button type="button" class="chip small" onClick={() => onSeeInGraph(m.id)}>{t("tree.seeInGraph")}</button>
-                      )}
+          <details key={d.id} open={isOpen}>
+            <summary onClick={e => { e.preventDefault(); toggleDisc(d.id, isOpen); }}><b>{d.name}</b><span class="m">{d.count}</span></summary>
+            {d.models.map(m => {
+              const savedN = threadCounts[m.id] ?? 0;
+              return (
+                <div key={m.id} class="tmodel">
+                  <button type="button" class="tmrow" aria-expanded={open === m.id} onClick={() => setOpen(open === m.id ? null : m.id)}>
+                    <span>{m.name}</span>
+                    <span class="m">
+                      {m.kept.length}{m.suggested.length ? ` · ${t("tree.toReview", { n: m.suggested.length })}` : ""}{savedN > 0 ? ` · ${t("studio.savedCount", { n: savedN })}` : ""}
+                    </span>
+                  </button>
+                  {open === m.id && (
+                    <div class="tmbody">
+                      {m.line && <p class="muted small">{m.line}</p>}
+                      {m.kept.map(p => leaf(p, m.id, false))}
+                      {m.suggested.map(p => leaf(p, m.id, true))}
+                      <div class="row small" style="gap:8px;margin:8px 0;flex-wrap:wrap">
+                        <button type="button" class="btn small" onClick={() => openModelStudio({ id: m.id, name: m.name, line: m.line, discipline: d.name }, m.kept, false)}>
+                          {savedN > 0 ? t("studio.openChats", { n: savedN }) : t("studio.exploreAsk")}
+                        </button>
+                        {savedN > 0 && (
+                          <button type="button" class="chip small" onClick={() => openModelStudio({ id: m.id, name: m.name, line: m.line, discipline: d.name }, m.kept, true)}>
+                            + {t("studio.newThread")}
+                          </button>
+                        )}
+                        {(m.kept.length > 0 || m.suggested.length > 0) && (
+                          <button type="button" class="chip small" onClick={() => onSeeInGraph(m.id)}>{t("tree.seeInGraph")}</button>
+                        )}
+                      </div>
+                      {new Set(m.kept.map(p => p.book)).size >= 2 && <Tensions model={m} />}
                     </div>
-                    {new Set(m.kept.map(p => p.book)).size >= 2 && <Tensions model={m} />}
-                    <ModelAsk model={{ id: m.id, name: m.name, line: m.line, discipline: d.name }} tied={m.kept} booksList={booksList} />
-                  </div>
-                )}
-              </div>
-            ))}
+                  )}
+                </div>
+              );
+            })}
           </details>
         );
       })}
-    </div>
-  );
-}
-
-// Interactive explanation & Q&A for any mental model, grounded in the reader's tied passages and library books.
-function ModelAsk({
-  model, tied, booksList,
-}: {
-  model: { id: string; name: string; line: string; discipline: string };
-  tied: Passage[];
-  booksList: IdeaBook[];
-}) {
-  const [msgs, setMsgs] = useState<{ role: "user" | "assistant"; content: string }[]>([]);
-  const [input, setInput] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [draft, setDraft] = useState("");
-
-  async function send(question: string) {
-    const q = question.trim();
-    if (!q || busy) return;
-    const { activeRoute } = await import("../ai/providers"), r = activeRoute();
-    if (!r) { toast(t("ideas.aiNeedKey")); return; }
-    setBusy(true); setDraft("");
-    const history = msgs;
-    setMsgs(prev => [...prev, { role: "user", content: q }]);
-    setInput("");
-    try {
-      const x = await import("../ai/ties");
-      let acc = "";
-      const answer = await x.askAboutModel(
-        r.route, r.key, model, tied,
-        booksList.map(b => ({ title: b.title, author: b.author })),
-        history, q, L,
-        delta => { acc += delta; setDraft(acc); },
-      );
-      setMsgs(prev => [...prev, { role: "assistant", content: answer }]);
-    } catch (e) {
-      toast(e instanceof Error && e.message ? e.message : t("ideas.aiFailed"), { ms: 6000 });
-    } finally {
-      setDraft(""); setBusy(false);
-    }
-  }
-
-  return (
-    <div class="model-ask" style="margin-top:8px">
-      {msgs.length === 0 && !busy && (
-        <p style="margin:0 0 8px">
-          <button type="button" class="chip small" onClick={() => void send(t("tree.explainPrompt"))}>{t("tree.explainModel")}</button>
-        </p>
-      )}
-      {msgs.map((m, idx) => (
-        <div key={idx} class="small" style={m.role === "user" ? "margin:6px 0 2px;font-weight:600" : "margin:0 0 8px;white-space:pre-wrap;opacity:.92"}>
-          {m.content}
-        </div>
-      ))}
-      {busy && draft && <div class="small" style="margin:0 0 8px;white-space:pre-wrap;opacity:.85">{draft}</div>}
-      <form class="row small" style="gap:6px;margin-top:6px" onSubmit={e => { e.preventDefault(); void send(input); }}>
-        <input
-          type="text"
-          style="flex:1 1 auto;min-width:0"
-          placeholder={t("tree.askModelPlaceholder", { name: model.name })}
-          value={input}
-          disabled={busy}
-          onInput={e => setInput((e.target as HTMLInputElement).value)}
+      {studio && (
+        <ModelStudio
+          target={studio.target}
+          booksList={booksList}
+          startFresh={studio.startFresh}
+          onCountChange={(sid, count) => setThreadCounts(prev => {
+            const next = { ...prev };
+            if (count > 0) next[sid] = count; else delete next[sid];
+            return next;
+          })}
+          onClose={() => setStudio(null)}
         />
-        <button type="submit" class="btn small" disabled={busy || !input.trim()}>{t("tree.askSend")}</button>
-      </form>
+      )}
     </div>
   );
 }
@@ -495,7 +517,7 @@ function VList({
   return (
     <>
       {picked && (
-        <div class="pick" style="margin-bottom:10px">
+        <div class="pick vlist-pick">
           <div class="pick-body">
             <b>{picked.title}</b>
             <span class="muted">
@@ -729,9 +751,16 @@ function GraphView({
       const { activeRoute, stream } = await import("../ai/providers");
       const r = activeRoute();
       if (!r) { toast(t("ideas.aiNeedKey")); return; }
-      const sample = all.slice(0, 32).map(b => ({ id: b.id, kind: b.kind, title: b.title, author: b.author, tags: b.tags.slice(0, 4) }));
+      const sample = all.slice(0, 80).map(b => ({
+        id: b.id,
+        kind: b.kind,
+        title: b.title,
+        author: b.author,
+        ...(b.subjects?.length ? { about: b.subjects } : {}),
+        tags: b.tags.slice(0, 4),
+      }));
       const modelsCatalog = allModels("en").map(m => `${m.id}: ${m.name}`).join(", ");
-      const existingSummary = links.slice(0, 40).map(l => ({ from: l.from, to: l.to, relation: l.relation, reason: l.reason.slice(0, 80) }));
+      const existingSummary = links.slice(0, 120).map(l => ({ from: l.from, to: l.to, relation: l.relation, reason: l.reason.slice(0, 80) }));
       const sys = [
         "You build a cross-disciplinary Lattice of Mental Models from a reader's library.",
         "Propose 8 to 14 high-signal conceptual links between DIFFERENT items in the provided list. An item is what the reader read: a book, an article, a PDF, a video's or a podcast episode's transcript, or a post.",

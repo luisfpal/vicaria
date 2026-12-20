@@ -82,6 +82,7 @@ export const en = {
   "library.quickNav": "Quick navigation",
   "library.navThoughts": "Thoughts",
   "library.navLessons": "Lessons",
+  "library.navAsk": "Ask library",
   "library.shelves": "Shelves",
   "library.allBooks": "All",
   "library.newShelf": "New shelf",

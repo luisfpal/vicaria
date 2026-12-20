@@ -35,7 +35,7 @@ export default async ({ page, ctx, base, shot, words, note }) => {
   await panel("Marks", "panel-marks");
   await panel("Text settings", "panel-text");
   await panel("Ask about this book", "panel-ask");
-  for (const tab of ["Chapter card", "Book podcast"]) await tryDo(`ask-${tab}`, async () => { await open(); await page.getByRole("button", { name: "Ask about this book" }).click(); await page.waitForTimeout(700); await page.getByRole("button", { name: "More", exact: true }).click(); await page.getByRole("radio", { name: tab }).click(); await page.waitForTimeout(1200); await snap(`ask-${tab.toLowerCase().replace(/ /g, "-")}`, ".panel"); });
+  for (const tab of ["Chapter card", "Podcast"]) await tryDo(`ask-${tab}`, async () => { await open(); await page.getByRole("button", { name: "Ask about this book" }).click(); await page.waitForTimeout(700); await page.getByRole("button", { name: "More", exact: true }).click(); await page.getByRole("radio", { name: tab }).click(); await page.waitForTimeout(1200); await snap(`ask-${tab.toLowerCase().replace(/ /g, "-")}`, ".panel"); });
   await tryDo("translate-menu", async () => { await open(); await page.getByRole("button", { name: "Translate chapter" }).click(); await snap("translate-menu"); });
   const select = async () => { const p = page.locator("p[data-b]").nth(4); await p.scrollIntoViewIfNeeded(); await p.dblclick({ position: { x: 40, y: 10 } }); await page.locator(".seltools").waitFor({ timeout: 4000 }); };
   await tryDo("selection", async () => { await open(); await select(); await snap("selection"); });

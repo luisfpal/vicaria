@@ -36,7 +36,7 @@ export function TagFilter(p: { tags: readonly TagCount[]; active: string; onPick
     : list;
   const shown = [...new Map(top.map(x => [tagKey(x.tag), x])).values()];
   return (
-    <div class="fchips tagfilter" role="group" aria-label={p.label ?? t("tags.filter")}>
+    <div class={`fchips tagfilter${open ? " open" : ""}`} role="group" aria-label={p.label ?? t("tags.filter")}>
       <button type="button" class={`chip small ${!p.active ? "on" : ""}`} aria-pressed={!p.active} onClick={() => p.onPick("")}>{t("tags.all")}</button>
       {shown.map(x => { const on = !!p.active && tagKey(p.active) === tagKey(x.tag); return <button key={tagKey(x.tag)} type="button" class={`chip small ${on ? "on" : ""}`} aria-pressed={on} onClick={() => p.onPick(on ? "" : x.tag)}>{x.tag} <small>{x.count}</small></button>; })}
       {shown.length < list.length && <button type="button" class="chip small" onClick={() => setOpen(true)}>+{list.length - shown.length}</button>}

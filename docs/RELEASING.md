@@ -8,10 +8,10 @@ the draft and publishes it.
 | Channel | How it updates | Where it comes from |
 | --- | --- | --- |
 | iPad and iPhone (experimental) | Reinstall the new `.ipa` with SideStore or AltStore | The unsigned `.ipa` on the GitHub release |
-| Mac and Linux | The Tauri updater checks at launch and every six hours, verifies a signature, and offers a restart | `latest.json` and signed bundles on the GitHub release |
+| Mac, Windows, and Linux | The Tauri updater checks at launch and every six hours, verifies a signature, and offers a restart | `latest.json` and signed bundles on the GitHub release |
 | Android | The APK is signed with the release keystore; the app checks GitHub releases and installs the update when the reader agrees (Obtainium works too) | The release APK; a signed `.aab` is built for a future Play listing |
 
-Linux releases carry an AppImage (self-updating), a `.deb` and an `.rpm`. There is no browser-tab version of the app.
+Linux releases carry an AppImage (self-updating), a `.deb` and an `.rpm`. Windows releases carry an NSIS `.exe` installer. There is no browser-tab version of the app.
 
 ## Making a release
 
@@ -20,7 +20,7 @@ Linux releases carry an AppImage (self-updating), a `.deb` and an `.rpm`. There 
 2. Set the version in `app/package.json` (the Tauri config reads it from there) and add the entry to `CHANGELOG.md`.
 3. Publish the source (above), then tag the published commit: `git tag v1.0.0 public && git push <remote> v1.0.0`. The tag must equal the package version or the publish job stops.
    A tag with a dash (`v1.1.0-rc.1`) becomes a pre-release.
-4. `.github/workflows/release.yml` builds Mac (Apple silicon and Intel), Linux (AppImage and deb) and the Android APK,
+4. `.github/workflows/release.yml` builds Mac (Apple silicon and Intel), Windows (NSIS installer), Linux (AppImage, deb, and rpm), Android (APK and AAB), and experimental iOS (IPA),
    writes `latest.json` with `app/scripts/latest-json.mjs`, and creates a **draft** release with generated notes.
 5. Read the draft, install one build, then publish it. Publishing is what makes `latest.json` and the APK visible to
    updaters and Obtainium.

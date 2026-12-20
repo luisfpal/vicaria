@@ -10,10 +10,14 @@ import { renderAnswer, hasMath, hasMermaid, citeLabel, type KatexLike } from "..
 import type { Scope } from "../ai/retrieve";
 import { busy } from "../core/busy";
 import { canRecord } from "../ai/whisper";
-import { speakMarkdown, createSpeechStream, stopSpeaking, isSpeaking, onSpeakChange, getSpeakRate, setSpeakRate, SPEAK_RATES, type SpeechQueue } from "../ai/speak";
+import { createSpeechStream, stopSpeaking, getSpeakRate, setSpeakRate, SPEAK_RATES, type SpeechQueue } from "../ai/speak";
+import { SpeakControls } from "./speak-controls";
 import { loadSkills, addSkill, extractInlineSkill, onSkills, thinks, promptFor, type Skill } from "../ai/skills";
+import { canWatchYouTubeWithGemini, askYouTubeWithGemini, extractVideoQuestions } from "../ai/youtube";
+import { youtubeIdFromUrl } from "../core/article";
 import { toast } from "./state";
 import { useDictation, MicButton } from "./mic";
+import { VoicePickerButton } from "./voice-picker";
 import { go } from "./state";
 import { t } from "../core/i18n";
 
@@ -21,6 +25,9 @@ export interface TocItem { title: string; section: number; block: number; depth:
 
 export interface AskProps {
   book: BookInfo;
+  sourceUrl?: string;
+  onSeekVideo?: (sec: number) => void;
+  videoHeadings?: string[];
   toc?: TocItem[];
   place: () => { section: number; block: number };
   selection?: { section: number; block: number; text: string; markId?: string } | null;
@@ -152,12 +159,12 @@ function DiagramLightbox({ html, onClose }: { html: string; onClose: () => void 
   );
 }
 
-function Answer(p: { text: string; sent: Set<string>; done: boolean; label: (id: string) => string; onCite: (id: string) => void }) {
+function Answer(p: { text: string; sent: Set<string>; done: boolean; label: (id: string) => string; onCite: (id: string) => void; onSeekVideo?: (sec: number) => void }) {
   const ref = useRef<HTMLDivElement>(null);
   const [, setK] = useState(0);
   const [zoom, setZoom] = useState<string | null>(null);
   useEffect(() => { if (!katex && hasMath(p.text)) loadKatex().then(() => setK(n => n + 1)).catch(() => {}); }, [p.text]);
-  const html = renderAnswer(p.text, { sent: p.sent, katex, label: p.label });
+  const html = renderAnswer(p.text, { sent: p.sent, katex, label: p.label, videoTimestamps: !!p.onSeekVideo });
   // after every change of the HTML (math arriving replaces it), draw any legacy Mermaid diagrams again
   useEffect(() => { if (p.done && ref.current && hasMermaid(p.text)) drawMermaid(ref.current).catch(() => {}); }, [p.done, html]);
   return (
@@ -166,6 +173,7 @@ function Answer(p: { text: string; sent: Set<string>; done: boolean; label: (id:
         onClick={e => {
           const el = e.target as HTMLElement;
           const b = el.closest<HTMLElement>("button.cite");
+          if (b?.dataset.sec && p.onSeekVideo) { p.onSeekVideo(Number(b.dataset.sec)); return; }
           if (b?.dataset.cite) { p.onCite(b.dataset.cite); return; }
           const fig = el.closest<HTMLElement>(".vdiag");
           if (fig && fig.querySelector("svg")) setZoom(fig.outerHTML);
@@ -193,10 +201,7 @@ function ChapterCard(p: { book: BookInfo; toc?: TocItem[]; section: number; bloc
   const [card, setCard] = useState<import("../ai/cards").Card | null | undefined>(undefined);
   const [state, setState] = useState<string>("");
   const [doneQuotes, setDoneQuotes] = useState<Record<number, boolean>>({});
-  const [playing, setPlaying] = useState(false);
-  const [rate, setRate] = useState(() => getSpeakRate());
   const r = activeRoute();
-  useEffect(() => onSpeakChange(() => { if (!isSpeaking()) setPlaying(false); }), []);
 
   useEffect(() => {
     let alive = true;
@@ -245,15 +250,7 @@ function ChapterCard(p: { book: BookInfo; toc?: TocItem[]; section: number; bloc
       {card === undefined ? <p class="muted">{t("chat.loading")}</p> : card ? <>
         <Answer text={md} sent={new Set()} done label={p.label} onCite={p.onCite} />
         <div class="row ans-tools">
-          <button type="button" class="chip small" onClick={() => {
-            if (playing && isSpeaking()) { stopSpeaking(); setPlaying(false); return; }
-            setPlaying(true);
-            void speakMarkdown(md, navigator.language || "en");
-          }}>{playing ? `⏹ ${t("voice.stop")}` : `🔊 ${t("voice.listen")}`}</button>
-          <button type="button" class="chip small" title={t("chat.speakSpeed")} onClick={() => {
-            const nr = setSpeakRate(nextRate(rate));
-            setRate(nr);
-          }}>{rate}×</button>
+          <SpeakControls text={md} lang={navigator.language || "en"} title={p.book.title} sourceId={`card:${p.book.id}:${p.section}`} chip />
         </div>
         {card.quotes && card.quotes.length > 0 && p.onHighlightQuote && (
           <div class="card-quotes">
@@ -432,8 +429,9 @@ function BookPodcastView(p: { book: BookInfo }) {
         </div>
       </details>
       <div class="row" style="margin:0 0 12px">
-        <button type="button" class="btn small" disabled={job?.status === "generating"} onClick={() => void make()}>
-          {job?.status === "generating" ? t("podcast.generating") : episodes.length ? t("podcast.regenerate") : `🎙️ ${t("podcast.generate")}`}
+        <button type="button" class="btn small ico-inline" disabled={job?.status === "generating"} onClick={() => void make()}>
+          {job?.status !== "generating" && !episodes.length && <svg width="14" height="14" viewBox="0 0 18 18" aria-hidden="true"><rect x="6.5" y="2.2" width="5" height="8.5" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.5" /><path d="M4.2 8.8a4.8 4.8 0 0 0 9.6 0M9 13.6v2.2M6.8 15.8h4.4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" /></svg>}
+          <span>{job?.status === "generating" ? t("podcast.generating") : episodes.length ? t("podcast.regenerate") : t("podcast.generate")}</span>
         </button>
       </div>
       {job?.status === "generating" && <p class="muted thinking small" role="status">{t("podcast.generating")} {t("podcast.canClose")}</p>}
@@ -497,7 +495,11 @@ function BookPodcastView(p: { book: BookInfo }) {
 }
 
 export function AskPanel(p: AskProps) {
-  const [mode, setMode] = useState<"chapter" | "book" | "card" | "podcast">("chapter");
+  const isVideo = kindOf(p.book) === "video";
+  const ytId = p.sourceUrl ? youtubeIdFromUrl(p.sourceUrl) : null;
+  const canWatchDirect = !!ytId && canWatchYouTubeWithGemini();
+  const [mode, setMode] = useState<"chapter" | "book" | "card" | "podcast">(() => (isVideo ? "book" : "chapter"));
+  const [watchDirect, setWatchDirect] = useState(false);
   const whole = mode === "book";
   const [useWeb, setUseWeb] = useState(() => { try { return localStorage.getItem("vic:ask:web") === "1"; } catch { return false; } });
   const [more, setMore] = useState(false);
@@ -516,14 +518,12 @@ export function AskPanel(p: AskProps) {
   const [autoSpeak, setAutoSpeak] = useState(() => { try { return localStorage.getItem("vic:ask:speak") === "1"; } catch { return false; } });
   const [talking, setTalking] = useState(false);
   const [VoiceModal, setVoiceModal] = useState<typeof import("./voice-chat").VoiceChat | null>(null);
-  const [speakingTurn, setSpeakingTurn] = useState<number | null>(null);
   const [distilling, setDistilling] = useState(false);
   const [distilled, setDistilled] = useState<(DistilledLesson & { markId?: string; dropMark?: boolean }) | null>(null);
   const [skills, setSkills] = useState<Skill[]>(() => loadSkills(navigator.language || "en"));
   const lastMarkId = useRef<string | undefined>(p.selection?.markId);
   const stop = useRef<AbortController | null>(null);
   const speechQ = useRef<SpeechQueue | null>(null);
-  useEffect(() => onSpeakChange(() => { if (!isSpeaking()) setSpeakingTurn(null); }), []);
   useEffect(() => onSkills(() => setSkills(loadSkills(navigator.language || "en"))), []);
   const lang = navigator.language || "en-US";
   // while search by meaning reads this book in the background: how far it is
@@ -546,12 +546,13 @@ export function AskPanel(p: AskProps) {
   useEffect(() => { if (p.picture && r?.route.vision) picture(p.picture).then(x => setImgs([x])).catch(() => {}); }, [p.picture]);
   useEffect(() => { let on = true; loadChat(key).then(t => on && setTurns(t)); return () => { on = false; }; }, [key]);
   useEffect(() => { const el = list.current; if (el) el.scrollTop = el.scrollHeight; }, [turns.length, live?.text]);
-  useEffect(() => () => { stop.current?.abort(); speechQ.current?.cancel(); stopSpeaking(); }, []);
+  // Abort an in-flight text stream if closed, but let active spoken summary playback continue in the background.
+  useEffect(() => () => { stop.current?.abort(); speechQ.current?.cancel(); }, []);
 
   const label = (id: string) => citeLabel(p.chapterOf(+id.split(".")[0]), id);
   const cite = (id: string) => { const [s, b] = id.split(".").map(Number); p.onCite(s, b); };
 
-  async function send(text = q.trim(), w: Way = way) {
+  async function send(text = q.trim(), w: Way = way, displayText?: string) {
     if (!r || !text || live) return;
     const done = busy("ask");
     const s = scope(), history = turns;
@@ -565,7 +566,7 @@ export function AskPanel(p: AskProps) {
     }
     const asked = await prepare(p.book, s, text, history, imgs, undefined, meaning, webContext, w);
     const ids = asked.sent.map(x => `${x.section}.${x.b0}`);
-    const user: Turn = { role: "user", text, at: Date.now(), ...(sel ? { selection: sel.text } : {}), ...(imgs.length ? { images: imgs.length } : {}) };
+    const user: Turn = { role: "user", text: displayText || text, at: Date.now(), ...(sel ? { selection: sel.text } : {}), ...(imgs.length ? { images: imgs.length } : {}) };
     const now = [...history, user]; setTurns(now); setQ(""); setImgs([]); setSel(null);
     const ac = new AbortController(); stop.current = ac;
     setLive({ text: "", sent: ids });
@@ -573,9 +574,27 @@ export function AskPanel(p: AskProps) {
     const sq = autoSpeak ? createSpeechStream(lang) : null;
     speechQ.current = sq;
     try {
-      const res = await askBook(r.route, r.key, asked, { signal: ac.signal, onText: (d, all) => { latest = all; sq?.pushDelta(d); if (!frame) frame = requestAnimationFrame(() => { frame = 0; setLive({ text: latest, sent: ids }); }); } });
+      let replyText = "";
+      if (watchDirect && ytId && canWatchDirect) {
+        const pastMsgs = history.filter(x => !x.error && x.text).map(x => ({ role: x.role, content: x.text }));
+        replyText = await askYouTubeWithGemini(
+          ytId,
+          text,
+          pastMsgs,
+          lang,
+          (d, all) => {
+            latest = all;
+            sq?.pushDelta(d);
+            if (!frame) frame = requestAnimationFrame(() => { frame = 0; setLive({ text: latest, sent: ids }); });
+          },
+          ac.signal,
+        );
+      } else {
+        const res = await askBook(r.route, r.key, asked, { signal: ac.signal, onText: (d, all) => { latest = all; sq?.pushDelta(d); if (!frame) frame = requestAnimationFrame(() => { frame = 0; setLive({ text: latest, sent: ids }); }); } });
+        replyText = res.text;
+      }
       void sq?.finish();
-      const next = [...now, { role: "assistant" as const, text: res.text, at: Date.now(), sent: ids }];
+      const next = [...now, { role: "assistant" as const, text: replyText, at: Date.now(), sent: ids }];
       setTurns(next); setLive(null); await saveChat(key, next); // the box takes a new question as soon as the answer shows, not after the save
     } catch (e) {
       sq?.cancel();
@@ -598,21 +617,34 @@ export function AskPanel(p: AskProps) {
         {/* Ask is a conversation about the book: its scope first; the chapter card, the book podcast and live web
             context wait behind More (they were four tabs and a checkbox, the last tab cut off on a phone) */}
         <div class="scope-chips" role="radiogroup" aria-label={t("chat.askAbout")}>
-          <button role="radio" aria-checked={mode === "chapter"} class={`chip ${mode === "chapter" ? "on" : ""}`} onClick={() => setMode("chapter")}>{t("chat.thisChapter")}</button>
-          <button role="radio" aria-checked={mode === "book"} class={`chip ${mode === "book" ? "on" : ""}`} onClick={() => setMode("book")}>{t("chat.entireBook", { k: kindOf(p.book) })}</button>
-          {(more || mode === "card" || mode === "podcast") && <>
-            <button role="radio" aria-checked={mode === "card"} class={`chip ${mode === "card" ? "on" : ""}`} onClick={() => setMode("card")}>{t("chat.chapterCard")}</button>
-            <button role="radio" aria-checked={mode === "podcast"} class={`chip ${mode === "podcast" ? "on" : ""}`} onClick={() => setMode("podcast")}>{t("podcast.tab")}</button>
-          </>}
+          <div class="seg">
+            <button role="radio" aria-checked={mode === "chapter"} class={`chip ${mode === "chapter" ? "on" : ""}`} onClick={() => setMode("chapter")}>{t("chat.thisChapter")}</button>
+            <button role="radio" aria-checked={mode === "book"} class={`chip ${mode === "book" ? "on" : ""}`} onClick={() => setMode("book")}>{t("chat.entireBook", { k: kindOf(p.book) })}</button>
+            {(more || mode === "card" || mode === "podcast") && <>
+              <button role="radio" aria-checked={mode === "card"} class={`chip ${mode === "card" ? "on" : ""}`} onClick={() => setMode("card")}>{t("chat.chapterCard")}</button>
+              <button role="radio" aria-checked={mode === "podcast"} class={`chip ${mode === "podcast" ? "on" : ""}`} onClick={() => setMode("podcast")}>{t("podcast.tab")}</button>
+            </>}
+          </div>
           {!more && mode !== "card" && mode !== "podcast" && <button type="button" class="chip more" aria-expanded={false} onClick={() => setMore(true)}>{t("chat.more")}</button>}
         </div>
         {mode !== "card" && mode !== "podcast" && (
           <div class="row whole">
-            <div class="way" role="radiogroup" aria-label={t("chat.wayLabel")}>
+            <div class="seg way" role="radiogroup" aria-label={t("chat.wayLabel")}>
               <button type="button" role="radio" aria-checked={way === "explain"} class={`chip small ${way === "explain" ? "on" : ""}`} onClick={() => chooseWay("explain")}>{t("chat.wayExplain")}</button>
               <button type="button" role="radio" aria-checked={way === "think"} class={`chip small ${way === "think" ? "on" : ""}`} title={t("chat.wayThinkHint")} onClick={() => chooseWay("think")}>{t("chat.wayThink")}</button>
             </div>
             <span class="grow" />
+            {canWatchDirect && (
+              <button
+                type="button"
+                class={`chip small ${watchDirect ? "on" : ""}`}
+                aria-pressed={watchDirect}
+                title={t("video.geminiWatchHint")}
+                onClick={() => setWatchDirect(v => !v)}
+              >
+                {watchDirect ? "✓ " : ""}{t("video.geminiWatch")}
+              </button>
+            )}
             {(more || useWeb) && <label><input type="checkbox" checked={useWeb} onChange={e => { const v = (e.target as HTMLInputElement).checked; setUseWeb(v); try { localStorage.setItem("vic:ask:web", v ? "1" : "0"); } catch { /* ignore */ } }} /> {t("chat.webContext")}</label>}
           </div>
         )}
@@ -625,13 +657,32 @@ export function AskPanel(p: AskProps) {
         {!turns.length && !live && (
           <div class="ask-empty">
             <p class="muted">{t("chat.emptyTurns", { whole: whole ? t("chat.emptyTurnsWhole", { k: kindOf(p.book) }) : "" })}</p>
-            <div class="row quickprompts">
-              <button type="button" class="chip small on" onClick={() => send(tldrPrompt(lang))}>{t("chat.tldrBtn")}</button>
-              {skills.map(sk => (
-                <button key={sk.id} type="button" class="chip small" onClick={() => quick(sk)}>{sk.name}</button>
-              ))}
-              {skills.length > 0 && <button type="button" class="link small" onClick={() => go("/settings#skills")}>{t("skills.editLink")}</button>}
-            </div>
+            {isVideo ? (
+              <div class="video-ask-cards">
+                {extractVideoQuestions(p.book.title, [...(p.toc || []).map(x => x.title), ...(p.videoHeadings || [])], lang).map((vq, idx) => (
+                  <button key={idx} type="button" class={`video-ask-card ${idx === 0 ? "primary" : ""}`} onClick={() => send(vq.prompt, way, vq.label)}>
+                    <span class="va-ico" aria-hidden="true">{idx === 0 ? "≡" : idx === 1 ? "◆" : "?"}</span>
+                    <span>{vq.label}</span>
+                  </button>
+                ))}
+                {skills.length > 0 && (
+                  <div class="row quickprompts" style="margin-top:6px">
+                    {skills.map(sk => (
+                      <button key={sk.id} type="button" class="chip small" onClick={() => quick(sk)}>{sk.name}</button>
+                    ))}
+                    <button type="button" class="link small" onClick={() => go("/settings#skills")}>{t("skills.editLink")}</button>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div class="row quickprompts">
+                <button type="button" class="chip small on" onClick={() => send(tldrPrompt(lang))}>{t("chat.tldrBtn")}</button>
+                {skills.map(sk => (
+                  <button key={sk.id} type="button" class="chip small" onClick={() => quick(sk)}>{sk.name}</button>
+                ))}
+                {skills.length > 0 && <button type="button" class="link small" onClick={() => go("/settings#skills")}>{t("skills.editLink")}</button>}
+              </div>
+            )}
           </div>
         )}
         {turns.map((turn, i) => {
@@ -641,14 +692,10 @@ export function AskPanel(p: AskProps) {
           const parsed = turn.text ? extractFollowUps(turn.text) : { body: "", followUps: [] };
           const isLatest = i === turns.length - 1 && !live;
           return <div key={i} class="turn ai">
-              {parsed.body && <Answer text={parsed.body} sent={new Set(turn.sent)} done label={label} onCite={cite} />}
+              {parsed.body && <Answer text={parsed.body} sent={new Set(turn.sent)} done label={label} onCite={cite} onSeekVideo={p.onSeekVideo} />}
               {parsed.body && (
                 <div class="row ans-tools">
-                  <button type="button" class="link small" onClick={() => {
-                    if (speakingTurn === i && isSpeaking()) { stopSpeaking(); setSpeakingTurn(null); return; }
-                    setSpeakingTurn(i);
-                    void speakMarkdown(parsed.body, lang);
-                  }}>{speakingTurn === i ? t("voice.stop") : t("voice.listen")}</button>
+                  <SpeakControls text={parsed.body} lang={lang} title={p.book.title} sourceId={`ask:${key}:${i}`} />
                   {(() => {
                     const sk = extractInlineSkill(parsed.body);
                     if (!sk) return null;
@@ -674,7 +721,7 @@ export function AskPanel(p: AskProps) {
               {turn.sent?.length ? <details class="sent"><summary>{t("chat.whatWasSent", { n: turn.sent.length })}</summary><ul>{turn.sent.map(id => <li key={id}><button class="link" onClick={() => cite(id)}>{label(id)}</button></li>)}</ul></details> : null}
             </div>;
         })}
-        {live && <div class="turn ai">{live.text ? <Answer text={extractFollowUps(live.text).body} sent={new Set(live.sent)} done={false} label={label} onCite={cite} /> : <p class="muted thinking">{t("chat.readingPassages", { n: live.sent.length })}</p>}</div>}
+        {live && <div class="turn ai">{live.text ? <Answer text={extractFollowUps(live.text).body} sent={new Set(live.sent)} done={false} label={label} onCite={cite} onSeekVideo={p.onSeekVideo} /> : <p class="muted thinking">{t("chat.readingPassages", { n: live.sent.length })}</p>}</div>}
         {turns.length > 0 && !live && <div class="row convtools">
             {turns.length > 0 && !live && <button type="button" class="link" disabled={distilling} onClick={async () => {
               if (!r) return;
@@ -743,7 +790,7 @@ export function AskPanel(p: AskProps) {
       )}
       {sel && skills.length > 0 && !live && (
         <div class="row quickprompts sel-skills">
-          {skills.slice(0, 4).map(sk => (
+          {skills.map(sk => (
             <button key={sk.id} type="button" class="chip small" onClick={() => quick(sk)}>{sk.name}</button>
           ))}
         </div>
@@ -765,6 +812,7 @@ export function AskPanel(p: AskProps) {
               setTalking(true);
             }}>{t("voice.talk")}</button>
           )}
+          <VoicePickerButton compact />
           <button type="button" class={`icon ${autoSpeak ? "on" : ""}`} aria-label={t("voice.autoSpeak")} aria-pressed={autoSpeak} title={t("voice.autoSpeak")} onClick={() => {
             const next = !autoSpeak; setAutoSpeak(next);
             try { localStorage.setItem("vic:ask:speak", next ? "1" : "0"); } catch { /* ignore */ }

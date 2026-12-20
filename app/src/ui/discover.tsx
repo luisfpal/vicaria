@@ -1,4 +1,5 @@
 import "../core/i18n-more";
+import "../core/i18n-reader";
 import { articleProblem } from "./article-problem";
 import { useState, useRef, useEffect } from "preact/hooks";
 import { Cover } from "./covers";
@@ -177,11 +178,9 @@ function Card({ x }: { x: Item }) {
 function LocalBookCard() {
   const pick = useRef<HTMLInputElement>(null);
   return (
-    <aside class="aacard">
-      <div class="row" style="justify-content:space-between">
+    <aside class="aacard localcard">
+      <div class="row localcard-row">
         <b>{t("discover.localTitle")}</b>
-      </div>
-      <div class="row">
         <button type="button" class="btn" onClick={() => pick.current?.click()}>{t("discover.localPick")}</button>
         <input ref={pick} type="file" accept=".epub,application/epub+zip,.pdf,application/pdf" multiple hidden onChange={e => { const fs = [...((e.target as HTMLInputElement).files || [])]; if (fs.length) importFiles(fs); (e.target as HTMLInputElement).value = ""; }} />
       </div>
@@ -212,6 +211,7 @@ function ArticleCard() {
   const [url, setUrl] = useState("");
   const [busy, setBusy] = useState(false);
   const [pasteMode, setPasteMode] = useState(false);
+  const [showAllEssays, setShowAllEssays] = useState(false);
   const [pTitle, setPTitle] = useState("");
   const [pAuthor, setPAuthor] = useState("");
   const [pText, setPText] = useState("");
@@ -242,13 +242,36 @@ function ArticleCard() {
     setBusy(true);
     try {
       const mod = await import("../core/article");
-      // 1) General import is text-first: video and podcast links are not articles
-      // a YouTube link becomes its transcript in the apps, which can ask YouTube's player API; podcasts are not saved
+      // 1) YouTube videos: 4-tier zero-API-key pipeline (InnerTube captions -> local Whisper audio -> Gemini -> Watch-first)
       if (mod.isMediaUrl(clean)) {
         const yt = !!mod.youtubeIdFromUrl(clean);
-        if (!yt || !isNative()) { toast(t(yt ? "article.video" : "article.media"), { ms: 7000 }); return; }
-        const { invoke } = await import("@tauri-apps/api/core");
-        const r = await mod.fetchArticleEpub(clean, fetchText, { player: id => invoke<string>("native_youtube_player", { videoId: id, clientVersion: mod.YOUTUBE_CLIENT }) });
+        if (!yt) { toast(t("article.media"), { ms: 7000 }); return; }
+        const ytAi = await import("../ai/youtube");
+        const hasGemini = ytAi.canWatchYouTubeWithGemini();
+        const fetchBytes = async (u: string) => {
+          try {
+            if (isNative()) {
+              const { invoke } = await import("@tauri-apps/api/core");
+              const ab = await invoke<ArrayBuffer>("native_fetch_bytes", { url: u });
+              return new Uint8Array(ab);
+            }
+            const res = await fetch(u, { signal: AbortSignal.timeout(10000) });
+            return res.ok ? new Uint8Array(await res.arrayBuffer()) : null;
+          } catch { return null; }
+        };
+        const r = await mod.fetchArticleEpub(clean, fetchText, {
+          allowWatchOnly: true,
+          ...(isNative() ? {
+            player: async id => {
+              const { invoke } = await import("@tauri-apps/api/core");
+              return invoke<string>("native_youtube_player", { videoId: id, clientVersion: mod.YOUTUBE_CLIENT });
+            },
+          } : {}),
+          ...(hasGemini ? {
+            transcribeVideo: (id, meta) => ytAi.transcribeYouTubeWithGemini(id, meta, lang),
+          } : {}),
+          fetchBytes,
+        });
         await importArticleBytes(r.title, r.bytes);
         if (!overrideUrl) setUrl("");
         return;
@@ -308,11 +331,16 @@ function ArticleCard() {
         <input type="url" class="grow" placeholder={t("discover.artLinkPlaceholder")} aria-label={t("discover.artLinkLabel")} value={url} onInput={e => setUrl((e.target as HTMLInputElement).value)} disabled={busy} />
         <button class="btn" disabled={busy || !url.trim()}>{busy ? t("discover.artSaving") : t("discover.artSaveLink")}</button>
       </form>
-      <div class="row" style="margin-top:4px">
+      <div class="row essay-picks">
         <span class="muted small">{t("discover.essayPicks")}</span>
-        {ESSAY_PICKS.map(([href, title, author]) => (
+        {(showAllEssays ? ESSAY_PICKS : ESSAY_PICKS.slice(0, 6)).map(([href, title, author]) => (
           <button key={href} type="button" class="chip small" disabled={busy} onClick={() => void saveUrl(href, { title, author })}>{title}</button>
         ))}
+        {ESSAY_PICKS.length > 6 && (
+          <button type="button" class="link small" onClick={() => setShowAllEssays(v => !v)}>
+            {showAllEssays ? t("tags.fewer") : `+${ESSAY_PICKS.length - 6}`}
+          </button>
+        )}
       </div>
       {pasteMode && (
         <form class="artpaste" onSubmit={e => { e.preventDefault(); void savePasted(); }}>

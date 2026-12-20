@@ -1,11 +1,11 @@
 # Distribution channels for Vicaria
 
-Vicaria ships directly from GitHub Releases with stable one-click download URLs and in-app updates across Mac, Linux, and Android.
+Vicaria ships directly from GitHub Releases with stable one-click download URLs and in-app updates across Mac, Windows, Linux, and Android.
 
 ## Automated on every `v*` tag
 
-- **GitHub Releases + In-App Auto-Updater:** Pushing a `vX.Y.Z` tag builds macOS (Apple Silicon and Intel `.dmg` + `.app.tar.gz`), Linux (`.AppImage`, `.deb`, and `.rpm`), Android (signed `.apk` and `.aab`), experimental iOS (`.ipa`), and `latest.json`, plus stable unversioned aliases (`Vicaria-Mac-AppleSilicon.dmg`, `Vicaria-Mac-Intel.dmg`, `Vicaria-Linux.AppImage`, `Vicaria-Linux.deb`, `Vicaria-Linux.rpm`, `Vicaria-Android.apk`, `Vicaria-iOS.ipa`) for permanent one-click downloads.
-- **Desktop updates:** Mac and Linux apps verify signed updates via `latest.json`, download with live progress, replace the bundle, and relaunch automatically.
+- **GitHub Releases + In-App Auto-Updater:** Pushing a `vX.Y.Z` tag builds macOS (Apple Silicon and Intel `.dmg` + `.app.tar.gz`), Windows (`.exe` NSIS installer), Linux (`.AppImage`, `.deb`, and `.rpm`), Android (signed `.apk` and `.aab`), experimental iOS (`.ipa`), and `latest.json`, plus stable unversioned aliases (`Vicaria-Mac-AppleSilicon.dmg`, `Vicaria-Mac-Intel.dmg`, `Vicaria-Windows.exe`, `Vicaria-Linux.AppImage`, `Vicaria-Linux.deb`, `Vicaria-Linux.rpm`, `Vicaria-Android.apk`, `Vicaria-iOS.ipa`) for permanent one-click downloads.
+- **Desktop updates:** Mac, Windows, and Linux apps verify signed updates via `latest.json`, download with live progress, replace the bundle, and relaunch automatically.
 - **Android updates:** Vicaria checks GitHub Releases directly and downloads/installs signed APKs inside the app via `MainActivity`'s `VicariaUpdater` bridge (Obtainium works too).
 
 ## Third-party catalogs and stores

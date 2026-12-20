@@ -5,10 +5,11 @@ import type { Mark } from "./marks";
 import type { LibraryBook } from "./read";
 import type { ContentKind } from "./types";
 import { saveDoc } from "./docs";
+import { analyzeSource } from "./subjects";
 
 
 export interface BookStat { n: number; tags: string[] } // marks in the book; tags by how often they are used, most first
-export interface IdeaBook { id: string; title: string; author: string; words: number; marks: number; tags: string[]; topic: string; key: string; kind: ContentKind; sourceUrl?: string }
+export interface IdeaBook { id: string; title: string; author: string; words: number; marks: number; tags: string[]; topic: string; key: string; kind: ContentKind; sourceUrl?: string; subjects?: string[] }
 export const NO_TOPIC = "No topic yet";
 const TAGS_KEPT = 12;
 
@@ -32,15 +33,15 @@ export function bookStats(marks: Mark[]): Record<string, BookStat> {
 // Lightweight, deterministic mental-model domain classifier so the Ideas lattice connects books from day 1
 // (even before the reader has tagged highlights), while still scaling cleanly to 1,000+ books in < 10 ms.
 const DOMAINS: [string, RegExp][] = [
-  ["Philosophy", /\b(meditations|stoic|seneca|epictetus|plato|aristotle|nietzsche|ethics|wisdom|philosophy|tao|zen|virtue|mind|soul|meaning|existential)\b/],
-  ["Strategy", /\b(war|strategy|power|prince|machiavelli|art of war|negotiation|influence|game theory|geopolit|leadership|diplomacy)\b/],
-  ["Science", /\b(physics|quantum|cosmos|universe|relativity|evolution|biology|genetics|neuroscience|chemistry|science|asteroid|comet|planet|space|mars|starship|entropy|thermodynamics)\b/],
-  ["Technology", /\b(ai|artificial intelligence|software|computer|code|algorithm|internet|startup|engineering|silicon|elon|musk|tesla|spacex|machine learning|crypto|digital|cyber)\b/],
-  ["Business", /\b(business|startup|founder|company|market|scale|venture|capital|management|product|growth|monopoly|zero to one|innovation|entrepreneur)\b/],
-  ["Economics", /\b(economics|money|wealth|finance|invest|investor|munger|buffett|inflation|trade|capitalism|macro|compound|risk|pricing)\b/],
-  ["Psychology", /\b(psychology|habit|thinking|bias|cognitive|behavior|decision|emotion|memory|attention|focus|sleep|motivation|brain|mental model)\b/],
-  ["History", /\b(history|empire|civilization|rome|roman|greece|greek|century|revolution|biography|memoir|world war|ancient|chronicle)\b/],
-  ["Literature", /\b(novel|odyssey|iliad|pride|prejudice|frankenstein|siddhartha|gadsby|karenina|poetry|stories|fables|fiction|essay|essays)\b/],
+  ["Philosophy", /\b(meditations|stoic|stoicism|seneca|epictetus|epicteto|plato|platon|aristotle|aristoteles|nietzsche|schopenhauer|spinoza|kant|ethics|wisdom|philosophy|filosofia|tao|zen|virtue|mind|soul|meaning|existential)\b/],
+  ["Strategy", /\b(war|strategy|estrategia|power|poder|prince|machiavelli|art of war|negotiation|influence|game theory|geopolit|leadership|diplomacy)\b/],
+  ["Science", /\b(physics|fisica|quantum|cosmos|universe|relativity|evolution|biology|genetics|neuroscience|chemistry|science|ciencia|asteroid|comet|planet|space|mars|starship|entropy|thermodynamics)\b/],
+  ["Technology", /\b(ai|artificial intelligence|software|computer|code|algorithm|internet|startup|engineering|silicon|elon|musk|tesla|spacex|machine learning|crypto|digital|cyber|tecnologia)\b/],
+  ["Business", /\b(business|negocios|startup|founder|company|market|scale|venture|capital|management|product|growth|monopoly|zero to one|innovation|entrepreneur|steve jobs|apple|amazon|walton)\b/],
+  ["Economics", /\b(economics|economia|money|dinero|wealth|finance|invest|investor|munger|buffett|inflation|trade|capitalism|macro|compound|risk|pricing)\b/],
+  ["Psychology", /\b(psychology|psicologia|habit|thinking|bias|cognitive|behavior|decision|emotion|memory|attention|focus|sleep|motivation|brain|mental model|mente|puercoespin|porcupine)\b/],
+  ["History", /\b(history|historia|empire|civilization|rome|roman|greece|greek|century|revolution|biography|biografia|memoir|world war|ancient|chronicle)\b/],
+  ["Literature", /\b(novel|odyssey|iliad|pride|prejudice|frankenstein|siddhartha|gadsby|karenina|poetry|stories|fables|fiction|essay|essays|literatura)\b/],
 ];
 
 export function inferredConcepts(title: string, author: string): string[] {
@@ -54,9 +55,10 @@ export function ideaBooks(lib: LibraryBook[], stats: Record<string, BookStat>): 
   return lib.map(b => {
     const s = stats[b.id];
     const userTags = s?.tags ?? [];
-    const auto = userTags.length ? [] : inferredConcepts(b.title, b.author);
-    const allTags = userTags.length ? userTags : auto;
     const kind: ContentKind = b.kind ?? (b.format === "pdf" ? "pdf" : "book");
+    const analysis = analyzeSource({ title: b.title, author: b.author, kind, sourceUrl: b.sourceUrl });
+    const auto = userTags.length ? [] : inferredConcepts(b.title, `${b.author} ${analysis.subjects.join(" ")}`);
+    const allTags = userTags.length ? userTags : auto;
     return {
       id: b.id,
       title: b.title,
@@ -65,9 +67,10 @@ export function ideaBooks(lib: LibraryBook[], stats: Record<string, BookStat>): 
       marks: s?.n ?? 0,
       tags: allTags,
       topic: userTags[0] ?? auto[0] ?? NO_TOPIC,
-      key: fold(`${b.title} ${b.author} ${allTags.join(" ")} ${kind}`),
+      key: fold(`${b.title} ${b.author} ${analysis.subjects.join(" ")} ${allTags.join(" ")} ${kind}`),
       kind,
       ...(b.sourceUrl ? { sourceUrl: b.sourceUrl } : {}),
+      ...(analysis.subjects.length ? { subjects: analysis.subjects } : {}),
     };
   });
 }
@@ -121,7 +124,11 @@ export function graphOf(bs: IdeaBook[]): GraphData {
   const ids = bs.map(b => b.id);
   const byThing = new Map<string, number[]>();
   const add = (k: string, i: number) => { const l = byThing.get(k); if (l) l.push(i); else byThing.set(k, [i]); };
-  bs.forEach((b, i) => { for (const t of b.tags) add("t:" + t, i); if (b.author) add("a:" + b.author, i); });
+  bs.forEach((b, i) => {
+    for (const t of b.tags) add("t:" + t, i);
+    const analysis = analyzeSource({ title: b.title, author: b.author, kind: b.kind, sourceUrl: b.sourceUrl });
+    for (const thinker of analysis.mentors) add("a:" + fold(thinker), i);
+  });
   const w = new Map<number, number>();
   const N = bs.length;
   for (const l of byThing.values()) {

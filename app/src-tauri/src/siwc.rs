@@ -561,6 +561,138 @@ pub fn stop(req_id: String) {
     }
 }
 
+// ---- Sign in with OpenRouter (PKCE in the system browser) + external HTTPS launcher ----
+const OR_AUTHORIZE: &str = "https://openrouter.ai/auth";
+const OR_KEYS: &str = "https://openrouter.ai/api/v1/auth/keys";
+const PAGE_OR_OK: &str = "<!doctype html><meta charset=utf-8><meta name=viewport content=\"width=device-width\"><title>Vicaria</title><body style=\"font:18px system-ui;max-width:28em;margin:3em auto;padding:0 1em\"><h1>Vicaria</h1><p>OpenRouter is connected. You can go back to Vicaria.</p><p>OpenRouter está conectado. Puedes volver a Vicaria.</p>";
+
+struct OrPending {
+    listener: tokio::net::TcpListener,
+    path: String,
+    verifier: String,
+}
+fn or_pending() -> &'static Mutex<Option<OrPending>> {
+    static P: OnceLock<Mutex<Option<OrPending>>> = OnceLock::new();
+    P.get_or_init(|| Mutex::new(None))
+}
+fn or_cancelled() -> &'static tokio::sync::Notify {
+    static N: OnceLock<tokio::sync::Notify> = OnceLock::new();
+    N.get_or_init(tokio::sync::Notify::new)
+}
+
+pub fn open_external(url: &str) -> Result<(), String> {
+    let parsed = reqwest::Url::parse(url).map_err(|_| "invalid url".to_string())?;
+    if parsed.scheme() != "https" {
+        return Err("only https urls are allowed".into());
+    }
+    #[cfg(desktop)]
+    open_browser(parsed.as_str());
+    Ok(())
+}
+
+pub async fn or_begin() -> Result<String, String> {
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .map_err(|e| format!("openrouter:auth:{e}"))?;
+    let port = listener.local_addr().map_err(|e| e.to_string())?.port();
+    let nonce = b64url(&random(16));
+    let verifier = b64url(&random(32));
+    let path = format!("/openrouter/callback/{nonce}");
+    let callback = format!("http://127.0.0.1:{port}{path}");
+    let mut u = reqwest::Url::parse(OR_AUTHORIZE).expect("constant url");
+    u.query_pairs_mut()
+        .append_pair("callback_url", &callback)
+        .append_pair("code_challenge", &challenge(&verifier))
+        .append_pair("code_challenge_method", "S256");
+    *or_pending().lock().await = Some(OrPending { listener, path, verifier });
+    Ok(u.into())
+}
+
+pub async fn or_app_begin() -> Result<String, String> {
+    let url = or_begin().await?;
+    #[cfg(desktop)]
+    open_browser(&url);
+    Ok(url)
+}
+
+pub async fn or_finish(keys_endpoint: Option<&str>) -> Result<String, String> {
+    let p = or_pending().lock().await.take().ok_or("openrouter:auth:no sign-in started")?;
+    let expected_path = p.path.clone();
+    let wait = tokio::time::timeout(SIGN_IN_WAIT, async {
+        loop {
+            let (mut sock, _) = p.listener.accept().await.map_err(|e| e.to_string())?;
+            let mut buf = vec![0u8; 8192];
+            let n = tokio::time::timeout(Duration::from_secs(10), sock.read(&mut buf))
+                .await
+                .unwrap_or(Ok(0))
+                .unwrap_or(0);
+            let head = String::from_utf8_lossy(&buf[..n]).to_string();
+            let line = head.lines().next().unwrap_or("");
+            let target = line.split_whitespace().nth(1).unwrap_or("");
+            let Ok(u) = reqwest::Url::parse(&format!("http://127.0.0.1{target}")) else {
+                reply(&mut sock, "400 Bad Request", PAGE_FAIL).await;
+                continue;
+            };
+            if u.path() == "/favicon.ico" {
+                reply(&mut sock, "404 Not Found", "").await;
+                continue;
+            }
+            if u.path() != expected_path {
+                reply(&mut sock, "400 Bad Request", PAGE_FAIL).await;
+                continue;
+            }
+            let code = u.query_pairs().find(|(k, _)| k == "code").map(|(_, v)| v.into_owned());
+            match code {
+                Some(c) if !c.is_empty() => {
+                    reply(&mut sock, "200 OK", PAGE_OR_OK).await;
+                    return Ok::<String, String>(c);
+                }
+                _ => {
+                    reply(&mut sock, "200 OK", PAGE_FAIL).await;
+                    return Err("openrouter:denied".into());
+                }
+            }
+        }
+    });
+    let code = tokio::select! {
+        r = wait => r.map_err(|_| "openrouter:timeout".to_string())??,
+        _ = or_cancelled().notified() => return Err("openrouter:denied".into()),
+    };
+    drop(p.listener);
+
+    let endpoint = keys_endpoint.unwrap_or(OR_KEYS);
+    let payload = serde_json::json!({
+        "code": code,
+        "code_verifier": p.verifier,
+        "code_challenge_method": "S256"
+    })
+    .to_string();
+    let res = client()?
+        .post(endpoint)
+        .timeout(Duration::from_secs(30))
+        .header("content-type", "application/json")
+        .body(payload)
+        .send()
+        .await
+        .map_err(|e| format!("openrouter:network:{e}"))?;
+    let status = res.status().as_u16();
+    let body = res.text().await.unwrap_or_default();
+    if status != 200 {
+        return Err(format!("openrouter:http:{status}"));
+    }
+    let j: serde_json::Value = serde_json::from_str(&body).map_err(|e| format!("openrouter:parse:{e}"))?;
+    let key = j["key"].as_str().unwrap_or("").trim();
+    if key.is_empty() {
+        return Err("openrouter:nokey".into());
+    }
+    Ok(key.to_string())
+}
+
+pub async fn or_cancel() {
+    or_pending().lock().await.take();
+    or_cancelled().notify_waiters();
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -800,5 +932,55 @@ mod tests {
         let s = load(&c);
         assert!(s.access.is_none() && s.refresh.is_none() && s.client_id.as_deref() == Some("oaiapp_test") && !s.host_id.is_empty());
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn openrouter_browser_sign_in_exchanges_pkce_code_and_rejects_wrong_path() {
+        let keys_listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let keys_port = keys_listener.local_addr().unwrap().port();
+        let keys_url = format!("http://127.0.0.1:{keys_port}/api/v1/auth/keys");
+        let auth_url = reqwest::Url::parse(&or_begin().await.unwrap()).unwrap();
+        let q: std::collections::HashMap<_, _> = auth_url.query_pairs().into_owned().collect();
+        let expected_challenge = q["code_challenge"].clone();
+        let cb_url = q["callback_url"].clone();
+        assert_eq!(q["code_challenge_method"], "S256");
+
+        tokio::spawn(async move {
+            let (mut sock, _) = keys_listener.accept().await.unwrap();
+            let mut buf = vec![0u8; 8192];
+            let n = sock.read(&mut buf).await.unwrap();
+            let req = String::from_utf8_lossy(&buf[..n]);
+            let body = req.split("\r\n\r\n").nth(1).unwrap_or("");
+            let j: serde_json::Value = serde_json::from_str(body).unwrap();
+            let ok = j["code"] == "or_test_code"
+                && j["code_challenge_method"] == "S256"
+                && challenge(j["code_verifier"].as_str().unwrap_or("")) == expected_challenge;
+            let (status, out) = if ok {
+                (200, r#"{"key":"sk-or-v1-fake-test-key"}"#)
+            } else {
+                (400, r#"{"error":"bad_verifier"}"#)
+            };
+            let head = format!("HTTP/1.1 {status} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n", out.len());
+            let _ = sock.write_all(head.as_bytes()).await;
+            let _ = sock.write_all(out.as_bytes()).await;
+            let _ = sock.shutdown().await;
+        });
+
+        let waiting = tokio::spawn({
+            let keys_url = keys_url.clone();
+            async move { or_finish(Some(&keys_url)).await }
+        });
+        // Wrong callback path is rejected and listener stays alive for the real callback
+        let cb_parsed = reqwest::Url::parse(&cb_url).unwrap();
+        let bad = browser(&format!("http://127.0.0.1:{}/openrouter/callback/wrong?code=evil", cb_parsed.port().unwrap())).await;
+        assert!(bad.starts_with("HTTP/1.1 400"), "{bad}");
+        let page = browser(&format!("{cb_url}?code=or_test_code")).await;
+        assert!(page.contains("OpenRouter is connected"), "{page}");
+        let key = waiting.await.unwrap().unwrap();
+        assert_eq!(key, "sk-or-v1-fake-test-key");
+
+        // External launcher rejects non-https URLs
+        assert!(open_external("javascript:alert(1)").is_err());
+        assert!(open_external("http://example.com").is_err());
     }
 }
