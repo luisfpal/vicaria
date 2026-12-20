@@ -2,12 +2,13 @@
 import { readdirSync, readFileSync, statSync, writeFileSync, copyFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { join, relative } from "node:path";
+import { fileURLToPath } from "node:url";
 
-const DIST = process.env.VIC_DIST ? process.env.VIC_DIST.replace(/\/?$/, "/") : new URL("../dist/", import.meta.url).pathname;
+const DIST = process.env.VIC_DIST ? process.env.VIC_DIST.replace(/\/?$/, "/") : fileURLToPath(new URL("../dist/", import.meta.url));
 const BASE = (process.env.VIC_BASE || "/").replace(/\/$/, "");
 const SKIP = /(^|\/)(sw\.js|404\.html)$|^classics\/|^\.vite\//; // the classic is fetched once, on first run
 const files = [];
-const walk = d => { for (const f of readdirSync(d).sort()) { const p = join(d, f); if (statSync(p).isDirectory()) walk(p); else files.push(relative(DIST, p)); } };
+const walk = d => { for (const f of readdirSync(d).sort()) { const p = join(d, f); if (statSync(p).isDirectory()) walk(p); else files.push(relative(DIST, p).replace(/\\/g, "/")); } };
 walk(DIST);
 // Code only some answers need (math, diagrams) is not downloaded with the app: it is fetched the first time an answer
 // uses it and kept from then on (sw.js caches it). Found from Vite's manifest: what only mermaid or katex pull in.

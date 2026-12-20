@@ -4,8 +4,9 @@
 // chunk). Run by postbuild.mjs.
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
-const DIST = process.env.VIC_DIST ? process.env.VIC_DIST.replace(/\/?$/, "/") : new URL("../dist/", import.meta.url).pathname;
+const DIST = process.env.VIC_DIST ? process.env.VIC_DIST.replace(/\/?$/, "/") : fileURLToPath(new URL("../dist/", import.meta.url));
 const entriesOf = f => [...readFileSync(new URL(`../src/i18n/${f}`, import.meta.url), "utf8").matchAll(/^\s*"([^"]+)": ("(?:[^"\\]|\\.)*"),/gm)].map(m => [m[1], JSON.parse(m[2])]);
 const keysOf = f => entriesOf(f).map(e => e[0]);
 const core = new Set(keysOf("en.ts"));
