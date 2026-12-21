@@ -200,11 +200,29 @@ export function VideoPlayer({
     try { localStorage.setItem(CC_KEY, next ? "1" : "0"); } catch { /* ignore */ }
   };
 
+  const PlaySvg = () => (
+    <svg width="12" height="12" viewBox="0 0 16 16" aria-hidden="true" style="display:block;flex:0 0 auto">
+      <path d="M4.2 2.7a.8.8 0 0 1 1.2-.7l8.2 5.3a.8.8 0 0 1 0 1.4L5.4 14a.8.8 0 0 1-1.2-.7V2.7z" fill="currentColor" />
+    </svg>
+  );
+  const PauseSvg = () => (
+    <svg width="12" height="12" viewBox="0 0 16 16" aria-hidden="true" style="display:block;flex:0 0 auto">
+      <rect x="3.2" y="2.5" width="3.4" height="11" rx="1.2" fill="currentColor" />
+      <rect x="9.4" y="2.5" width="3.4" height="11" rx="1.2" fill="currentColor" />
+    </svg>
+  );
+  const ExpandSvg = () => (
+    <svg width="12" height="12" viewBox="0 0 16 16" aria-hidden="true" style="display:block;flex:0 0 auto">
+      <path d="M9.5 2.5h4v4M13.5 2.5L9 7M6.5 13.5h-4v-4M2.5 13.5L7 9" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+    </svg>
+  );
+
   if (!open) {
     return (
       <div class="yt-collapsed" dir="ltr">
-        <button type="button" class="chip on" onClick={onToggle}>
-          ▶ {t("video.watchIsolated")}
+        <button type="button" class="chip on ico-inline" onClick={onToggle}>
+          <PlaySvg />
+          <span>{t("video.watchIsolated")}</span>
         </button>
         <button type="button" class="chip" onClick={onAsk}>
           {t("video.askVideo")}
@@ -218,11 +236,14 @@ export function VideoPlayer({
     );
   }
 
-  const origin = typeof location !== "undefined" && /^https?:/.test(location.origin) ? `&origin=${encodeURIComponent(location.origin)}` : "";
+  // Only send origin= for real https/localhost origins; Android Tauri runs on http://tauri.localhost which YouTube rejects.
+  const canSendOrigin = typeof location !== "undefined"
+    && (location.protocol === "https:" || location.hostname === "localhost" || location.hostname === "127.0.0.1");
+  const origin = canSendOrigin ? `&origin=${encodeURIComponent(location.origin)}` : "";
   const startSec = seekTo && seekTo.sec > 0 ? Math.floor(seekTo.sec) : curSec > 2 ? Math.floor(curSec) : 0;
   const startParam = startSec > 0 ? `&start=${startSec}` : "";
   const ccParam = cc ? `&cc_load_policy=1&cc_lang_pref=${encodeURIComponent(uiLang.slice(0, 2))}` : "";
-  const src = `https://www.youtube-nocookie.com/embed/${videoId}?enablejsapi=1&rel=0&modestbranding=1&playsinline=1&iv_load_policy=3${ccParam}${startParam}${origin}`;
+  const src = `https://www.youtube.com/embed/${videoId}?enablejsapi=1&rel=0&modestbranding=1&playsinline=1&iv_load_policy=3${ccParam}${startParam}${origin}`;
 
   return (
     <section class={`yt-dock ${cinema ? "cinema" : ""}`} dir="ltr" aria-label={t("video.playerLabel")}>
@@ -243,7 +264,8 @@ export function VideoPlayer({
           key={`${videoId}-${cc ? "cc" : "nocc"}`}
           src={src}
           title={title}
-          allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+          referrerPolicy="strict-origin-when-cross-origin"
+          allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
           allowFullScreen
           onLoad={() => {
             frameRef.current?.contentWindow?.postMessage(JSON.stringify({ event: "listening" }), "*");
@@ -254,8 +276,8 @@ export function VideoPlayer({
       {!cinema && (
         <div class="yt-controls">
           <button type="button" class="chip small" onClick={() => nudge(-10)} aria-label={t("listen.rewind10")}>-10s</button>
-          <button type="button" class="btn small yt-play" onClick={togglePlay} aria-label={playing ? t("listen.pause") : t("listen.play")}>
-            {playing ? `⏸ ${t("listen.pause")}` : `▶ ${t("listen.play")}`}
+          <button type="button" class="btn small yt-play ico-inline" onClick={togglePlay} aria-label={playing ? t("listen.pause") : t("listen.play")}>
+            {playing ? <><PauseSvg /><span>{t("listen.pause")}</span></> : <><PlaySvg /><span>{t("listen.play")}</span></>}
           </button>
           <button type="button" class="chip small" onClick={() => nudge(15)} aria-label={t("listen.forward15")}>+15s</button>
           {curSec > 0 && <span class="muted small yt-time">{formatTimestamp(curSec)}</span>}
@@ -266,8 +288,9 @@ export function VideoPlayer({
           <button type="button" class={`chip small ${cc ? "on" : ""}`} aria-pressed={cc} title={t("video.captions")} onClick={toggleCc}>
             CC
           </button>
-          <button type="button" class="chip small" onClick={() => setCinema(true)} aria-label={t("video.cinema")}>
-            ⤢ {t("video.cinema")}
+          <button type="button" class="chip small ico-inline" onClick={() => setCinema(true)} aria-label={t("video.cinema")}>
+            <ExpandSvg />
+            <span>{t("video.cinema")}</span>
           </button>
           {onToggleTranscript && (
             <button type="button" class={`chip small ${showTranscript ? "on" : ""}`} aria-pressed={showTranscript} onClick={onToggleTranscript}>

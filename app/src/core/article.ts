@@ -678,14 +678,74 @@ export function youtubeXmlToArticle(
   };
 }
 
-// The caption track to read: one a person wrote in the language spoken in the video (the automatic track's language
-// is the spoken one), else a written English one, else the automatic track, else the first.
+// Detect the language of a short title + description (e.g. a YouTube video) so caption track selection never falls
+// back to an alphabetically-first unrelated language like Arabic on a Spanish video.
+function detectVideoLang(title?: string, description?: string): string {
+  const sample = `${title || ""} ${description || ""}`.trim();
+  if (!sample) return "";
+  if (/[\u0600-\u06FF]{4,}/.test(sample)) return "ar";
+  if (/[\u0590-\u05FF]{4,}/.test(sample)) return "he";
+  if (/[\u3040-\u30FF]{3,}/.test(sample)) return "ja";
+  if (/[\uAC00-\uD7AF]{3,}/.test(sample)) return "ko";
+  if (/[\u4E00-\u9FFF]{4,}/.test(sample)) return "zh";
+  if (/[\u0400-\u04FF]{4,}/.test(sample)) return "ru";
+  const longGuess = guessLang(sample, "");
+  if (longGuess) return longGuess;
+  const words = sample.toLowerCase().split(/[^a-záéíóúñüàèìòùçâêîôûäöß]+/).slice(0, 400);
+  const n = Object.fromEntries(Object.keys(STOP).map(l => [l, 0])) as Record<string, number>;
+  for (const w of words) for (const l in STOP) if (STOP[l].has(w)) n[l]++;
+  // Spanish inverted punctuation / ñ are strong signals even in a short title
+  if (/[¡¿ñ]/i.test(sample)) n.es += 2;
+  const [a, b] = Object.entries(n).sort((x, y) => y[1] - x[1]);
+  return a[1] >= 2 && a[1] > b[1] ? a[0] : "";
+}
+
+// The caption track to read: match the video's spoken/title language first (preferring a human-written track over
+// auto-generated captions), then YouTube's default audio caption track, then the reader's language, then English,
+// then any ASR track, and only as a last resort the first track.
 export interface CaptionTrack { baseUrl: string; languageCode: string; kind?: string }
-export function pickCaptionTrack(tracks: CaptionTrack[]): CaptionTrack | null {
-  const spoken = tracks.find(t => t.kind === "asr")?.languageCode.split("-")[0];
+export interface CaptionPickHint {
+  title?: string;
+  description?: string;
+  preferredLang?: string;
+  defaultTrackIndex?: number;
+}
+export function pickCaptionTrack(tracks: CaptionTrack[], hint?: CaptionPickHint): CaptionTrack | null {
+  if (!tracks.length) return null;
+  const base = (c?: string) => (c || "").toLowerCase().split(/[-_]/)[0];
   const written = tracks.filter(t => t.kind !== "asr");
-  return (spoken && written.find(t => t.languageCode.split("-")[0] === spoken)) || written.find(t => t.languageCode.startsWith("en"))
-    || tracks.find(t => t.kind === "asr") || tracks[0] || null;
+  const asrTracks = tracks.filter(t => t.kind === "asr");
+  const forLang = (lang: string): CaptionTrack | undefined => {
+    const l = base(lang);
+    if (!l) return undefined;
+    return written.find(t => base(t.languageCode) === l) || asrTracks.find(t => base(t.languageCode) === l);
+  };
+
+  const textLang = detectVideoLang(hint?.title, hint?.description);
+  if (textLang) {
+    const hit = forLang(textLang);
+    if (hit) return hit;
+  }
+
+  const defIdx = hint?.defaultTrackIndex;
+  if (typeof defIdx === "number" && defIdx >= 0 && defIdx < tracks.length) {
+    const defTrack = tracks[defIdx];
+    const defLang = base(defTrack.languageCode);
+    if (!textLang || defLang === textLang) return forLang(defLang) || defTrack;
+  }
+
+  const spoken = base(asrTracks[0]?.languageCode);
+  if (spoken) {
+    const hit = forLang(spoken);
+    if (hit) return hit;
+  }
+
+  if (hint?.preferredLang) {
+    const hit = forLang(hint.preferredLang);
+    if (hit) return hit;
+  }
+
+  return forLang("en") || asrTracks[0] || tracks[0] || null;
 }
 
 export function spotifyEpisodeFromUrl(url: string): string | null {
@@ -816,7 +876,12 @@ export async function fetchArticleEpub(
     // Tier 4: Watch-first distraction-free video entry (title + thumbnail + chapters/overview, zero dead-ends)
     let j: {
       videoDetails?: { title?: string; author?: string; shortDescription?: string };
-      captions?: { playerCaptionsTracklistRenderer?: { captionTracks?: CaptionTrack[] } };
+      captions?: {
+        playerCaptionsTracklistRenderer?: {
+          captionTracks?: CaptionTrack[];
+          audioTracks?: { defaultCaptionTrackIndex?: number }[];
+        };
+      };
       streamingData?: { adaptiveFormats?: { url?: string; mimeType?: string; bitrate?: number; contentLength?: string }[] };
     } = {};
     if (opts.player) {
@@ -842,7 +907,12 @@ export async function fetchArticleEpub(
     }
     const named = videoTitleAuthor(j.videoDetails?.title || "YouTube video", j.videoDetails?.author || "YouTube");
     const chapters = parseDescriptionChapters(j.videoDetails?.shortDescription || "");
-    const track = pickCaptionTrack(j.captions?.playerCaptionsTracklistRenderer?.captionTracks ?? []);
+    const capList = j.captions?.playerCaptionsTracklistRenderer;
+    const track = pickCaptionTrack(capList?.captionTracks ?? [], {
+      title: named.title,
+      description: j.videoDetails?.shortDescription,
+      defaultTrackIndex: capList?.audioTracks?.[0]?.defaultCaptionTrackIndex,
+    });
 
     let art: ExtractedArticle | null = null;
     if (track) {

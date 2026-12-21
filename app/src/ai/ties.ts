@@ -216,7 +216,7 @@ export async function askAboutModel(
       : [
           "Write crisp, structured markdown (short ## headings, **bold** key terms, concise lists where helpful, and plain connected prose). Do not repeat the model's name as a giant # heading at the top; dive straight into the insight.",
           "Ground your answer in the reader's tied passages and library books whenever relevant, citing exact book/article titles in brackets like [Meditations], and clearly distinguish examples from the reader's library vs. general examples.",
-          "Use LaTeX ($...$ or $$...$$) if math clarifies the idea, and optionally a ```diagram JSON block only when visual geometry teaches more than prose.",
+          'Use LaTeX ($...$ or $$...$$) if math clarifies the idea, and optionally a ```diagram JSON block only when visual geometry teaches more than prose: {"type":"cycle"|"process"|"cause"|"map","title":"...","nodes":[{"id":"a","label":"2 to 5 words"}],"edges":[{"from":"a","to":"b","label":"1 to 3 words"}]}.',
           "At the very end, on its own line, add \"FOLLOWUPS:\" followed by 3 short, specific follow-up questions separated by \" | \" that deepen understanding or practical application.",
         ].join("\n\n"),
     ctxLines.filter(Boolean).join("\n"),
@@ -485,7 +485,7 @@ export async function askLibrary(
     ctx.spoken
       ? SPOKEN_VOICE_RULES
       : [
-          "Write crisp, structured markdown (short ## headings, **bold** key terms, concise lists where helpful, and plain connected prose). Use LaTeX ($...$ or $$...$$) when math clarifies, or a ```diagram JSON block when a visual map beats prose.",
+          'Write crisp, structured markdown (short ## headings, **bold** key terms, concise lists where helpful, and plain connected prose). Use LaTeX ($...$ or $$...$$) when math clarifies, or a ```diagram JSON block when a visual map beats prose: {"type":"cycle"|"process"|"cause"|"map","title":"...","nodes":[{"id":"a","label":"2 to 5 words"}],"edges":[{"from":"a","to":"b","label":"1 to 3 words"}]}.',
           "Cite exact book, article, or video titles from the library in brackets like [Meditations] whenever drawing from them. When bringing in insights from the reader's chosen mentors who do not yet have a saved book in the library, label those clearly as mentor perspective rather than a library citation.",
           "At the very end, on its own line, add \"FOLLOWUPS:\" followed by 3 short, specific follow-up questions separated by \" | \".",
         ].join("\n\n"),

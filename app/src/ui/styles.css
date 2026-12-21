@@ -767,6 +767,7 @@ input[type="range"] { accent-color: var(--ink); }
 .libchat-rail-top { display: flex; align-items: center; gap: 8px; padding: 12px; border-bottom: 1px solid var(--line); }
 .libchat-rail-close { display: none; }
 .libchat-rail-list { flex: 1 1 auto; overflow-y: auto; padding: 8px; display: flex; flex-direction: column; gap: 4px; }
+.libchat-rail-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 14px; border-top: 1px solid var(--line); }
 .libchat-item { border-radius: 10px; }
 .libchat-item.on { background: color-mix(in srgb, var(--accent) 14%, transparent); }
 .libchat-item-btn { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 9px 10px; border: 0; border-radius: 10px; background: none; color: var(--ink); text-align: left; font: inherit; font-size: 14px; }
@@ -835,19 +836,20 @@ input[type="range"] { accent-color: var(--ink); }
 .vpick-play:hover { border-color: var(--accent); color: var(--accent); }
 
 @media (max-width: 859px) {
-  .page.ideas.chat-mode { padding: 10px 10px calc(10px + var(--sab)); }
+  .page.ideas.chat-mode { padding: 8px 8px calc(8px + var(--sab)); }
   .page.ideas.chat-mode > h1 { display: none; }
-  .page.ideas.chat-mode .lib-tools { margin-bottom: 8px; }
-  .libchat { height: calc(100dvh - 114px); border-radius: 12px; }
+  .page.ideas.chat-mode .lib-tools { margin-bottom: 6px; }
+  .libchat { height: calc(100dvh - var(--sat) - var(--sab) - 122px); min-height: 360px; border-radius: 12px; }
   .libchat-main { border-radius: 12px; }
   .libchat-composer { border-radius: 0 0 12px 12px; padding: 8px 10px; }
   .libchat-rail { position: fixed; top: 0; left: 0; bottom: 0; z-index: 75; width: min(296px, 84vw); border-radius: 0; padding-top: var(--sat); padding-bottom: var(--sab); transform: translateX(-105%); transition: transform .2s ease; box-shadow: 8px 0 32px rgba(0,0,0,.35); }
   .libchat-rail.open { transform: translateX(0); }
   .libchat-rail-close { display: grid; width: 32px; height: 32px; }
   .libchat-rail-scrim { display: block; position: fixed; inset: 0; z-index: 70; background: rgba(0,0,0,.45); }
-  .libchat-hist-btn, .libchat-mob-new { display: inline-flex; }
-  .libchat-head { padding: 7px 10px; overflow: visible; gap: 5px; }
-  .libchat-head .chip.small { padding: 4px 8px; font-size: 12.5px; }
+  .libchat-hist-btn { display: inline-flex; }
+  .libchat-mob-new, .libchat-desk-act { display: none; }
+  .libchat-head { padding: 7px 10px; overflow: visible; gap: 6px; }
+  .libchat-head .chip.small { padding: 5px 10px; font-size: 12.5px; }
   .libchat-head-left { min-width: 0; flex: 1 1 auto; overflow-x: auto; scrollbar-width: none; padding-right: 4px; }
   .libchat-head-left::-webkit-scrollbar { display: none; }
   .libchat-lenses { padding: 6px 22px 6px 10px; }
@@ -871,7 +873,11 @@ details.keys > summary { cursor: pointer; padding: 6px 0; color: var(--muted); }
 details.keys[open] > summary { margin-bottom: 8px; }
 
 /* Distraction-free Zen YouTube theater & Cinema Focus Mode (Steve Jobs / iOS-style minimalism) */
-.yt-dock { max-width: min(var(--measure), calc(100vw - 24px)); margin: 16px auto 8px; border: 1px solid var(--line); border-radius: 16px; background: var(--surface, var(--paper)); overflow: hidden; box-shadow: 0 10px 30px rgba(0, 0, 0, .14); }
+.yt-dock { max-width: min(880px, calc(100vw - 16px)); margin: 14px auto 12px; border: 1px solid var(--line); border-radius: 16px; background: var(--surface, var(--paper)); overflow: hidden; box-shadow: 0 12px 34px rgba(0, 0, 0, .14); }
+@media (max-width: 680px) {
+  .yt-dock { max-width: calc(100vw - 8px); margin: 8px auto 12px; border-radius: 14px; }
+  .yt-controls { padding: 8px 10px; gap: 5px; }
+}
 .yt-dock.cinema { position: fixed; inset: 0; z-index: 80; max-width: none; margin: 0; border: 0; border-radius: 0; background: #000; display: flex; flex-direction: column; justify-content: center; align-items: center; padding: var(--sat) var(--sar) var(--sab) var(--sal); box-shadow: none; }
 .yt-dock.cinema .yt-frame { width: 100%; max-height: 100%; aspect-ratio: 16 / 9; }
 @media (orientation: landscape) {

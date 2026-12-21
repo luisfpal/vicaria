@@ -1,0 +1,91 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 368" width="880" height="368" role="img" aria-label="How Vicaria works: Read and Listen, Save and Clip, Ask and Connect, Revisit and Apply. Everything stays on your devices with optional encrypted sync and optional passage-only AI.">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5" fill="none" stroke="#e5a076" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+    <marker id="arrow-muted" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5" fill="none" stroke="#a69f93" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+  </defs>
+
+  <!-- Canvas -->
+  <rect x="0.5" y="0.5" width="879" height="367" rx="18" fill="#121110" stroke="#2c2925"/>
+
+  <!-- Section 1 label -->
+  <text x="28" y="34" fill="#a69f93" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', system-ui, sans-serif" font-size="11.5" font-weight="600" letter-spacing="1.4">THE READING LOOP</text>
+
+  <!-- Step 1 -->
+  <g transform="translate(28, 48)">
+    <rect width="186" height="92" rx="13" fill="#1c1b19" stroke="#332f2b"/>
+    <text x="16" y="25" fill="#e5a076" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif" font-size="11" font-weight="700" letter-spacing="0.8">01</text>
+    <text x="16" y="49" fill="#eee9df" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif" font-size="15.5" font-weight="600">Read &amp; Listen</text>
+    <text x="16" y="71" fill="#a69f93" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif" font-size="12.5">Books, essays, YouTube</text>
+  </g>
+
+  <!-- Arrow 1 -> 2 -->
+  <line x1="219" y1="94" x2="239" y2="94" stroke="#e5a076" stroke-width="1.8" marker-end="url(#arrow)"/>
+
+  <!-- Step 2 -->
+  <g transform="translate(242, 48)">
+    <rect width="186" height="92" rx="13" fill="#1c1b19" stroke="#332f2b"/>
+    <text x="16" y="25" fill="#e5a076" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif" font-size="11" font-weight="700" letter-spacing="0.8">02</text>
+    <text x="16" y="49" fill="#eee9df" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif" font-size="15.5" font-weight="600">Save &amp; Clip</text>
+    <text x="16" y="71" fill="#a69f93" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif" font-size="12.5">Highlights, notes, photos</text>
+  </g>
+
+  <!-- Arrow 2 -> 3 -->
+  <line x1="433" y1="94" x2="453" y2="94" stroke="#e5a076" stroke-width="1.8" marker-end="url(#arrow)"/>
+
+  <!-- Step 3 -->
+  <g transform="translate(456, 48)">
+    <rect width="186" height="92" rx="13" fill="#1c1b19" stroke="#332f2b"/>
+    <text x="16" y="25" fill="#e5a076" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif" font-size="11" font-weight="700" letter-spacing="0.8">03</text>
+    <text x="16" y="49" fill="#eee9df" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif" font-size="15.5" font-weight="600">Ask &amp; Connect</text>
+    <text x="16" y="71" fill="#a69f93" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif" font-size="12.5">Cited answers &amp; graph</text>
+  </g>
+
+  <!-- Arrow 3 -> 4 -->
+  <line x1="647" y1="94" x2="667" y2="94" stroke="#e5a076" stroke-width="1.8" marker-end="url(#arrow)"/>
+
+  <!-- Step 4 -->
+  <g transform="translate(670, 48)">
+    <rect width="182" height="92" rx="13" fill="#1c1b19" stroke="#332f2b"/>
+    <text x="16" y="25" fill="#e5a076" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif" font-size="11" font-weight="700" letter-spacing="0.8">04</text>
+    <text x="16" y="49" fill="#eee9df" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif" font-size="15.5" font-weight="600">Revisit &amp; Apply</text>
+    <text x="16" y="71" fill="#a69f93" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif" font-size="12.5">Daily spaced review</text>
+  </g>
+
+  <!-- Divider -->
+  <line x1="28" y1="166" x2="852" y2="166" stroke="#2a2724" stroke-width="1"/>
+
+  <!-- Section 2 label -->
+  <text x="28" y="194" fill="#a69f93" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', system-ui, sans-serif" font-size="11.5" font-weight="600" letter-spacing="1.4">PRIVATE BY DEFAULT</text>
+
+  <!-- Left card: On your devices + Sync -->
+  <g transform="translate(28, 208)">
+    <rect width="468" height="134" rx="14" fill="#1c1b19" stroke="#332f2b"/>
+    <rect x="16" y="16" width="106" height="24" rx="12" fill="#e5a076" fill-opacity="0.14"/>
+    <text x="27" y="32" fill="#e5a076" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif" font-size="11.5" font-weight="600">100% OFFLINE</text>
+
+    <text x="16" y="64" fill="#eee9df" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif" font-size="16" font-weight="600">Your devices</text>
+    <text x="16" y="85" fill="#a69f93" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif" font-size="13">Library, local voice, highlights, Clips, Daily review</text>
+
+    <line x1="16" y1="100" x2="452" y2="100" stroke="#2c2925" stroke-width="1"/>
+    <text x="16" y="120" fill="#d5cfc5" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif" font-size="12">Sync: direct P2P on Wi-Fi or end-to-end encrypted Nostr relay</text>
+  </g>
+
+  <!-- Connector between Device and Optional AI -->
+  <line x1="502" y1="275" x2="532" y2="275" stroke="#a69f93" stroke-width="1.6" stroke-dasharray="4 3" marker-end="url(#arrow-muted)"/>
+
+  <!-- Right card: Optional AI -->
+  <g transform="translate(536, 208)">
+    <rect width="316" height="134" rx="14" fill="#1c1b19" stroke="#332f2b" stroke-dasharray="5 4"/>
+    <rect x="16" y="16" width="98" height="24" rx="12" fill="#ffffff" fill-opacity="0.08"/>
+    <text x="27" y="32" fill="#d5cfc5" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif" font-size="11.5" font-weight="600">OPTIONAL AI</text>
+
+    <text x="16" y="64" fill="#eee9df" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif" font-size="16" font-weight="600">Only when you ask</text>
+    <text x="16" y="85" fill="#a69f93" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif" font-size="13">ChatGPT sign-in, local CLI, or API key</text>
+    <line x1="16" y1="100" x2="300" y2="100" stroke="#2c2925" stroke-width="1"/>
+    <text x="16" y="120" fill="#e5a076" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif" font-size="12" font-weight="500">Sends only needed passages, never a full book</text>
+  </g>
+</svg>

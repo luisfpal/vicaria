@@ -62,4 +62,40 @@ describe("rendering answers", () => {
     expect(citeLabel("The Tail End", "1.27")).toBe("The Tail End ¶27");
     expect(citeLabel("A very long chapter title about many things", "3.2")).toBe("A very long…  ¶2".replace("  ", " "));
   });
+
+  it("renders model-emitted graph JSON with concept/nodes/edges as an SVG diagram instead of raw JSON", () => {
+    const raw = [
+      "The synthesis is yours already.",
+      "",
+      "```json",
+      JSON.stringify({
+        concept: "library synthesis loop",
+        nodes: [
+          { id: "perceive", label: "Honest perception" },
+          { id: "position", label: "Leverage and positioning" },
+          { id: "compound", label: "Compounding self-audit" },
+          { id: "evidence", label: "Reality grades the map" },
+        ],
+        edges: [
+          { from: "perceive", to: "position", label: "guides" },
+          { from: "position", to: "compound", label: "amplifies" },
+          { from: "compound", to: "evidence", label: "tests" },
+          { from: "evidence", to: "perceive", label: "corrects" },
+        ],
+      }, null, 2),
+      "```",
+    ].join("\n");
+    const html = renderAnswer(raw);
+    expect(html).toContain("<svg");
+    expect(html).toContain("library synthesis loop");
+    expect(html).not.toContain('"concept"');
+    expect(html).not.toContain("<pre>");
+  });
+
+  it("suppresses unparseable ```diagram fences instead of dumping raw JSON to the reader", () => {
+    const html = renderAnswer("Intro\n\n```diagram\n{not valid json\n```\n\nOutro");
+    expect(html).toContain("Intro");
+    expect(html).toContain("Outro");
+    expect(html).not.toContain("not valid json");
+  });
 });

@@ -377,3 +377,41 @@ describe("X posts, X Articles, and quoted posts", () => {
     }
   });
 });
+
+import { pickCaptionTrack } from "../src/core/article";
+describe("YouTube caption track selection", () => {
+  it("picks the Spanish track for a Spanish video instead of alphabetically-first Arabic", () => {
+    const tracks = [
+      { baseUrl: "https://yt/ar", languageCode: "ar" },
+      { baseUrl: "https://yt/de", languageCode: "de" },
+      { baseUrl: "https://yt/es", languageCode: "es" },
+      { baseUrl: "https://yt/fr", languageCode: "fr" },
+    ];
+    const picked = pickCaptionTrack(tracks, {
+      title: "El trabajo duro te condena a la pobreza (¡Nadie te lo dijo!) | Schopenhauer",
+      description: "La pregunta incómoda sobre tu dinero y cómo pensar en la libertad.",
+    });
+    expect(picked?.languageCode).toBe("es");
+  });
+
+  it("prefers a human-written track over ASR in the same language, and respects defaultTrackIndex", () => {
+    const tracks = [
+      { baseUrl: "https://yt/ar", languageCode: "ar" },
+      { baseUrl: "https://yt/es-asr", languageCode: "es", kind: "asr" },
+      { baseUrl: "https://yt/es-man", languageCode: "es" },
+    ];
+    expect(pickCaptionTrack(tracks, { title: "El trabajo duro" })?.baseUrl).toBe("https://yt/es-man");
+    expect(pickCaptionTrack(
+      [{ baseUrl: "https://yt/ar", languageCode: "ar" }, { baseUrl: "https://yt/ja", languageCode: "ja" }],
+      { title: "Test", defaultTrackIndex: 1 },
+    )?.languageCode).toBe("ja");
+  });
+
+  it("still picks Arabic when the video title itself is Arabic", () => {
+    const tracks = [
+      { baseUrl: "https://yt/ar", languageCode: "ar" },
+      { baseUrl: "https://yt/en", languageCode: "en" },
+    ];
+    expect(pickCaptionTrack(tracks, { title: "اسمح لي أن أبدأ بسؤال مزعج عن المال" })?.languageCode).toBe("ar");
+  });
+});

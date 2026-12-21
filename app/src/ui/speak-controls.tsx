@@ -90,8 +90,10 @@ export function SpeakControls({
 
   return (
     <span class="speak-inline" role="group" aria-label={t("voice.listen")}>
-      <button type="button" class="chip small on" onClick={() => void togglePlay()}>
-        {st.paused ? `▶ ${t("listen.play")}` : `⏸ ${t("listen.pause")}`}
+      <button type="button" class="chip small on ico-inline" onClick={() => void togglePlay()}>
+        {st.paused
+          ? <><svg width="11" height="11" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.2 2.7a.8.8 0 0 1 1.2-.7l8.2 5.3a.8.8 0 0 1 0 1.4L5.4 14a.8.8 0 0 1-1.2-.7V2.7z" fill="currentColor" /></svg><span>{t("listen.play")}</span></>
+          : <><svg width="11" height="11" viewBox="0 0 16 16" aria-hidden="true"><rect x="3.2" y="2.5" width="3.4" height="11" rx="1.2" fill="currentColor" /><rect x="9.4" y="2.5" width="3.4" height="11" rx="1.2" fill="currentColor" /></svg><span>{t("listen.pause")}</span></>}
       </button>
       <button type="button" class="chip small" aria-label={t("listen.speed")} onClick={() => void cycleRate()}>
         {st.rate}×

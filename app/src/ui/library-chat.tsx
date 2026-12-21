@@ -464,6 +464,25 @@ export function LibraryChat({
             })
           )}
         </div>
+
+        {activeThread && (
+          <div class="libchat-rail-foot">
+            <button
+              type="button"
+              class="link small"
+              onClick={() => { setRenameVal(activeThread.title); setRenaming(true); setSidebarOpen(false); }}
+            >
+              {t("studio.rename")}
+            </button>
+            <button
+              type="button"
+              class="link small danger"
+              onClick={() => { setSidebarOpen(false); void removeThread(activeThread.id); }}
+            >
+              {t("studio.deleteThread")}
+            </button>
+          </div>
+        )}
       </aside>
 
       {sidebarOpen && <div class="libchat-rail-scrim" onClick={() => setSidebarOpen(false)} />}
@@ -501,10 +520,10 @@ export function LibraryChat({
           <div class="row" style="gap:6px;flex-wrap:nowrap">
             {activeThread && !renaming && (
               <>
-                <button type="button" class="link small" onClick={() => { setRenameVal(activeThread.title); setRenaming(true); }}>
+                <button type="button" class="link small libchat-desk-act" onClick={() => { setRenameVal(activeThread.title); setRenaming(true); }}>
                   {t("studio.rename")}
                 </button>
-                <button type="button" class="link small danger" onClick={() => void removeThread(activeThread.id)}>
+                <button type="button" class="link small danger libchat-desk-act" onClick={() => void removeThread(activeThread.id)}>
                   {t("studio.deleteThread")}
                 </button>
               </>

@@ -52,11 +52,14 @@ md.use({
       const lang = (t.lang || "").trim().split(/\s/)[0].toLowerCase();
       if (lang === "diagram") {
         const rendered = renderDiagram(t.text);
-        if (rendered) return rendered;
-        return `<pre><code class="lang-diagram">${esc(t.text)}</code></pre>`;
+        return rendered || "";
       }
       // Models sometimes fence a diagram as ```json (or with no language): render it when it parses as one of ours.
-      if ((lang === "json" || lang === "") && /"?type"?\s*:\s*"(cause|process|cycle|map|compare|timeline|plot)"/.test(t.text)) {
+      if (
+        (lang === "json" || lang === "")
+        && (/"?type"?\s*:\s*"(cause|process|cycle|map|compare|timeline|plot)"/.test(t.text)
+          || (/"?nodes"?\s*:\s*\[/.test(t.text) && /"?edges"?\s*:\s*\[/.test(t.text)))
+      ) {
         const rendered = renderDiagram(t.text);
         if (rendered) return rendered;
       }

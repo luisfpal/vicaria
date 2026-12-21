@@ -2,6 +2,13 @@
 
 Notable changes for readers and contributors. Newest first. Versions follow `app/package.json`.
 
+## 1.1.1 (2026-12-20)
+
+- **Android YouTube playback and Spanish caption accuracy.** Fixed Android WebView blocking YouTube embeds (`net::ERR_BLOCKED_BY_RESPONSE`), removed Android's default green bugdroid video poster, added strict referrer policy, and improved caption track selection so Spanish and other non-English videos no longer fall back to alphabetically-first Arabic captions or flip UI chrome backwards.
+- **Zero raw diagram JSON in AI chat.** Normalized model-emitted graph JSON blocks (`concept`, `nodes`, `edges`) into crisp semantic SVG diagrams and suppressed unparseable diagram fences so raw JSON never leaks into reader replies.
+- **Cleaner mobile Library Chat and media controls.** Fixed mobile Library Chat viewport height and safe-area padding so the header never overlaps the top bar and the composer sits cleanly above Android navigation buttons; moved mobile Rename/Delete actions into the Chats drawer; replaced system-emoji Play/Pause/Stop icons with crisp monochrome SVGs; and enlarged the distraction-free YouTube video stage.
+- **README visual polish.** Added an explicit Download call-to-action with crisp local platform icons and replaced the fixed-width ASCII diagram with responsive light and dark SVG architecture diagrams.
+
 ## 1.1.0 (2026-12-20)
 
 - **Personal Clips and 1,000+ photo gallery.** Under Places > Clips, save standalone phrases, quotes, notes, and

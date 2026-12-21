@@ -24,11 +24,7 @@
       }
     ],
     "security": {
-      "csp": null,
-      "headers": {
-        "Cross-Origin-Opener-Policy": "same-origin",
-        "Cross-Origin-Embedder-Policy": "credentialless"
-      }
+      "csp": null
     }
   },
   "bundle": {

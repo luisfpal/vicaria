@@ -495,8 +495,10 @@ function LessonView({ id, all }: { id: string; all: All }) {
       <p class="muted small">{[l.people.length ? t("wiser.people", { list: l.people.join(", ") }) : "", l.models.length ? t("wiser.models", { list: l.models.join(", ") }) : ""].filter(Boolean).join(" · ")}</p>
 
       <div class="lesson-audio" role="region" aria-label={t("voice.listen")} style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:10px 12px;border:1px solid var(--line);border-radius:12px;margin:12px 0">
-        <button type="button" class="btn small" onClick={() => void toggleLessonAudio()}>
-          {!isThis ? `▶ ${t("voice.listen")}` : spk.paused ? `▶ ${t("listen.play")}` : `⏸ ${t("listen.pause")}`}
+        <button type="button" class="btn small ico-inline" onClick={() => void toggleLessonAudio()}>
+          {!isThis || spk.paused
+            ? <><svg width="11" height="11" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.2 2.7a.8.8 0 0 1 1.2-.7l8.2 5.3a.8.8 0 0 1 0 1.4L5.4 14a.8.8 0 0 1-1.2-.7V2.7z" fill="currentColor" /></svg><span>{!isThis ? t("voice.listen") : t("listen.play")}</span></>
+            : <><svg width="11" height="11" viewBox="0 0 16 16" aria-hidden="true"><rect x="3.2" y="2.5" width="3.4" height="11" rx="1.2" fill="currentColor" /><rect x="9.4" y="2.5" width="3.4" height="11" rx="1.2" fill="currentColor" /></svg><span>{t("listen.pause")}</span></>}
         </button>
         <button type="button" class="chip small" aria-label={t("listen.speed")} onClick={() => void cycleLessonRate()}>{spk.rate}×</button>
         {isThis && (() => {
@@ -506,7 +508,10 @@ function LessonView({ id, all }: { id: string; all: All }) {
           const dashOffset = circ * (1 - pct / 100);
           return (
             <>
-              <button type="button" class="chip small" onClick={() => spModRef.current?.stopSpeaking()}>⏹ {t("voice.stop")}</button>
+              <button type="button" class="chip small ico-inline" onClick={() => spModRef.current?.stopSpeaking()}>
+                <svg width="10" height="10" viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="3" width="10" height="10" rx="2" fill="currentColor" /></svg>
+                <span>{t("voice.stop")}</span>
+              </button>
               <span class="lesson-ring" aria-live="polite" title={`${pct}%`} style="display:inline-flex;align-items:center;gap:6px;margin-left:auto">
                 <svg width="34" height="34" viewBox="0 0 34 34" aria-hidden="true" style="display:block;flex:0 0 auto">
                   <circle cx="17" cy="17" r={r} fill="none" stroke="var(--line)" stroke-width="3" />

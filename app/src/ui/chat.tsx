@@ -458,11 +458,17 @@ function BookPodcastView(p: { book: BookInfo }) {
             <div style={`height:100%;background:var(--accent);width:${Math.round(((curIdx + (activeTurn !== null ? 1 : 0)) / Math.max(1, ep.turns.length)) * 100)}%;transition:width .2s`} />
           </div>
           <div class="row" style="gap:6px;flex-wrap:wrap;align-items:center">
-            <button type="button" class="btn small" onClick={() => void togglePlayPause()}>
-              {activeTurn !== null ? `⏸ ${t("listen.pause")}` : pausedAtTurn !== null ? `▶ ${t("listen.play")}` : `▶ ${t("podcast.play")}`}
+            <button type="button" class="btn small ico-inline" onClick={() => void togglePlayPause()}>
+              {activeTurn !== null
+                ? <><svg width="11" height="11" viewBox="0 0 16 16" aria-hidden="true"><rect x="3.2" y="2.5" width="3.4" height="11" rx="1.2" fill="currentColor" /><rect x="9.4" y="2.5" width="3.4" height="11" rx="1.2" fill="currentColor" /></svg><span>{t("listen.pause")}</span></>
+                : <><svg width="11" height="11" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.2 2.7a.8.8 0 0 1 1.2-.7l8.2 5.3a.8.8 0 0 1 0 1.4L5.4 14a.8.8 0 0 1-1.2-.7V2.7z" fill="currentColor" /></svg><span>{pausedAtTurn !== null ? t("listen.play") : t("podcast.play")}</span></>}
             </button>
-            <button type="button" class="chip small" disabled={curIdx <= 0} onClick={() => void startFrom(Math.max(0, curIdx - 1))}>⏮</button>
-            <button type="button" class="chip small" disabled={curIdx >= ep.turns.length - 1} onClick={() => void startFrom(Math.min(ep.turns.length - 1, curIdx + 1))}>⏭</button>
+            <button type="button" class="chip small" aria-label={t("listen.rewind10")} disabled={curIdx <= 0} onClick={() => void startFrom(Math.max(0, curIdx - 1))}>
+              <svg width="12" height="12" viewBox="0 0 16 16" aria-hidden="true"><rect x="2.5" y="3" width="2" height="10" rx="1" fill="currentColor" /><path d="M13 3.2v9.6L6 8z" fill="currentColor" /></svg>
+            </button>
+            <button type="button" class="chip small" aria-label={t("listen.forward15")} disabled={curIdx >= ep.turns.length - 1} onClick={() => void startFrom(Math.min(ep.turns.length - 1, curIdx + 1))}>
+              <svg width="12" height="12" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 3.2v9.6L10 8z" fill="currentColor" /><rect x="11.5" y="3" width="2" height="10" rx="1" fill="currentColor" /></svg>
+            </button>
             <button type="button" class="chip small" onClick={() => setRate(setSpeakRate(nextRate(rate)))}>{rate}×</button>
             <span class="grow" />
             <span class="muted small">{curIdx + 1} / {ep.turns.length}</span>

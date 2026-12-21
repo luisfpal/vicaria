@@ -1,13 +1,24 @@
 package io.github.luisfpal.vicaria
 
 import android.content.Intent
+import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.OpenableColumns
 import android.provider.Settings
 import android.util.Base64
+import android.view.View
+import android.webkit.ConsoleMessage
+import android.webkit.CookieManager
+import android.webkit.GeolocationPermissions
 import android.webkit.JavascriptInterface
+import android.webkit.JsPromptResult
+import android.webkit.JsResult
+import android.webkit.PermissionRequest
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
+import android.webkit.WebSettings
 import android.webkit.WebView
 import androidx.activity.enableEdgeToEdge
 import androidx.core.content.FileProvider
@@ -67,6 +78,43 @@ class MainActivity : TauriActivity() {
   override fun onWebViewCreate(webView: WebView) {
     super.onWebViewCreate(webView)
     appWebView = webView
+    // Allow YouTube embeds to play smoothly inside Android WebView without Error 153 / black frame / green bugdroid poster.
+    webView.settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+    webView.settings.mediaPlaybackRequiresUserGesture = false
+    webView.settings.domStorageEnabled = true
+    CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true)
+    val baseChrome = webView.webChromeClient
+    webView.webChromeClient = object : WebChromeClient() {
+      override fun getDefaultVideoPoster(): Bitmap = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
+      override fun onShowFileChooser(wv: WebView?, cb: ValueCallback<Array<Uri>>?, params: FileChooserParams?): Boolean =
+        baseChrome?.onShowFileChooser(wv, cb, params) ?: super.onShowFileChooser(wv, cb, params)
+      override fun onPermissionRequest(request: PermissionRequest?) {
+        if (baseChrome != null) baseChrome.onPermissionRequest(request) else super.onPermissionRequest(request)
+      }
+      override fun onPermissionRequestCanceled(request: PermissionRequest?) {
+        if (baseChrome != null) baseChrome.onPermissionRequestCanceled(request) else super.onPermissionRequestCanceled(request)
+      }
+      override fun onGeolocationPermissionsShowPrompt(origin: String?, callback: GeolocationPermissions.Callback?) {
+        if (baseChrome != null) baseChrome.onGeolocationPermissionsShowPrompt(origin, callback) else super.onGeolocationPermissionsShowPrompt(origin, callback)
+      }
+      override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
+        if (baseChrome != null) baseChrome.onShowCustomView(view, callback) else super.onShowCustomView(view, callback)
+      }
+      override fun onHideCustomView() {
+        if (baseChrome != null) baseChrome.onHideCustomView() else super.onHideCustomView()
+      }
+      override fun onConsoleMessage(msg: ConsoleMessage?): Boolean =
+        baseChrome?.onConsoleMessage(msg) ?: super.onConsoleMessage(msg)
+      override fun onJsAlert(view: WebView?, url: String?, message: String?, result: JsResult?): Boolean =
+        baseChrome?.onJsAlert(view, url, message, result) ?: super.onJsAlert(view, url, message, result)
+      override fun onJsConfirm(view: WebView?, url: String?, message: String?, result: JsResult?): Boolean =
+        baseChrome?.onJsConfirm(view, url, message, result) ?: super.onJsConfirm(view, url, message, result)
+      override fun onJsPrompt(view: WebView?, url: String?, message: String?, defaultValue: String?, result: JsPromptResult?): Boolean =
+        baseChrome?.onJsPrompt(view, url, message, defaultValue, result) ?: super.onJsPrompt(view, url, message, defaultValue, result)
+      override fun onProgressChanged(view: WebView?, newProgress: Int) {
+        if (baseChrome != null) baseChrome.onProgressChanged(view, newProgress) else super.onProgressChanged(view, newProgress)
+      }
+    }
     webView.addJavascriptInterface(MediaBridge(), "VicariaMedia")
     webView.addJavascriptInterface(UpdateBridge(), "VicariaUpdater")
     webView.addJavascriptInterface(InsetsBridge(), "VicariaInsets")

@@ -490,6 +490,60 @@ function looseJson(raw: string): unknown {
   try { return JSON.parse(t); } catch { /* fall through */ }
   return JSON.parse(t.replace(/([{,]\s*)([A-Za-z_][\w]*)\s*:/g, '$1"$2":').replace(/,\s*([}\]])/g, "$1"));
 }
+// Models sometimes omit "type" or use "concept"/"source"/"target" in a diagram JSON block.
+// Normalize those into a valid SemanticDiagram so readers always see a crisp SVG, never raw JSON.
+function normalizeGraph(d: Record<string, unknown>): SemanticDiagram | null {
+  if (!Array.isArray(d.nodes) || d.nodes.length < 2) return null;
+  const nodes: GraphNode[] = [];
+  for (const n of d.nodes) {
+    if (!n || typeof n !== "object") continue;
+    const o = n as Record<string, unknown>;
+    const id = String(o.id ?? o.label ?? "").trim();
+    const label = String(o.label ?? o.name ?? o.id ?? "").trim();
+    if (!id || !label) continue;
+    nodes.push({
+      id,
+      label,
+      ...(typeof o.note === "string" && o.note.trim() ? { note: o.note.trim() } : {}),
+      ...(o.role === "input" || o.role === "process" || o.role === "outcome" || o.role === "key" ? { role: o.role } : {}),
+    });
+  }
+  if (nodes.length < 2) return null;
+  const edges: GraphEdge[] = [];
+  if (Array.isArray(d.edges)) {
+    for (const e of d.edges) {
+      if (!e || typeof e !== "object") continue;
+      const o = e as Record<string, unknown>;
+      const from = String(o.from ?? o.source ?? "").trim();
+      const to = String(o.to ?? o.target ?? "").trim();
+      if (!from || !to) continue;
+      edges.push({
+        from,
+        to,
+        ...(typeof o.label === "string" && o.label.trim() ? { label: o.label.trim() } : {}),
+        ...(o.dashed ? { dashed: true } : {}),
+      });
+    }
+  }
+  const title = typeof d.title === "string" && d.title.trim()
+    ? d.title.trim()
+    : typeof d.concept === "string" && d.concept.trim()
+      ? d.concept.trim()
+      : typeof d.name === "string" && d.name.trim()
+        ? d.name.trim()
+        : undefined;
+  const rawType = typeof d.type === "string" ? d.type.toLowerCase() : "";
+  let type: GraphDiagram["type"];
+  if (rawType === "cause" || rawType === "process" || rawType === "cycle" || rawType === "map") {
+    type = rawType;
+  } else {
+    const idx = new Map(nodes.map((n, i) => [n.id, i]));
+    const hasBackEdge = edges.some(e => (idx.get(e.from) ?? -1) >= (idx.get(e.to) ?? 999));
+    type = hasBackEdge || /\b(loop|cycle|ciclo)\b/i.test(title || "") ? "cycle" : edges.length ? "process" : "map";
+  }
+  return { type, ...(title ? { title } : {}), nodes, ...(edges.length ? { edges } : {}) };
+}
+
 export function parseDiagram(raw: string): SemanticDiagram | null {
   try {
     const d = looseJson(raw) as Record<string, unknown>;
@@ -504,8 +558,8 @@ export function parseDiagram(raw: string): SemanticDiagram | null {
     if (t === "plot" && Array.isArray(d.series) && d.series.length >= 1) {
       return d as unknown as SemanticDiagram;
     }
-    if ((t === "cause" || t === "process" || t === "cycle" || t === "map") && Array.isArray(d.nodes) && d.nodes.length >= 2) {
-      return d as unknown as SemanticDiagram;
+    if ((t === "cause" || t === "process" || t === "cycle" || t === "map") || (Array.isArray(d.nodes) && Array.isArray(d.edges))) {
+      return normalizeGraph(d);
     }
     return null;
   } catch { return null; }

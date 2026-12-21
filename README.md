@@ -7,13 +7,15 @@
 <p align="center">Books, essays, YouTube talks, highlights, and clips in one private library.<br>
 <sub>Free · Offline-first · No account · English & Spanish</sub></p>
 
+<p align="center"><img src="docs/media/icon.png" width="16" height="16" alt="">&nbsp;<b>Download Vicaria</b></p>
+
 <p align="center">
-  <a href="https://github.com/luisfpal/vicaria/releases/latest/download/Vicaria-Mac-AppleSilicon.dmg">Mac (Apple Silicon)</a> ·
-  <a href="https://github.com/luisfpal/vicaria/releases/latest/download/Vicaria-Mac-Intel.dmg">Mac (Intel)</a> ·
-  <a href="https://github.com/luisfpal/vicaria/releases/latest/download/Vicaria-Windows.exe">Windows</a> ·
-  <a href="https://github.com/luisfpal/vicaria/releases/latest/download/Vicaria-Android.apk">Android</a> ·
-  Linux (<a href="https://github.com/luisfpal/vicaria/releases/latest/download/Vicaria-Linux.deb">.deb</a> · <a href="https://github.com/luisfpal/vicaria/releases/latest/download/Vicaria-Linux.rpm">.rpm</a> · <a href="https://github.com/luisfpal/vicaria/releases/latest/download/Vicaria-Linux.AppImage">AppImage</a>) ·
-  <a href="https://github.com/luisfpal/vicaria/releases/latest/download/Vicaria-iOS.ipa">iOS (experimental)</a>
+  <a href="https://github.com/luisfpal/vicaria/releases/latest/download/Vicaria-Mac-AppleSilicon.dmg"><img src="docs/media/icons/apple.svg" width="14" height="14" alt="">&nbsp;Mac (Apple Silicon)</a> ·
+  <a href="https://github.com/luisfpal/vicaria/releases/latest/download/Vicaria-Mac-Intel.dmg"><img src="docs/media/icons/apple.svg" width="14" height="14" alt="">&nbsp;Mac (Intel)</a> ·
+  <a href="https://github.com/luisfpal/vicaria/releases/latest/download/Vicaria-Windows.exe"><img src="docs/media/icons/windows.svg" width="14" height="14" alt="">&nbsp;Windows</a> ·
+  <a href="https://github.com/luisfpal/vicaria/releases/latest/download/Vicaria-Android.apk"><img src="docs/media/icons/android.svg" width="14" height="14" alt="">&nbsp;Android</a> ·
+  <img src="docs/media/icons/linux.svg" width="14" height="14" alt="">&nbsp;Linux (<a href="https://github.com/luisfpal/vicaria/releases/latest/download/Vicaria-Linux.deb">.deb</a> · <a href="https://github.com/luisfpal/vicaria/releases/latest/download/Vicaria-Linux.rpm">.rpm</a> · <a href="https://github.com/luisfpal/vicaria/releases/latest/download/Vicaria-Linux.AppImage">AppImage</a>) ·
+  <a href="https://github.com/luisfpal/vicaria/releases/latest/download/Vicaria-iOS.ipa"><img src="docs/media/icons/ios.svg" width="14" height="14" alt="">&nbsp;iOS (experimental)</a>
 </p>
 
 <p align="center">
@@ -64,14 +66,12 @@
 
 ## How it works
 
-```text
-Read & Listen  -->  Save & Clip  -->  Ask & Connect  -->  Revisit & Apply
-
-Your devices  <-- direct P2P or encrypted Nostr relay -->  Your devices
-      |
-      +--> optional AI (ChatGPT sign-in, local CLI, OpenRouter, or API key)
-           only the passages a question needs, never a full book
-```
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/media/how-it-works-dark.svg">
+    <img src="docs/media/how-it-works-light.svg" alt="How Vicaria works: Read and Listen, Save and Clip, Ask and Connect, Revisit and Apply. Everything stays offline on your devices with optional encrypted sync and optional passage-only AI." width="100%">
+  </picture>
+</p>
 
 Everything lives on your device. Reading, **Listen**, highlights, **Clips**, **Daily review**, and encrypted sync work
 completely offline with no AI and no account. Imported files are stripped of scripts, trackers, and zip bombs before

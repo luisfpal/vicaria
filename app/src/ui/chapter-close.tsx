@@ -41,7 +41,7 @@ export function ChapterClose(p: { book: BookInfo; section: number; chapter: stri
     } finally { setBusy(false); }
   }
   return (
-    <section class="chclose" aria-label={t("close.label")}>
+    <section class="chclose" dir="ltr" aria-label={t("close.label")}>
       {!reply ? <>
         <p class="chq">{t("close.ask")}</p>
         <div class="saybox">
