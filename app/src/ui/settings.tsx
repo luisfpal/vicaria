@@ -1,7 +1,7 @@
 import "../core/i18n-more";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { books, library, use, toast, setLibrary, progressStore, store, BASE, prefs, setPrefs } from "./state";
-import { BgPicker } from "./background";
+import { BgPicker } from "./bg-picker";
 import { useDictation } from "./mic";
 import { listBooks, type LibraryBook } from "../core/read";
 import { checkForUpdate, VERSION } from "./updates";
@@ -18,6 +18,20 @@ import { Link } from "./app";
 import { loadSkills, addSkill, updateSkill, deleteSkill, resetExampleSkills, draftSkillFromIdea, onSkills, type Skill } from "../ai/skills";
 import { t, tparts, lang, setLang, LANGS, type Lang } from "../core/i18n";
 import { howMany } from "../core/kinds";
+import { readDoc } from "../core/docs";
+
+// each mark's kept mental models, by name in the reader's language, for the Markdown export's [[links]]
+async function modelLinks(): Promise<Record<string, string[]>> {
+  const { asTies, splitKey, modelInfo, setOwnModels } = await import("../core/tree");
+  setOwnModels(readDoc("mymodels"));
+  const out: Record<string, string[]> = {};
+  for (const [k, v] of Object.entries(asTies(readDoc("ties")))) {
+    if (v.s !== "kept") continue;
+    const { mark, model } = splitKey(k), name = modelInfo(model, lang === "es" ? "es" : "en")?.name;
+    if (name) (out[mark] ??= []).push(name);
+  }
+  return out;
+}
 
 const save = (blob: Blob, name: string) => { const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); };
 const mb = (n: number) => (n / 1e6).toFixed(n > 1e8 ? 0 : 1) + " MB";
@@ -135,7 +149,7 @@ export function Settings() {
             try { const r = await books.call("restore", [f]); setLibrary(await listBooks()); toast(t("settings.restored", { books: r.books, ops: r.ops })); }
             catch (x) { toast((x as Error).message); } finally { progressStore.set(null); }
           }} /></label>
-          <button class="btn ghost" onClick={async () => save(await books.call("markdown", [fullLabels()]), `vicaria-highlights-${day}.zip`)}>{t("settings.exportMarks")}</button>
+          <button class="btn ghost" onClick={async () => save(await books.call("markdown", [fullLabels(), await modelLinks()]), `vicaria-highlights-${day}.zip`)}>{t("settings.exportMarks")}</button>
         </div>
         <Previous />
       </div>

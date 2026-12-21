@@ -111,6 +111,11 @@ export function loadVideoPos(videoId: string): { sec: number; updatedAt: number 
   return null;
 }
 
+// a video watched to its end opens at its start next time
+export function clearVideoPos(videoId: string): void {
+  try { localStorage.removeItem(YT_POS_PREFIX + videoId); } catch { /* ignore */ }
+}
+
 export function saveVideoPos(videoId: string, sec: number): void {
   if (!videoId || !Number.isFinite(sec) || sec < 1) return;
   try {

@@ -2,6 +2,26 @@
 
 Notable changes for readers and contributors. Newest first. Versions follow `app/package.json`.
 
+## 1.2.0 (2026-12-21)
+
+- **Every YouTube video plays inside Vicaria.** A video whose owner turned off embedding opens as YouTube's own
+  page in a Vicaria overlay on Android or a trimmed window on desktop, with no feed, and closes itself at the end.
+  Ask on a video cites times you can tap to seek.
+- **Sound keeps going with the screen off.** Videos, the overlay and Listen keep playing on a locked phone, the
+  lock screen and headset keys control them, and only one sound plays at a time.
+- **Listen starts sooner.** Speech begins at the first natural pause of the opening sentence and the voice loads
+  before you press Listen: about half a second instead of two. Reading carries on into the next chapter.
+- **Mental models you can learn from.** Each of the 81 models opens to how it works, where it misleads, a real
+  example and a question to ask of your own life, in English and Spanish.
+- **X posts saved whole.** Articles keep links, formatting and pictures; slide posts fill the phone's width with
+  their words behind Text; quoted videos and photos come along.
+- **Discover lists 99 essays** by Graham, Altman, Amodei, Gwern, Collison and others, grouped by writer.
+- **Markdown export for note apps.** Each book exports with front matter (title, author, kind, source) and links to
+  the mental models you tied to each highlight, ready for Obsidian and similar tools.
+- **Fixes.** The Ideas graph fills a phone's screen and keeps every name inside it; diagrams no longer overlap on
+  a phone; the header is solid on Android; sharing a link you already saved opens the saved copy at once; search
+  hits land below the toolbar; transcripts load more reliably.
+
 ## 1.1.1 (2026-12-20)
 
 - **Android YouTube playback and Spanish caption accuracy.** Fixed Android WebView blocking YouTube embeds (`net::ERR_BLOCKED_BY_RESPONSE`), removed Android's default green bugdroid video poster, added strict referrer policy, and improved caption track selection so Spanish and other non-English videos no longer fall back to alphabetically-first Arabic captions or flip UI chrome backwards.

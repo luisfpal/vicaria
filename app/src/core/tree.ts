@@ -124,6 +124,11 @@ export const modelInfo = (id: string, lang: Lang) => {
   const m = byId.get(id); if (m) return { id, d: m[1], name: m[lang === "es" ? 3 : 2][0], line: m[lang === "es" ? 3 : 2][1] };
   const o = own[id]; return o?.name ? { id, d: disciplineOfModel(id), name: o.name, line: o.line ?? "" } : null;
 };
+// The expanded card (how it works, one real case, the question to ask), fetched once per language on first open.
+export type ModelNote = [more: string, example: string, ask: string];
+const notes: Partial<Record<Lang, Promise<Record<string, ModelNote>>>> = {};
+export const modelNote = (id: string, lang: Lang): Promise<ModelNote | null> =>
+  (notes[lang] ??= (lang === "es" ? import("./model-notes/es") : import("./model-notes/en")).then(m => m.default)).then(n => n[id] ?? null);
 export const disciplineName = (id: string, lang: Lang) => {
   if (id === YOURS) return lang === "es" ? "Tus modelos" : "Your models";
   const built = DISCIPLINES.find(d => d[0] === id);

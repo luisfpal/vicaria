@@ -19,7 +19,9 @@ import { toast } from "./state";
 import { useDictation, MicButton } from "./mic";
 import { VoicePickerButton } from "./voice-picker";
 import { go } from "./state";
-import { t } from "../core/i18n";
+import { t, lang as uiLang } from "../core/i18n";
+
+const fmtClock = (sec: number) => { const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), r = Math.floor(sec % 60); return h ? `${h}:${String(m).padStart(2, "0")}:${String(r).padStart(2, "0")}` : `${m}:${String(r).padStart(2, "0")}`; };
 
 export interface TocItem { title: string; section: number; block: number; depth: number }
 
@@ -27,7 +29,12 @@ export interface AskProps {
   book: BookInfo;
   sourceUrl?: string;
   onSeekVideo?: (sec: number) => void;
+  // the second in the video where a cited paragraph starts (null: not a timed paragraph)
+  // the chapter on screen, for a video: a passage's start in the video comes from its timed paragraphs
+  videoSection?: number;
   videoHeadings?: string[];
+  // a video saved before its transcript came: Ask has only the title and description
+  noTranscript?: boolean;
   toc?: TocItem[];
   place: () => { section: number; block: number };
   selection?: { section: number; block: number; text: string; markId?: string } | null;
@@ -333,7 +340,7 @@ function BookPodcastView(p: { book: BookInfo }) {
       };
       await refresh();
       off = pm.onPodcastJobs(() => { void refresh(); });
-    });
+    }).catch(console.warn);
     return () => { alive = false; off(); };
   }, [p.book.id]);
 
@@ -502,9 +509,11 @@ function BookPodcastView(p: { book: BookInfo }) {
 
 export function AskPanel(p: AskProps) {
   const isVideo = kindOf(p.book) === "video";
+  // a post, article, video or episode is read in one sitting: no spoilers to guard, no chapters to pick
+  const short = ["post", "article", "video", "podcast"].includes(kindOf(p.book));
   const ytId = p.sourceUrl ? youtubeIdFromUrl(p.sourceUrl) : null;
   const canWatchDirect = !!ytId && canWatchYouTubeWithGemini();
-  const [mode, setMode] = useState<"chapter" | "book" | "card" | "podcast">(() => (isVideo ? "book" : "chapter"));
+  const [mode, setMode] = useState<"chapter" | "book" | "card" | "podcast">(() => (short ? "book" : "chapter"));
   const [watchDirect, setWatchDirect] = useState(false);
   const whole = mode === "book";
   const [useWeb, setUseWeb] = useState(() => { try { return localStorage.getItem("vic:ask:web") === "1"; } catch { return false; } });
@@ -513,7 +522,7 @@ export function AskPanel(p: AskProps) {
   // a quick prompt that starts a conversation in Think it through changes it only for this panel
   const [way, setWay] = useState<Way>(() => { try { return localStorage.getItem("vic:ask:way") === "think" ? "think" : "explain"; } catch { return "explain"; } });
   const chooseWay = (w: Way) => { setWay(w); try { localStorage.setItem("vic:ask:way", w); } catch { /* ignore */ } };
-  const quick = (sk: Skill) => { const w: Way = thinks(sk) ? "think" : way; if (w !== way) setWay(w); void send(promptFor(sk, w === "think", navigator.language || "en"), w); };
+  const quick = (sk: Skill) => { const w: Way = thinks(sk) ? "think" : way; if (w !== way) setWay(w); void send(promptFor(sk, w === "think", uiLang), w); };
   const [sel, setSel] = useState(p.selection ?? null);
   const scope = (): Scope => ({ mode: mode === "book" ? "book" : "chapter", whole, upTo: p.place(), ...(sel ? { selection: sel } : {}) });
   const key = chatKey(p.book.id, scope());
@@ -526,11 +535,11 @@ export function AskPanel(p: AskProps) {
   const [VoiceModal, setVoiceModal] = useState<typeof import("./voice-chat").VoiceChat | null>(null);
   const [distilling, setDistilling] = useState(false);
   const [distilled, setDistilled] = useState<(DistilledLesson & { markId?: string; dropMark?: boolean }) | null>(null);
-  const [skills, setSkills] = useState<Skill[]>(() => loadSkills(navigator.language || "en"));
+  const [skills, setSkills] = useState<Skill[]>(() => loadSkills(uiLang));
   const lastMarkId = useRef<string | undefined>(p.selection?.markId);
   const stop = useRef<AbortController | null>(null);
   const speechQ = useRef<SpeechQueue | null>(null);
-  useEffect(() => onSkills(() => setSkills(loadSkills(navigator.language || "en"))), []);
+  useEffect(() => onSkills(() => setSkills(loadSkills(uiLang))), []);
   const lang = navigator.language || "en-US";
   // while search by meaning reads this book in the background: how far it is
   const [reading, setReading] = useState<{ done: number; total: number } | null>(null);
@@ -555,8 +564,21 @@ export function AskPanel(p: AskProps) {
   // Abort an in-flight text stream if closed, but let active spoken summary playback continue in the background.
   useEffect(() => () => { stop.current?.abort(); speechQ.current?.cancel(); }, []);
 
-  const label = (id: string) => citeLabel(p.chapterOf(+id.split(".")[0]), id);
-  const cite = (id: string) => { const [s, b] = id.split(".").map(Number); p.onCite(s, b); };
+  // in a video a citation is a moment: "▶ 5:53", and a tap plays the video from there
+  // the paragraph's start in the video: its own time, else the nearest timed paragraph before it
+  const secOf = (id: string) => {
+    const [s, b] = id.split(".").map(Number);
+    const el = document.querySelector<HTMLElement>(".prose");
+    if (!p.onSeekVideo || p.videoSection !== s || !el) return null;
+    let best: number | null = null;
+    for (const x of el.querySelectorAll<HTMLElement>("[data-b][id*='-yt-']")) {
+      if (+x.dataset.b! > b) break;
+      const m = x.id.match(/-yt-(\d+)$/); if (m) best = +m[1];
+    }
+    return best;
+  };
+  const label = (id: string) => { const sec = secOf(id); return sec != null ? `▶ ${fmtClock(sec)}` : citeLabel(p.chapterOf(+id.split(".")[0]), id, p.book.title); };
+  const cite = (id: string) => { const sec = secOf(id); if (sec != null) { p.onSeekVideo!(sec); return; } const [s, b] = id.split(".").map(Number); p.onCite(s, b); };
 
   async function send(text = q.trim(), w: Way = way, displayText?: string) {
     if (!r || !text || live) return;
@@ -623,14 +645,14 @@ export function AskPanel(p: AskProps) {
         {/* Ask is a conversation about the book: its scope first; the chapter card, the book podcast and live web
             context wait behind More (they were four tabs and a checkbox, the last tab cut off on a phone) */}
         <div class="scope-chips" role="radiogroup" aria-label={t("chat.askAbout")}>
-          <div class="seg">
-            <button role="radio" aria-checked={mode === "chapter"} class={`chip ${mode === "chapter" ? "on" : ""}`} onClick={() => setMode("chapter")}>{t("chat.thisChapter")}</button>
+          {(!short || more || mode === "card" || mode === "podcast") && <div class="seg">
+            {!short && <button role="radio" aria-checked={mode === "chapter"} class={`chip ${mode === "chapter" ? "on" : ""}`} onClick={() => setMode("chapter")}>{t("chat.thisChapter")}</button>}
             <button role="radio" aria-checked={mode === "book"} class={`chip ${mode === "book" ? "on" : ""}`} onClick={() => setMode("book")}>{t("chat.entireBook", { k: kindOf(p.book) })}</button>
             {(more || mode === "card" || mode === "podcast") && <>
               <button role="radio" aria-checked={mode === "card"} class={`chip ${mode === "card" ? "on" : ""}`} onClick={() => setMode("card")}>{t("chat.chapterCard")}</button>
               <button role="radio" aria-checked={mode === "podcast"} class={`chip ${mode === "podcast" ? "on" : ""}`} onClick={() => setMode("podcast")}>{t("podcast.tab")}</button>
             </>}
-          </div>
+          </div>}
           {!more && mode !== "card" && mode !== "podcast" && <button type="button" class="chip more" aria-expanded={false} onClick={() => setMore(true)}>{t("chat.more")}</button>}
         </div>
         {mode !== "card" && mode !== "podcast" && (
@@ -662,10 +684,10 @@ export function AskPanel(p: AskProps) {
       <div class="turns" ref={list} aria-live="polite">
         {!turns.length && !live && (
           <div class="ask-empty">
-            <p class="muted">{t("chat.emptyTurns", { whole: whole ? t("chat.emptyTurnsWhole", { k: kindOf(p.book) }) : "" })}</p>
+            <p class="muted">{p.noTranscript ? t("chat.noTranscript") : short ? t("chat.emptyTurnsShort") : t("chat.emptyTurns", { whole: whole ? t("chat.emptyTurnsWhole", { k: kindOf(p.book) }) : "" })}</p>
             {isVideo ? (
               <div class="video-ask-cards">
-                {extractVideoQuestions(p.book.title, [...(p.toc || []).map(x => x.title), ...(p.videoHeadings || [])], lang).map((vq, idx) => (
+                {extractVideoQuestions(p.book.title, [...(p.toc || []).map(x => x.title), ...(p.videoHeadings || [])], uiLang).map((vq, idx) => (
                   <button key={idx} type="button" class={`video-ask-card ${idx === 0 ? "primary" : ""}`} onClick={() => send(vq.prompt, way, vq.label)}>
                     <span class="va-ico" aria-hidden="true">{idx === 0 ? "≡" : idx === 1 ? "◆" : "?"}</span>
                     <span>{vq.label}</span>
@@ -682,7 +704,7 @@ export function AskPanel(p: AskProps) {
               </div>
             ) : (
               <div class="row quickprompts">
-                <button type="button" class="chip small on" onClick={() => send(tldrPrompt(lang))}>{t("chat.tldrBtn")}</button>
+                <button type="button" class="chip small on" onClick={() => send(tldrPrompt(uiLang))}>{t("chat.tldrBtn")}</button>
                 {skills.map(sk => (
                   <button key={sk.id} type="button" class="chip small" onClick={() => quick(sk)}>{sk.name}</button>
                 ))}
@@ -707,7 +729,7 @@ export function AskPanel(p: AskProps) {
                     if (!sk) return null;
                     return (
                       <button type="button" class="chip small" onClick={() => {
-                        addSkill(sk.name, sk.prompt, lang);
+                        addSkill(sk.name, sk.prompt, uiLang);
                         toast(t("skills.installed", { name: sk.name }));
                       }}>{t("skills.installBtn", { name: sk.name })}</button>
                     );

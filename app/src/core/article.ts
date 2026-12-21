@@ -4,6 +4,8 @@
 import { parseDocument, DomUtils } from "htmlparser2";
 import type { AnyNode, Element } from "domhandler";
 import { zipSync, strToU8 } from "fflate";
+import { youtubeIdFromUrl } from "./yt-id";
+export { youtubeIdFromUrl };
 import type { ContentKind } from "./types";
 
 export interface ArticleImage { id: string; href: string; mime: string; bytes: Uint8Array; cover?: boolean }
@@ -39,8 +41,8 @@ export function detectPlatform(url?: string): { kind: ContentKind; label: string
     const h = new URL(url).hostname.replace(/^www\./, "").toLowerCase();
     if (/spotify\.com$/i.test(h)) return { kind: "podcast", label: "Spotify", badge: "Podcast · Spotify" };
     if (/podcasts\.apple\.com$|overcast\.fm$|pocketcasts\.com$|pca\.st$/i.test(h)) return { kind: "podcast", label: "Podcast", badge: "Podcast" };
-    if (/^(m\.)?youtube\.com$|^youtu\.be$/i.test(h)) return { kind: "video", label: "YouTube", badge: "Video · YouTube" };
-    if (/^(mobile\.)?(x\.com|twitter\.com)$/i.test(h)) return { kind: "post", label: "X", badge: "Post · X" };
+    if (/^((m|music)\.)?youtube(-nocookie)?\.com$|^youtu\.be$/i.test(h)) return { kind: "video", label: "YouTube", badge: "Video · YouTube" };
+    if (/^(mobile\.)?(x|twitter|fxtwitter|vxtwitter|fixupx|fixvx)\.com$/i.test(h)) return { kind: "post", label: "X", badge: "Post · X" };
     if (/substack\.com$/i.test(h)) return { kind: "article", label: "Substack", badge: "Article · Substack" };
     if (/arxiv\.org$/i.test(h)) return { kind: "article", label: "arXiv", badge: "Paper · arXiv" };
     if (/wikipedia\.org$/i.test(h)) return { kind: "article", label: "Wikipedia", badge: "Article · Wikipedia" };
@@ -535,51 +537,114 @@ export function buildArticleEpub(article: ExtractedArticle): Uint8Array {
 }
 
 // ---- YouTube video transcript & X/Twitter post helpers ----
-export function youtubeIdFromUrl(url: string): string | null {
-  try {
-    const u = new URL(url);
-    if (/^(www\.|m\.)?youtube\.com$/i.test(u.hostname)) {
-      if (u.pathname === "/watch") return u.searchParams.get("v");
-      const m = u.pathname.match(/^\/(?:shorts|live|embed)\/([A-Za-z0-9_-]{11})/);
-      return m ? m[1] : null;
-    }
-    if (/^youtu\.be$/i.test(u.hostname)) {
-      const m = u.pathname.match(/^\/([A-Za-z0-9_-]{11})/);
-      return m ? m[1] : null;
-    }
-  } catch { /* ignore */ }
-  return null;
-}
-
 export function xStatusFromUrl(url: string): { user: string; id: string; isArticle?: boolean } | null {
   try {
     const u = new URL(url);
-    if (!/^(www\.|mobile\.)?(x\.com|twitter\.com)$/i.test(u.hostname)) return null;
-    const m = u.pathname.match(/^\/([A-Za-z0-9_]+)\/(status|article)\/(\d+)/);
+    // x.com and twitter.com, and the share fixers people paste (fxtwitter, vxtwitter, fixupx, fixvx)
+    if (!/^(www\.|mobile\.)?(x|twitter|fxtwitter|vxtwitter|fixupx|fixvx)\.com$/i.test(u.hostname)) return null;
+    const m = u.pathname.replace(/^\/i\/web\//, "/i/").match(/^\/([A-Za-z0-9_]+)\/(status|article)\/(\d+)/);
     return m ? (m[2] === "article" ? { user: m[1], id: m[3], isArticle: true } : { user: m[1], id: m[3] }) : null;
   } catch { return null; }
 }
 
-export interface XArticleBlock { type?: string; text?: string }
-export function xArticleBlocksToHtml(blocks: XArticleBlock[]): string {
+// One key per thing a link points at, so the same post, video or page shared again (other host spelling, tracking
+// parameters, a trailing slash) is recognised before anything is fetched.
+export function sourceKey(url: string): string {
+  const raw = url.trim(), full = /^[a-z]+:\/\//i.test(raw) ? raw : `https://${raw}`;
+  const yt = youtubeIdFromUrl(full); if (yt) return `yt:${yt}`;
+  const x = xStatusFromUrl(full); if (x) return `x:${x.id}`;
+  try {
+    const u = new URL(full);
+    const keep = [...u.searchParams].filter(([k]) => !/^(utm_.*|fbclid|gclid|mc_[a-z]+|ref|ref_src|s|t|si|igsh|share)$/i.test(k)).sort();
+    return u.hostname.toLowerCase().replace(/^(www|m|mobile)\./, "") + u.pathname.replace(/\/+$/, "") + (keep.length ? "?" + new URLSearchParams(keep) : "");
+  } catch { return raw; }
+}
+
+export interface XArticleBlock {
+  type?: string;
+  text?: string;
+  entityRanges?: { key: number | string; offset: number; length: number }[];
+  inlineStyleRanges?: { style?: string; offset: number; length: number }[];
+}
+export interface XEntity { type?: string; data?: { url?: string; mediaItems?: { mediaId?: string }[]; tweetId?: string } }
+// X's article body arrives as Draft.js blocks: an entity map holds links, dividers and pictures, keyed by number,
+// sent either as a list of {key, value} or as an object.
+export function xEntities(map: unknown): Map<string, XEntity> {
+  const out = new Map<string, XEntity>();
+  if (Array.isArray(map)) for (const e of map) { if (e && e.value) out.set(String(e.key), e.value as XEntity); }
+  else if (map && typeof map === "object") for (const [k, v] of Object.entries(map)) out.set(k, v as XEntity);
+  return out;
+}
+export function xArticleMediaIds(blocks: XArticleBlock[], map: unknown): string[] {
+  const ents = xEntities(map), ids: string[] = [];
+  for (const b of blocks) {
+    if (b.type !== "atomic") continue;
+    for (const r of b.entityRanges || []) for (const m of ents.get(String(r.key))?.data?.mediaItems || []) if (m.mediaId) ids.push(m.mediaId);
+  }
+  return ids;
+}
+const ZW = /[\u200b-\u200d\u2060\ufeff]/g;
+// Bold, italic and links inside one block, as X marked them (offsets count UTF-16 units, as JavaScript strings do).
+function xInline(b: XArticleBlock, ents: Map<string, XEntity>): string {
+  const text = String(b.text || "");
+  const cuts = new Set<number>([0, text.length]);
+  const styles = (b.inlineStyleRanges || []).filter(r => /^(bold|italic)$/i.test(r.style || ""));
+  const links = (b.entityRanges || []).map(r => ({ ...r, url: ents.get(String(r.key))?.data?.url })).filter(r => r.url && /^https?:\/\//i.test(r.url));
+  for (const r of [...styles, ...links]) { cuts.add(Math.max(0, r.offset)); cuts.add(Math.min(text.length, r.offset + r.length)); }
+  const at = [...cuts].sort((x, y) => x - y);
+  let out = "";
+  for (let i = 0; i + 1 < at.length; i++) {
+    const [from, to] = [at[i], at[i + 1]];
+    let seg = esc(text.slice(from, to).replace(ZW, "").replace(/\s+/g, " "));
+    if (!seg) continue;
+    const on = (r: { offset: number; length: number }) => r.offset <= from && to <= r.offset + r.length;
+    if (styles.some(r => on(r) && /italic/i.test(r.style!))) seg = `<em>${seg}</em>`;
+    if (styles.some(r => on(r) && /bold/i.test(r.style!))) seg = `<strong>${seg}</strong>`;
+    const link = links.find(on);
+    if (link) seg = `<a href="${esc(link.url!)}">${seg}</a>`;
+    out += seg;
+  }
+  return out.trim().replace(/<\/(strong|em)>(\s*)<\1>/g, "$2");
+}
+export function xArticleBlocksToHtml(
+  blocks: XArticleBlock[],
+  entityMap?: unknown,
+  picture?: (mediaId: string) => { href: string; alt: string } | null,
+): string {
+  const ents = xEntities(entityMap);
   const out: string[] = [];
   let listTag: "ul" | "ol" | null = null;
   const closeList = () => { if (listTag) { out.push(`</${listTag}>`); listTag = null; } };
   for (const b of blocks) {
-    const txt = String(b.text || "").replace(/\s+/g, " ").trim();
-    if (!txt) continue;
     const tp = b.type || "unstyled";
+    if (tp === "atomic") {
+      closeList();
+      for (const r of b.entityRanges || []) {
+        const e = ents.get(String(r.key));
+        if (e?.type === "DIVIDER") out.push("<hr/>");
+        for (const m of e?.data?.mediaItems || []) {
+          const pic = m.mediaId && picture ? picture(m.mediaId) : null;
+          if (pic) out.push(`<figure><img src="${esc(pic.href)}" alt="${esc(pic.alt)}"/></figure>`);
+        }
+      }
+      continue;
+    }
+    const html = xInline(b, ents);
+    if (!html.replace(/<[^>]+>/g, "").trim()) continue;
     if (tp === "unordered-list-item" || tp === "ordered-list-item") {
       const want = tp === "ordered-list-item" ? "ol" : "ul";
       if (listTag !== want) { closeList(); listTag = want; out.push(`<${want}>`); }
-      out.push(`<li>${esc(txt)}</li>`);
+      out.push(`<li>${html}</li>`);
       continue;
     }
     closeList();
-    if (tp === "header-one" || tp === "header-two") out.push(`<h2>${esc(txt)}</h2>`);
-    else if (tp === "header-three") out.push(`<h3>${esc(txt)}</h3>`);
-    else if (tp === "blockquote") out.push(`<blockquote><p>${esc(txt)}</p></blockquote>`);
-    else out.push(`<p>${esc(txt)}</p>`);
+    // headings read as headings, not as bold paragraphs
+    const plain = html.replace(/^<strong>([\s\S]*)<\/strong>$/, "$1");
+    if (tp === "header-one" || tp === "header-two") out.push(`<h2>${plain}</h2>`);
+    else if (tp === "header-three") out.push(`<h3>${plain}</h3>`);
+    else if (tp === "blockquote") out.push(`<blockquote><p>${html}</p></blockquote>`);
+    else if (tp === "code-block") out.push(`<pre>${esc(String(b.text || ""))}</pre>`);
+    else out.push(`<p>${html}</p>`);
   }
   closeList();
   return out.join("\n");
@@ -651,13 +716,20 @@ export function youtubeXmlToArticle(
     from = -1;
   };
   for (const c of cues) {
+    // ">>" marks a new speaker in auto-captions: never read aloud, and a natural place for a new paragraph
+    const turn = /^\s*>>/.test(c.text);
+    c.text = c.text.replace(/\s*>>\s*/g, " ").trim();
+    if (!c.text) continue;
+    if (turn && buf.length && c.at - from >= 20) { flush(); from = c.at; }
     while (chapIdx < chapters.length && c.at >= chapters[chapIdx].at - 1) {
       flush();
       const ch = chapters[chapIdx++];
       htmlBlocks.push(`<h2 id="yt-${Math.max(0, Math.floor(ch.at))}">${esc(ch.title)}</h2>`);
     }
     if (from < 0) from = c.at;
-    if (c.at - from >= 45 && buf.length && /[.?!…"”]$/.test(buf[buf.length - 1])) {
+    // auto-captions often carry no punctuation at all: past a minute the paragraph breaks anyway, so a long talk is
+    // never one block (Listen, marks, seeking and Ask's citations all work paragraph by paragraph)
+    if (buf.length && ((c.at - from >= 45 && /[.?!…"”]$/.test(buf[buf.length - 1])) || c.at - from >= 60)) {
       flush();
       from = c.at;
     }
@@ -860,9 +932,9 @@ export async function fetchArticleEpub(
     transcribeAudio?: (stream: AudioStreamPick, meta: { title?: string; author?: string; lang?: string }) => Promise<{ title: string; author: string; lang: string; bodyHtml: string; wordCount: number } | null>;
     transcribeVideo?: (videoId: string, meta: { title?: string; author?: string; lang?: string }) => Promise<{ title: string; author: string; lang: string; bodyHtml: string; wordCount: number } | null>;
     fetchBytes?: (url: string) => Promise<Uint8Array | null>;
-    describeImages?: (imgs: { mime: string; bytes: Uint8Array }[], context: string) => Promise<string[]>;
+    describeImages?: (imgs: { mime: string; bytes: Uint8Array }[], context: string, lang: string) => Promise<string[]>;
   } = {},
-): Promise<{ title: string; bytes: Uint8Array; filename: string; sourceKind: "youtube" | "podcast" | "x" | "essay" }> {
+): Promise<{ title: string; bytes: Uint8Array; filename: string; sourceKind: "youtube" | "podcast" | "x" | "essay"; watchOnly?: boolean }> {
   const clean = cleanTrackingUrl(rawUrl);
   if (!/^https:\/\//i.test(clean)) throw new ArticleError("https");
   if (youtubeIdFromUrl(clean) && !opts.player && !opts.transcribeVideo && !opts.allowWatchOnly) throw new ArticleError("video");
@@ -972,6 +1044,7 @@ export async function fetchArticleEpub(
       }
     }
     // Tier 4: Watch-first distraction-free save when no transcript exists yet (zero dead-end wall)
+    const watchOnly = !art;
     if (!art && opts.allowWatchOnly && j.videoDetails?.title) {
       const parts: string[] = [];
       if (chapters.length) {
@@ -1002,7 +1075,7 @@ export async function fetchArticleEpub(
     art.kind = "video";
     art.platform = "YouTube";
     const slug = art.title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 48) || "youtube-video";
-    return { title: art.title, bytes: buildArticleEpub(art), filename: `${slug}.epub`, sourceKind: "youtube" };
+    return { title: art.title, bytes: buildArticleEpub(art), filename: `${slug}.epub`, sourceKind: "youtube", watchOnly };
   }
 
   const spId = spotifyEpisodeFromUrl(clean);
@@ -1091,10 +1164,13 @@ export async function fetchArticleEpub(
         title?: string;
         preview_text?: string;
         cover_media?: { media_info?: { original_img_url?: string } };
-        content?: { blocks?: XArticleBlock[] };
+        content?: { blocks?: XArticleBlock[]; entityMap?: unknown };
+        media_entities?: { media_id?: string; media_info?: { original_img_url?: string } }[];
       };
       quote?: FxTweet;
-      media?: { all?: { type?: string; url?: string; altText?: string }[]; photos?: { url?: string; altText?: string }[] };
+      lang?: string;
+      media?: { all?: { type?: string; url?: string; altText?: string; thumbnail_url?: string; duration?: number }[]; photos?: { url?: string; altText?: string }[] };
+      url?: string;
     }
     const raw = await fetchText(`https://api.fxtwitter.com/${xPost.user}/status/${xPost.id}`);
     const j = JSON.parse(raw) as { tweet?: FxTweet };
@@ -1103,14 +1179,7 @@ export async function fetchArticleEpub(
 
     const isArticle = !!(tw.article?.content?.blocks?.length || tw.article?.title || xPost.isArticle);
     const parts: string[] = [];
-    if (tw.article?.content?.blocks?.length) {
-      parts.push(xArticleBlocksToHtml(tw.article.content.blocks));
-    } else if (tw.article?.preview_text) {
-      parts.push(...tw.article.preview_text.split(/\n+/).map(p => p.trim()).filter(Boolean).map(p => `<p>${esc(p)}</p>`));
-    } else if (tw.text) {
-      const cleaned = tw.text.replace(/https?:\/\/t\.co\/\S+/g, "").trim();
-      if (cleaned) parts.push(...cleaned.split(/\n{2,}|\n/).map(p => p.trim()).filter(Boolean).map(p => `<p>${esc(p)}</p>`));
-    }
+    const articleBody = tw.article?.content?.blocks?.length ? tw.article.content : null;
 
     // Download photos / carousel slides (and X Article cover) into the EPUB so they work 100% offline.
     // Optimize pbs.twimg.com URLs to compressed medium JPEGs (~50-80 KB instead of 1-2 MB raw PNGs) for mobile storage.
@@ -1142,6 +1211,23 @@ export async function fetchArticleEpub(
       } catch { return null; }
     };
 
+    if (articleBody) {
+      // pictures inside the article, downloaded like the cover so the article reads offline
+      const urlOf = new Map((tw.article?.media_entities || []).map(m => [String(m.media_id), m.media_info?.original_img_url || ""]));
+      const got = new Map<string, { href: string; alt: string }>();
+      const ids = xArticleMediaIds(articleBody.blocks!, articleBody.entityMap).filter(id => urlOf.get(id)).slice(0, 24);
+      for (const [k, id] of ids.entries()) {
+        const pic = await fetchImg(urlOf.get(id)!, 100 + k, "", false);
+        if (pic) got.set(id, pic);
+      }
+      parts.push(xArticleBlocksToHtml(articleBody.blocks!, articleBody.entityMap, id => got.get(id) ?? null));
+    } else if (tw.article?.preview_text) {
+      parts.push(...tw.article.preview_text.split(/\n+/).map(p => p.trim()).filter(Boolean).map(p => `<p>${esc(p)}</p>`));
+    } else if (tw.text) {
+      const cleaned = tw.text.replace(/https?:\/\/t\.co\/\S+/g, "").trim();
+      if (cleaned) parts.push(...cleaned.split(/\n{2,}|\n/).map(p => p.trim()).filter(Boolean).map(p => `<p>${esc(p)}</p>`));
+    }
+
     const coverUrl = tw.article?.cover_media?.media_info?.original_img_url;
     if (coverUrl) {
       const got = await fetchImg(coverUrl, 0, tw.article?.title || "", true);
@@ -1172,29 +1258,55 @@ export async function fetchArticleEpub(
     let captions: string[] = [];
     if (slideEntries.length > 0 && opts.describeImages) {
       try {
-        captions = await opts.describeImages(slideEntries.map(s => ({ mime: s.mime, bytes: s.bytes })), title);
+        captions = await opts.describeImages(slideEntries.map(s => ({ mime: s.mime, bytes: s.bytes })), title, tw.lang || "en");
       } catch { captions = []; }
     }
     for (let k = 0; k < slideEntries.length; k++) {
       const s = slideEntries[k];
       const cap = (captions[k] || "").trim();
-      parts.push(
-        cap
-          ? `<figure><img src="${esc(s.href)}" alt="${esc(s.alt)}"/><figcaption>${esc(cap)}</figcaption></figure>`
-          : `<figure><img src="${esc(s.href)}" alt="${esc(s.alt)}"/></figure>`,
-      );
+      // the picture, then its words as ordinary paragraphs: read aloud, searched and marked like the rest of the post
+      // the picture is the content; its words wait folded under it (search, Ask and Listen use them, a tap shows them):
+      // printed under every slide they read as the post twice, the second time worse ("How to Use / Leverage / ealth")
+      parts.push(`<figure><img src="${esc(s.href)}" alt="${esc(s.alt)}"/></figure>`);
+      const paras = cap.split(/\n\s*\n/).map(x => x.replace(/\s+/g, " ").trim()).filter(Boolean);
+      if (paras.length) parts.push(`<div epub:type="imgtext">${paras.map(x => `<p>${esc(x)}</p>`).join("")}</div>`);
     }
 
+    // a video cannot live in the EPUB: its still, stored like a photo, and a link to watch it on X ("Starship flight
+    // videos" quoted four launch videos and imported as one line of text, the videos gone without a trace)
+    let pic = 300;
+    const videosOf = async (t: FxTweet, url: string) => {
+      const out: string[] = [];
+      for (const v of (t.media?.all || []).filter(m => m.type === "video" || m.type === "gif").slice(0, 8)) {
+        const still = v.thumbnail_url ? await fetchImg(v.thumbnail_url, pic++, "", false) : null;
+        if (still) out.push(`<figure><img src="${esc(still.href)}" alt=""/></figure>`);
+        const len = v.duration ? ` · ${formatTimestamp(Math.round(v.duration))}` : "";
+        out.push(`<p><a href="${esc(url)}">▶ ${v.type === "gif" ? "GIF" : "Video"}${len}</a></p>`);
+      }
+      return out;
+    };
+    parts.push(...await videosOf(tw, clean));
+
     if (tw.quote) {
+      const qUrl = tw.quote.url || clean;
+      const qPics: string[] = [];
+      for (const m of (tw.quote.media?.all || []).filter(m => m.type === "photo" && m.url).slice(0, 8)) {
+        const got = await fetchImg(m.url!, pic++, m.altText || "", false);
+        if (got) qPics.push(`<figure><img src="${esc(got.href)}" alt="${esc(got.alt)}"/></figure>`);
+      }
+      qPics.push(...await videosOf(tw.quote, qUrl));
       const qAuthor = tw.quote.author?.name || (tw.quote.author?.screen_name ? `@${tw.quote.author.screen_name}` : "");
       const qBody = tw.quote.article?.content?.blocks?.length
         ? xArticleBlocksToHtml(tw.quote.article.content.blocks)
         : (tw.quote.text || "").replace(/https?:\/\/t\.co\/\S+/g, "").trim().split(/\n+/).filter(Boolean).map(p => `<p>${esc(p)}</p>`).join("\n");
       if (qBody) {
-        parts.push(`<blockquote>${qAuthor ? `<p><strong>${esc(qAuthor)}</strong></p>` : ""}${qBody}</blockquote>`);
-      }
+        parts.push(`<blockquote>${qAuthor ? `<p><strong>${esc(qAuthor)}</strong></p>` : ""}${qBody}${qPics.join("")}</blockquote>`);
+      } else if (qPics.length) parts.push(`<blockquote>${qPics.join("")}</blockquote>`);
     }
 
+    // a post's first line is its title: the heading said it, the body said it again (often with a colon before slides)
+    const bare = (x: string) => x.replace(/<[^>]+>/g, "").replace(/[\s:.…!?]+$/u, "").trim().toLowerCase();
+    if (!isArticle && parts.length > 1 && parts[0].startsWith("<p>") && bare(parts[0]) === bare(esc(title))) parts.shift();
     const bodyHtml = parts.filter(Boolean).join("\n");
     if (!bodyHtml.trim()) throw new ArticleError("x");
     const author = tw.author?.name || `@${xPost.user}`;

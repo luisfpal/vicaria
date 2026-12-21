@@ -39,6 +39,9 @@ node scripts/public-text.mjs # public text rules
 bash scripts/full-suite.sh   # everything CI runs: unit, model check, end to end, budgets
 ```
 
+Every commit that touches `app/` passes `app/scripts/gate.sh` (types, unit tests, public text, docs, folder walls;
+about 6 s). Install it once per clone with `sh app/scripts/install-gate.sh`. Never skip it with `--no-verify`.
+
 The end-to-end scripts live in `app/e2e/` and are listed in `.github/workflows/ci.yml`. WebKit runs:
 `npx playwright install webkit`, then `VIC_ENGINE=webkit node e2e/<name>.e2e.mjs <url>`.
 

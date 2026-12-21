@@ -3,9 +3,10 @@
 // native Supertonic 3 studio voice (or system voice fallback) as LLM tokens arrive, and provides
 // low-latency VAD recording for real-time voice conversations with a book.
 import { encodeWav } from "../core/wav";
-import { rankVoices, detectTextLang, speechLang } from "../core/speech";
+import { claimSound } from "../core/one-sound";
+import { rankVoices, detectTextLang, quickStart, speechLang } from "../core/speech";
 import { normalizeForSpeech } from "../core/tts-normalize";
-import { isNativeTts, initNativeTts, nativeTtsProgress, speakNativeTts, getStudioVoice, STUDIO_VOICES, supportsNativeLang } from "../models/native-tts";
+import { isNativeTts, initNativeTts, nativeTtsProgress, speakNativeTts, warmNativeTts, getStudioVoice, STUDIO_VOICES, supportsNativeLang } from "../models/native-tts";
 import { activeCloudProvider, shouldUseCloudTts, synthesizeActiveCloudTts, getCloudVoice, getGeminiVoice, CLOUD_VOICES, GEMINI_VOICES, getVoiceEngine } from "./cloud-tts";
 
 interface NativeMediaBridge { update(title: string, chapter: string, playing: boolean): void; stop(): void }
@@ -26,6 +27,8 @@ export function updateBackgroundMedia(
     }
     return;
   }
+  // a one-part item's chapter is its title: the lock screen said "Starship flight videos" twice
+  if (meta.subtitle.trim() === meta.title.trim()) meta = { ...meta, subtitle: "" };
   try { bridge?.update(meta.title, meta.subtitle, meta.playing); } catch { /* ignore */ }
   if (typeof window !== "undefined" && handlers) {
     (window as unknown as { __vicMediaAction?: (cmd: string) => void }).__vicMediaAction = (cmd: string) => {
@@ -134,13 +137,16 @@ export function segmentsForSpeech(md: string): SpeechSegment[] {
     });
   }
   if (out.length) out[out.length - 1].pauseAfterMs = 0;
+  // start speaking after a few words, not after the whole first sentence is synthesised (speech.ts quickStart)
+  const first = out[0], parts = first ? quickStart(first.text) : [];
+  if (parts.length > 1) out.splice(0, 1, ...parts.map((text, i) => ({ text, pauseAfterMs: i === parts.length - 1 ? first.pauseAfterMs : 90 })));
   return out;
 }
 
 // Incremental sentence/clause splitter for streaming LLM tokens (Pipecat/LiveKit pattern):
 // - Guards against false splits on abbreviations (Dr., e.g., U.S., 3.14, 1.)
 // - Cuts off immediately if a FOLLOWUPS: block begins streaming
-// - Releases the first coherent clause early (>= 48 chars at , ; :) to slash time-to-first-audio
+// - Releases the opening clause early (speech.ts quickStart) to slash time-to-first-audio
 export class SentenceStream {
   private buf = "";
   private inFence = false;
@@ -198,14 +204,13 @@ export class SentenceStream {
         continue;
       }
 
-      // Low-latency first-clause release: if opening sentence runs long, emit at first clean clause boundary >= 48 chars
-      if (this.emitted === 0 && this.buf.length >= 56) {
-        const clause = /[,;:]\s+/.exec(this.buf.slice(42));
-        if (clause && clause.index >= 0) {
-          const cut = 42 + clause.index + clause[0].length;
-          const chunk = proseForSpeech(this.buf.slice(0, cut));
-          if (chunk.length >= 36) {
-            this.buf = this.buf.slice(cut);
+      // the opening sentence starts at its first natural pause, as for a finished answer (speech.ts quickStart)
+      if (this.emitted === 0 && this.buf.length > 70) {
+        const head = quickStart(this.buf, 0)[0];
+        if (head.length < this.buf.length) {
+          const chunk = proseForSpeech(head);
+          if (chunk.length >= 2) {
+            this.buf = this.buf.slice(this.buf.indexOf(head) + head.length);
             out.push(chunk);
             this.emitted++;
             continue;
@@ -383,6 +388,14 @@ export function pauseSpeaking(): void {
     onStop: stopSpeaking,
   });
   notify();
+}
+
+// A Listen button on screen means sound may be asked for: load the on-device voice now, once, so the first Listen does
+// not wait on the model (an Ask answer took 1.1 s cold and 0.3 s warm on a phone).
+let warming: Promise<unknown> | null = null;
+export function prewarmSpeech(): void {
+  if (warming || shouldUseCloudTts() || getVoiceEngine() === "device" || !isNativeTts()) return;
+  warming = initNativeTts().then(() => nativeTtsProgress().status === "done" ? warmNativeTts() : (warming = null)).catch(() => { warming = null; });
 }
 
 async function ensureStudioReady(): Promise<boolean> {
@@ -616,6 +629,7 @@ export function createSpeechStream(lang: string): SpeechQueue {
   stopSpeaking();
   const my = ++activeToken;
   speaking = true;
+  claimSound("speak", () => { if (speaking && !paused) pauseSpeaking(); });
   notify();
   const ac = new AbortController();
   streamAbort = ac;
@@ -710,6 +724,7 @@ export function speakMarkdown(md: string, lang: string, opts?: { title?: string;
   const my = ++activeToken;
   speaking = true;
   paused = false;
+  claimSound("speak", () => { if (speaking && !paused) pauseSpeaking(); });
   curSegments = segs;
   curIndex = 0;
   curLang = detectTextLang(segs.map(s => s.text).join(" "), lang || "en");

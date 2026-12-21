@@ -37,6 +37,13 @@ describe("asking about a book", () => {
     expect(a.sent.some(p => p.id === "3:0")).toBe(true);
     expect(systemPrompt(book, { mode: "book", whole: true })).not.toContain("Never reveal");
   });
+  it("a post is called a post, never the book", async () => {
+    const post = { ...book, kind: "post" as const };
+    const a = await prepare(post, { mode: "book", whole: true }, "What is it about?", [], [], all);
+    const sys = a.msgs[0].content as string, user = a.msgs.at(-1)!.content as string;
+    expect(sys).toContain("this post"); expect(sys).toContain('"The post does not say."');
+    expect(sys).not.toMatch(/\bbook\b/); expect(user).toMatch(/^Passages from the post:/);
+  });
   it("sends earlier turns as text and images as parts", async () => {
     const hist = [{ role: "user" as const, text: "first", at: 1 }, { role: "assistant" as const, text: "answer [1.0]", at: 2 }, { role: "assistant" as const, text: "", at: 3, error: "x" }];
     const a = await prepare(book, { mode: "chapter", upTo: { section: 1, block: 2 } }, "and this figure?", hist, [{ type: "image", mime: "image/png", data: "AAAA" }], all);

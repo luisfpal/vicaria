@@ -14,9 +14,9 @@ import type { GraphHandle } from "./graph";
 import { t, lang } from "../core/i18n";
 import { onDoc, readDoc, saveDoc } from "../core/docs";
 import {
-  YOURS, allDisciplines, allModels, asTies, disciplineName, modelInfo, ownDisciplineId, ownDisciplines, ownId, ownModels,
+  YOURS, allDisciplines, allModels, asTies, disciplineName, modelInfo, modelNote, ownDisciplineId, ownDisciplines, ownId, ownModels,
   setOwnDisciplines, setOwnModels, splitKey, tieKey, treeOf,
-  type OwnDisciplines, type OwnModels, type Passage, type Tie, type Ties,
+  type ModelNote, type OwnDisciplines, type OwnModels, type Passage, type Tie, type Ties,
 } from "../core/tree";
 import type { ProposedModel } from "../ai/ties";
 import { LIBRARY_SCOPE, loadThreadCounts } from "../ai/model-chats";
@@ -24,6 +24,22 @@ import { ModelStudio, type StudioTarget } from "./model-studio";
 import { LibraryChat } from "./library-chat";
 
 type View = "tree" | "list" | "graph" | "chat";
+
+// A model's card, in the order a reader needs it: how it works and where it misleads, one real case, the question to
+// ask of their own life. Built-in models only; the reader's own models have just their line.
+function NoteCard({ id }: { id: string }) {
+  const [n, setN] = useState<ModelNote | null>(null);
+  useEffect(() => { let live = true; modelNote(id, lang === "es" ? "es" : "en").then(x => { if (live) setN(x); }).catch(() => {}); return () => { live = false; }; }, [id]);
+  if (!n) return null;
+  return (
+    <div class="mnote">
+      <p>{n[0]}</p>
+      <p class="mnote-k">{t("tree.example")}</p>
+      <p>{n[1]}</p>
+      <p class="mnote-ask">{n[2]}</p>
+    </div>
+  );
+}
 const dark = () => document.documentElement.dataset.theme === "dark";
 const groupName = (h: string) => h === NO_TOPIC ? t("ideas.noTopic") : h;
 
@@ -359,11 +375,12 @@ function TreeView({
                   return (
                     <div key={x.id} class="tmodel">
                       <button type="button" class="tmrow tcatrow" aria-expanded={open === x.id} onClick={() => setOpen(open === x.id ? null : x.id)}>
-                        <span><b>{x.name}</b>{x.line ? <span class="muted small"> · {x.line}</span> : null}</span>
+                        <span class="tmline"><b>{x.name}</b>{x.line ? <span class="muted small"> · {x.line}</span> : null}</span>
                         {savedN > 0 && <span class="m tchat-badge">{t("studio.savedCount", { n: savedN })}</span>}
                       </button>
                       {open === x.id && (
                         <div class="tmbody">
+                          <NoteCard id={x.id} />
                           <div class="row small" style="gap:8px;flex-wrap:wrap;margin:4px 0 6px">
                             <button type="button" class="btn small" onClick={() => openModelStudio({ id: x.id, name: x.name, line: x.line, discipline: d.name }, [], false)}>
                               {savedN > 0 ? t("studio.openChats", { n: savedN }) : t("studio.exploreAsk")}
@@ -401,6 +418,7 @@ function TreeView({
                   {open === m.id && (
                     <div class="tmbody">
                       {m.line && <p class="muted small">{m.line}</p>}
+                      <NoteCard id={m.id} />
                       {m.kept.map(p => leaf(p, m.id, false))}
                       {m.suggested.map(p => leaf(p, m.id, true))}
                       <div class="row small" style="gap:8px;margin:8px 0;flex-wrap:wrap">

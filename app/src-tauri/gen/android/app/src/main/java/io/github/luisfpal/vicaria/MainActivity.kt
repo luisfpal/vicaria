@@ -120,6 +120,7 @@ class MainActivity : TauriActivity() {
     webView.addJavascriptInterface(InsetsBridge(), "VicariaInsets")
     webView.addJavascriptInterface(IncomingBridge(), "VicariaIncoming")
     webView.addJavascriptInterface(LinksBridge(), "VicariaLinks")
+    webView.addJavascriptInterface(WatchBridge(), "VicariaWatchHost")
     ViewCompat.requestApplyInsets(window.decorView)
     webView.postDelayed({ pushInsetsToWebView() }, 250)
     webView.postDelayed({ pushInsetsToWebView() }, 1000)
@@ -149,11 +150,28 @@ class MainActivity : TauriActivity() {
     MediaPlaybackService.onCommand = { cmd ->
       // Strictly allowlist playback commands forwarded from the notification/lock-screen receiver.
       val allowed = setOf("play", "pause", "toggle", "next", "prev", "back", "fwd", "forward", "stop")
-      if (cmd in allowed) {
+      val overlay = WatchOverlay.active
+      if (overlay != null && cmd in allowed) overlay.command(cmd)
+      else if (cmd in allowed) {
         runOnUiThread {
           appWebView?.evaluateJavascript("window.__vicMediaAction && window.__vicMediaAction('$cmd')", null)
         }
       }
+    }
+  }
+
+  // Plays a YouTube video whose owner allows it only on YouTube, in Vicaria's own overlay (see WatchOverlay).
+  inner class WatchBridge {
+    @JavascriptInterface
+    fun open(videoId: String, startSec: Int, title: String): Boolean {
+      if (!WatchOverlay.validId(videoId)) return false
+      runOnUiThread {
+        WatchOverlay(this@MainActivity, videoId, startSec.coerceAtLeast(0), title,
+          onDone = { sec, ended -> runOnUiThread { appWebView?.evaluateJavascript("window.__vicWatchDone && window.__vicWatchDone($sec, $ended)", null) } },
+          onTime = { sec -> runOnUiThread { appWebView?.evaluateJavascript("window.__vicWatchTime && window.__vicWatchTime($sec)", null) } },
+        ).show()
+      }
+      return true
     }
   }
 
@@ -283,9 +301,10 @@ class MainActivity : TauriActivity() {
 
   override fun onPause() {
     super.onPause()
+    WatchOverlay.active?.keepAwake()
     // WryActivity.onPause() calls WebView.onPause(), which freezes audio when the screen locks.
     // Keep the WebView and timers running ONLY while background media playback (audiobook or YouTube) is active.
-    if (MediaPlaybackService.isPlaying) {
+    if (MediaPlaybackService.active) {
       appWebView?.onResume()
       appWebView?.resumeTimers()
     }
@@ -293,7 +312,8 @@ class MainActivity : TauriActivity() {
 
   override fun onStop() {
     super.onStop()
-    if (MediaPlaybackService.isPlaying) {
+    WatchOverlay.active?.keepAwake()
+    if (MediaPlaybackService.active) {
       appWebView?.onResume()
       appWebView?.resumeTimers()
     }
@@ -305,9 +325,35 @@ class MainActivity : TauriActivity() {
     super.onDestroy()
   }
 
+  // Android 13+ hides a media service's notification, and with it the lock-screen controls, until the reader allows
+  // notifications. Asked once, the first time something plays, when the question makes sense.
+  fun askForPlaybackControls() {
+    if (Build.VERSION.SDK_INT < 33) return
+    if (checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) == android.content.pm.PackageManager.PERMISSION_GRANTED) return
+    val prefs = getSharedPreferences("vicaria", MODE_PRIVATE)
+    if (prefs.getBoolean("askedPlaybackControls", false)) return
+    prefs.edit().putBoolean("askedPlaybackControls", true).apply()
+    runOnUiThread { requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 4108) }
+  }
+
+  override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+    super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+    if (requestCode != 4108 || grantResults.firstOrNull() != android.content.pm.PackageManager.PERMISSION_GRANTED) return
+    if (!MediaPlaybackService.isPlaying) return
+    // the playback notification was posted while notifications were off: post it again so its controls appear now
+    val i = Intent(this, MediaPlaybackService::class.java).apply {
+      action = MediaPlaybackService.ACTION_UPDATE
+      putExtra(MediaPlaybackService.EXTRA_TITLE, MediaPlaybackService.lastTitle)
+      putExtra(MediaPlaybackService.EXTRA_CHAPTER, MediaPlaybackService.lastChapter)
+      putExtra(MediaPlaybackService.EXTRA_PLAYING, true)
+    }
+    try { if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(i) else startService(i) } catch (_: Exception) {}
+  }
+
   inner class MediaBridge {
     @JavascriptInterface
     fun update(title: String, chapter: String, playing: Boolean) {
+      if (playing) askForPlaybackControls()
       val safeTitle = title.replace(Regex("[\\r\\n\\u0000]"), " ").take(160)
       val safeChapter = chapter.replace(Regex("[\\r\\n\\u0000]"), " ").take(160)
       val i = Intent(this@MainActivity, MediaPlaybackService::class.java).apply {
@@ -326,6 +372,7 @@ class MainActivity : TauriActivity() {
     @JavascriptInterface
     fun stop() {
       MediaPlaybackService.isPlaying = false
+      MediaPlaybackService.active = false
       stopService(Intent(this@MainActivity, MediaPlaybackService::class.java))
     }
   }

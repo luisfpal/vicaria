@@ -126,7 +126,7 @@ function StudioVoiceRow() {
       if (testing) { m.stopPreview(); setTesting(false); return; }
       setTesting(true);
       void m.previewVoice(vid, "en", "studio").finally(() => setTesting(false));
-    });
+    }).catch(console.warn);
   };
   return (
     <li data-model="studio-voice">

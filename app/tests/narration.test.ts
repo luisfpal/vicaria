@@ -80,6 +80,14 @@ describe("utterances", () => {
     expect(u.map(x => x.text).join("")).toBe("Sentence with a note in the middle of it all.");
   });
 
+  it("never reads a saved post's video link aloud", () => {
+    const a = new FEl("A", "").add(new FText("▶ Video · 2:30"));
+    const el = root(p(0, new FText("Slow motion views of the liftoff from the pad.")), p(1, a), p(2, new FText("And the tower, from the ground.")));
+    const u = player.utterances(el as unknown as HTMLElement, 0, "en");
+    expect(u.map(x => x.speech).join(" ")).not.toMatch(/Video|2:30/);
+    expect(u.map(x => x.block)).toEqual([0, 2]);
+  });
+
   it("breaks the line at a <br> and around a nested block, so words and sentences are not glued together", () => {
     const sub = new FEl("H4", "").add(new FText("Discipline"));
     const el = root(p(0, new FText("about what they really like."), new FEl("BR"), new FText("The test is simple."), sub, new FText("With success comes a new problem.")));
@@ -183,5 +191,12 @@ describe("resolveResumeIndex", () => {
     const saved = { bookId: "b1", section: 0, block: 5, sentence: 5, snippet: "", updatedAt: now - 2_000 };
     const r = player.resolveResumeIndex(full, 30, 1200, saved, 0, 1, now);
     expect(r.index).toBe(30);
+  });
+  it("starts where the reader looks once the saved sentence is scrolled out of view, however close", () => {
+    const full = mk(40);
+    const now = 1_000_000;
+    const saved = { bookId: "b1", section: 0, block: 11, sentence: 11, snippet: "", updatedAt: now - 2_000 };
+    expect(player.resolveResumeIndex(full, 18, 5600, saved, 0, 1, now, [17, 18]).index).toBe(18);
+    expect(player.resolveResumeIndex(full, 10, 2000, saved, 0, 1, now, [10, 13]).index).toBe(11);
   });
 });

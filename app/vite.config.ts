@@ -12,5 +12,7 @@ export default defineConfig({
     __BUILD__: JSON.stringify(build),
   },
   worker: { format: "es" },
-  build: { manifest: true, target: "es2022", modulePreload: { polyfill: false }, assetsInlineLimit: 0, reportCompressedSize: false },
+  // Real browser targets for CSS, so the minifier adds the -webkit- prefixes Safari 16 to 17 and WebKitGTK need. With none
+  // it treats backdrop-filter and its prefix as one property and keeps only the last, and Chrome lost every blur.
+  build: { manifest: true, target: "es2022", cssTarget: ["chrome111", "safari16", "firefox115"], modulePreload: { polyfill: false }, assetsInlineLimit: 0, reportCompressedSize: false },
 });

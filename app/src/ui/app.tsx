@@ -46,7 +46,7 @@ export function App() {
   const [crash, resetCrash] = useErrorBoundary();
   const [noStorage, setNoStorage] = useState(false);
   useEffect(() => {
-    if (location.hash.startsWith("#pair=")) void import("./sync-ui").then(m => m.pickUpPairLink());
+    if (location.hash.startsWith("#pair=")) void import("./sync-ui").then(m => m.pickUpPairLink()).catch(console.warn);
     listBooks().then(bs => { if (bs.length || !library.get().length) setLibrary(bs); }).catch(() => setNoStorage(true)).finally(() => { void import("./updates").then(m => m.afterOpen()).catch(() => {}); });
     void import("./updates").then(m => m.setupUpdates()).catch(() => {});
     const idle = (window as unknown as { requestIdleCallback?: (f: () => void) => void }).requestIdleCallback || ((f: () => void) => setTimeout(f, 300));
@@ -67,7 +67,7 @@ export function App() {
     const routeIncomingFiles = (incoming: File[]) => {
       const imgs = incoming.filter(isImg);
       const rest = incoming.filter(f => !isImg(f));
-      if (imgs.length) void import("./share-intake").then(m => m.importSharedClips(imgs, { navigate: !rest.length }));
+      if (imgs.length) void import("./share-intake").then(m => m.importSharedClips(imgs, { navigate: !rest.length })).catch(console.warn);
       if (rest.length) void importFiles(rest);
     };
     const drop = (e: DragEvent) => { e.preventDefault(); if (e.dataTransfer?.files.length) routeIncomingFiles([...e.dataTransfer.files]); };
@@ -79,7 +79,7 @@ export function App() {
     if (/[?&]shared=1\b/.test(location.search)) {
       const cleanUrl = location.pathname + location.search.replace(/([?&])shared=1(&|$)/, (_, a, b) => (b ? a : "")).replace(/[?&]$/, "");
       history.replaceState(null, "", cleanUrl + location.hash);
-      void import("./share-intake").then(m => m.pickupPwaShareQueue());
+      void import("./share-intake").then(m => m.pickupPwaShareQueue()).catch(console.warn);
     }
     const onFocus = () => { if ("__TAURI_INTERNALS__" in window) void pickupNativeIncoming(); };
     if ("__TAURI_INTERNALS__" in window) {

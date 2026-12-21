@@ -265,3 +265,13 @@ describe("fuzz", () => {
     await expect(parseEpub(new TextEncoder().encode("hello"))).rejects.toThrow(EpubError);
   });
 });
+
+describe("author names with a degree after the comma", () => {
+  it("keep their order", async () => {
+    const { cleanAuthor } = await import("../src/core/epub");
+    expect(cleanAuthor("Walter Petrouchin, JD")).toBe("Walter Petrouchin, JD");
+    expect(cleanAuthor("Jane Roe, PhD")).toBe("Jane Roe, PhD");
+    expect(cleanAuthor("Tolstoy, Leo")).toBe("Leo Tolstoy");
+    expect(cleanAuthor("Tolkien, J.R.R.")).toBe("J.R.R. Tolkien");
+  });
+});

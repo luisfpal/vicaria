@@ -267,7 +267,9 @@ export function cleanAuthor(raw: string): string {
   s = s.replace(new RegExp(`,?\\s*${LIFE}?\\s*${WHEN}?\\s*-\\s*${WHEN}?\\s*$`, "i"), "");        // , 1812-1870
   s = s.replace(new RegExp(`,?\\s*${LIFE}\\s+${WHEN}\\s*$`, "i"), "");                         // , active 6th century B.C.
   const parts = s.split(",").map(x => x.trim()).filter(Boolean);
-  if (parts.length === 2 && !/\d/.test(parts[1]) && !/^(jr|sr|ii|iii|iv)\.?$/i.test(parts[1]) && parts[0].split(" ").length <= 2) s = `${parts[1]} ${parts[0]}`;
+  // "Tolstoy, Leo" reads "Leo Tolstoy"; "Walter Petrouchin, JD" and "Martin Luther King, Jr." keep their order
+  const suffix = { test: (x: string) => /^(jr|sr|ii|iii|iv|ph\.?\s?d|esq|mba|msc)\.?$/i.test(x) || /^[A-Z]{2,4}$/.test(x) };
+  if (parts.length === 2 && !/\d/.test(parts[1]) && !suffix.test(parts[1]) && !/^(jr|sr|ii|iii|iv)\.?$/i.test(parts[1]) && parts[0].split(" ").length <= 2) s = `${parts[1]} ${parts[0]}`;
   return s.replace(/\s+/g, " ").replace(/[,;\s]+$/, "").trim();
 }
 
@@ -891,8 +893,8 @@ export function parseEpubSync(bytes: Uint8Array, hash: string, addedAt: number):
     const hasOpenOriginal = sections.length <= 2 && /Open original|class="src"/i.test(sections[0]?.html.slice(0, 1500) || "");
 
     if (isPodcastType || /spotify\.com$|podcasts\.apple\.com$|overcast\.fm$|pocketcasts\.com$/.test(hostFromUrl)) kind = "podcast";
-    else if (isVideoType || /^(m\.)?youtube\.com$|^youtu\.be$/.test(hostFromUrl)) kind = "video";
-    else if (/^(mobile\.)?(x\.com|twitter\.com)$/.test(hostFromUrl)) kind = "post";
+    else if (isVideoType || /^((m|music)\.)?youtube(-nocookie)?\.com$|^youtu\.be$/i.test(hostFromUrl)) kind = "video";
+    else if (/^(mobile\.)?(x|twitter|fxtwitter|vxtwitter|fixupx|fixvx)\.com$/i.test(hostFromUrl)) kind = "post";
     // a library of books (a short story from Wikisource has one chapter and a source address too: the Spanish story the
     // app ships with was filed as an article until 2026-12-08)
     else if (BOOK_HOSTS.test(hostFromUrl)) kind = undefined;

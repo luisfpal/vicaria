@@ -18,8 +18,9 @@ const remember = (on: boolean) => { try { if (on) localStorage.setItem(ON, "1");
 
 export async function chatgptStatus(): Promise<ChatGPTStatus> {
   if (!native()) return { signedIn: false };
-  const s = await invoke<ChatGPTStatus>("chatgpt_status").catch(() => ({ signedIn: false }));
-  remember(s.signedIn);
+  // an older app without this command answers nothing: that reader is simply not signed in
+  const s = (await invoke<ChatGPTStatus | null>("chatgpt_status").catch(() => null)) ?? { signedIn: false };
+  remember(!!s.signedIn);
   return s;
 }
 

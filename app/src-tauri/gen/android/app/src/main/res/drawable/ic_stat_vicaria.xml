@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The logo as one colour: Android draws a notification's small icon from its alpha only -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="100" android:viewportHeight="100">
+  <path android:strokeColor="#FFFFFFFF" android:strokeWidth="6.2" android:strokeLineCap="round"
+      android:pathData="M22,18L33.2,44M78,18L66.8,44M33.2,44L66.8,44M33.2,44L50,82M66.8,44L50,82" />
+  <path android:fillColor="#FFFFFFFF"
+      android:pathData="M14.5,18a7.5,7.5 0,1 0,15 0a7.5,7.5 0,1 0,-15 0M70.5,18a7.5,7.5 0,1 0,15 0a7.5,7.5 0,1 0,-15 0M26.3,44a6.9,6.9 0,1 0,13.8 0a6.9,6.9 0,1 0,-13.8 0M59.9,44a6.9,6.9 0,1 0,13.8 0a6.9,6.9 0,1 0,-13.8 0M41,82a9,9 0,1 0,18 0a9,9 0,1 0,-18 0" />
+</vector>

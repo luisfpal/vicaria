@@ -1,10 +1,11 @@
 import "../core/i18n-more";
+import { readSlidesWithProgress } from "./read-slides";
 import "../core/i18n-reader";
 import { articleProblem } from "./article-problem";
 import { useState, useRef, useEffect } from "preact/hooks";
 import { Cover } from "./covers";
 import { importNativeUrl, importFiles } from "./importer";
-import { toast, fold, library, go } from "./state";
+import { toast, fold, library, go, use } from "./state";
 import { t, lang } from "../core/i18n";
 
 // Standard Ebooks keeps in-app search and download for its Patrons Circle (standardebooks.org/feeds): Vicaria
@@ -188,6 +189,34 @@ function LocalBookCard() {
   );
 }
 
+// A hundred essays read as a calm list by writer, not a cloud of chips: a filter, each writer's titles under the
+// name, and a check on the ones already in the library
+function EssayList(p: { busy: boolean; save: (href: string, title: string, author: string) => void }) {
+  const [q, setQ] = useState("");
+  const have = new Set(use(library).map(b => b.sourceUrl).filter(Boolean));
+  const f = fold(q.trim());
+  const byAuthor = new Map<string, [string, string][]>();
+  for (const [href, title, author] of ESSAY_PICKS) {
+    if (f && !fold(`${title} ${author}`).includes(f)) continue;
+    byAuthor.set(author, [...(byAuthor.get(author) || []), [href, title]]);
+  }
+  return (
+    <div class="essay-list">
+      <input type="search" placeholder={t("discover.essayFilter")} aria-label={t("discover.essayFilter")} value={q} onInput={e => setQ((e.target as HTMLInputElement).value)} />
+      {[...byAuthor].map(([author, items]) => (
+        <section key={author}>
+          <h3>{author}</h3>
+          {items.map(([href, title]) => (
+            <button key={href} type="button" class="essay" disabled={p.busy} onClick={() => p.save(href, title, author)}>
+              <span>{title}</span>{have.has(href) && <span class="have" aria-label={t("discover.essaySaved")}>✓</span>}
+            </button>
+          ))}
+        </section>
+      ))}
+    </div>
+  );
+}
+
 export const ESSAY_PICKS: [string, string, string][] = [
   ["https://paulgraham.com/greatwork.html", "How to Do Great Work", "Paul Graham"],
   ["https://blog.samaltman.com/how-to-be-successful", "How To Be Successful", "Sam Altman"],
@@ -205,6 +234,89 @@ export const ESSAY_PICKS: [string, string, string][] = [
   ["https://www.w3.org/History/1945/vbush/vbush-all.shtml", "As We May Think", "Vannevar Bush"],
   ["https://www.cs.utexas.edu/~EWD/transcriptions/EWD03xx/EWD340.html", "The Humble Programmer", "Edsger Dijkstra"],
   ["https://www.orwellfoundation.com/the-orwell-foundation/orwell/essays-and-other-works/politics-and-the-english-language/", "Politics and the English Language", "George Orwell"],
+  ["https://paulgraham.com/ds.html", "Do Things that Don't Scale", "Paul Graham"],
+  ["https://paulgraham.com/makersschedule.html", "Maker's Schedule, Manager's Schedule", "Paul Graham"],
+  ["https://paulgraham.com/disagree.html", "How to Disagree", "Paul Graham"],
+  ["https://paulgraham.com/identity.html", "Keep Your Identity Small", "Paul Graham"],
+  ["https://paulgraham.com/read.html", "The Need to Read", "Paul Graham"],
+  ["https://paulgraham.com/think.html", "How to Think for Yourself", "Paul Graham"],
+  ["https://paulgraham.com/taste.html", "Taste for Makers", "Paul Graham"],
+  ["https://paulgraham.com/startupideas.html", "How to Get Startup Ideas", "Paul Graham"],
+  ["https://paulgraham.com/superlinear.html", "Superlinear Returns", "Paul Graham"],
+  ["https://paulgraham.com/foundermode.html", "Founder Mode", "Paul Graham"],
+  ["https://paulgraham.com/nerds.html", "Why Nerds are Unpopular", "Paul Graham"],
+  ["https://paulgraham.com/cities.html", "Cities and Ambition", "Paul Graham"],
+  ["https://paulgraham.com/mean.html", "Mean People Fail", "Paul Graham"],
+  ["https://paulgraham.com/useful.html", "How to Write Usefully", "Paul Graham"],
+  ["https://paulgraham.com/avg.html", "Beating the Averages", "Paul Graham"],
+  ["https://blog.samaltman.com/the-days-are-long-but-the-decades-are-short", "The Days Are Long But The Decades Are Short", "Sam Altman"],
+  ["https://blog.samaltman.com/productivity", "Productivity", "Sam Altman"],
+  ["https://blog.samaltman.com/idea-generation", "Idea Generation", "Sam Altman"],
+  ["https://darioamodei.com/machines-of-loving-grace", "Machines of Loving Grace", "Dario Amodei"],
+  ["https://gwern.net/blog/2026/make-me-care", "Make Me Care", "Gwern Branwen"],
+  ["https://gwern.net/scaling-hypothesis", "The Scaling Hypothesis", "Gwern Branwen"],
+  ["https://gwern.net/tool-ai", "Why Tool AIs Want to Be Agent AIs", "Gwern Branwen"],
+  ["https://gwern.net/spaced-repetition", "Spaced Repetition for Efficient Learning", "Gwern Branwen"],
+  ["https://gwern.net/littlewood", "The Melancholy of Subculture Society", "Gwern Branwen"],
+  ["https://nav.al/seek-wealth", "Seek Wealth, Not Money or Status", "Naval Ravikant"],
+  ["https://nav.al/specific-knowledge", "Arm Yourself With Specific Knowledge", "Naval Ravikant"],
+  ["https://collabfund.com/blog/the-psychology-of-money/", "The Psychology of Money", "Morgan Housel"],
+  ["https://collabfund.com/blog/how-this-all-happened/", "How This All Happened", "Morgan Housel"],
+  ["https://collabfund.com/blog/getting-wealthy-vs-staying-wealthy/", "Getting Wealthy vs. Staying Wealthy", "Morgan Housel"],
+  ["https://collabfund.com/blog/tails-you-win/", "Tails, You Win", "Morgan Housel"],
+  ["https://waitbutwhy.com/2015/01/artificial-intelligence-revolution-1.html", "The AI Revolution: The Road to Superintelligence", "Tim Urban"],
+  ["https://waitbutwhy.com/2013/10/why-procrastinators-procrastinate.html", "Why Procrastinators Procrastinate", "Tim Urban"],
+  ["https://waitbutwhy.com/2015/11/the-cook-and-the-chef-musks-secret-sauce.html", "The Cook and the Chef: Musk's Secret Sauce", "Tim Urban"],
+  ["https://waitbutwhy.com/2014/05/fermi-paradox.html", "The Fermi Paradox", "Tim Urban"],
+  ["https://waitbutwhy.com/2014/02/pick-life-partner.html", "How to Pick Your Life Partner", "Tim Urban"],
+  ["https://patrickcollison.com/fast", "Fast", "Patrick Collison"],
+  ["https://patrickcollison.com/advice", "Advice", "Patrick Collison"],
+  ["https://kk.org/thetechnium/scenius-or-comm/", "Scenius, or Communal Genius", "Kevin Kelly"],
+  ["https://worrydream.com/ExplorableExplanations/", "Explorable Explanations", "Bret Victor"],
+  ["https://worrydream.com/LearnableProgramming/", "Learnable Programming", "Bret Victor"],
+  ["https://worrydream.com/ClimateChange/", "What Can a Technologist Do About Climate Change?", "Bret Victor"],
+  ["https://augmentingcognition.com/ltm.html", "Augmenting Long-Term Memory", "Michael Nielsen"],
+  ["https://cognitivemedium.com/tat/index.html", "How Can We Develop Transformative Tools for Thought?", "Andy Matuschak & Michael Nielsen"],
+  ["https://danluu.com/p95-skill/", "Some Reasons to Work on Productivity and Velocity", "Dan Luu"],
+  ["https://danluu.com/simple-architectures/", "Simple Architectures", "Dan Luu"],
+  ["https://www.ribbonfarm.com/2009/10/07/the-gervais-principle-or-the-office-according-to-the-office/", "The Gervais Principle", "Venkatesh Rao"],
+  ["https://www.ribbonfarm.com/2010/07/26/a-big-little-idea-called-legibility/", "A Big Little Idea Called Legibility", "Venkatesh Rao"],
+  ["https://www.ribbonfarm.com/2011/06/08/a-brief-history-of-the-corporation-1600-to-2100/", "A Brief History of the Corporation", "Venkatesh Rao"],
+  ["https://slatestarcodex.com/2014/07/30/meditations-on-moloch/", "Meditations on Moloch", "Scott Alexander"],
+  ["https://slatestarcodex.com/2014/09/30/i-can-tolerate-anything-except-the-outgroup/", "I Can Tolerate Anything Except the Outgroup", "Scott Alexander"],
+  ["https://slatestarcodex.com/2019/06/04/book-review-the-secret-of-our-success/", "Book Review: The Secret of Our Success", "Scott Alexander"],
+  ["https://www.notboring.co/p/the-great-online-game", "The Great Online Game", "Packy McCormick"],
+  ["https://stratechery.com/2015/aggregation-theory/", "Aggregation Theory", "Ben Thompson"],
+  ["https://stratechery.com/2017/defining-aggregators/", "Defining Aggregators", "Ben Thompson"],
+  ["https://karpathy.github.io/2015/05/21/rnn-effectiveness/", "The Unreasonable Effectiveness of Recurrent Neural Networks", "Andrej Karpathy"],
+  ["https://karpathy.github.io/2019/04/25/recipe/", "A Recipe for Training Neural Networks", "Andrej Karpathy"],
+  ["https://karpathy.github.io/2022/03/14/lecun1989/", "Deep Neural Nets: 33 Years Ago and 33 Years from Now", "Andrej Karpathy"],
+  ["https://colah.github.io/posts/2015-08-Understanding-LSTMs/", "Understanding LSTM Networks", "Christopher Olah"],
+  ["https://colah.github.io/posts/2015-09-Visual-Information/", "Visual Information Theory", "Christopher Olah"],
+  ["https://www.orwellfoundation.com/the-orwell-foundation/orwell/essays-and-other-works/why-i-write/", "Why I Write", "George Orwell"],
+  ["https://www.orwellfoundation.com/the-orwell-foundation/orwell/essays-and-other-works/shooting-an-elephant/", "Shooting an Elephant", "George Orwell"],
+  ["https://www.cs.utexas.edu/~EWD/transcriptions/EWD04xx/EWD447.html", "On the Role of Scientific Thought", "Edsger Dijkstra"],
+  ["https://norvig.com/21-days.html", "Teach Yourself Programming in Ten Years", "Peter Norvig"],
+  ["https://www.joelonsoftware.com/2000/04/06/things-you-should-never-do-part-i/", "Things You Should Never Do, Part I", "Joel Spolsky"],
+  ["https://www.joelonsoftware.com/2002/11/11/the-law-of-leaky-abstractions/", "The Law of Leaky Abstractions", "Joel Spolsky"],
+  ["https://www.kalzumeus.com/2011/10/28/dont-call-yourself-a-programmer/", "Don't Call Yourself A Programmer, And Other Career Advice", "Patrick McKenzie"],
+  ["https://www.kalzumeus.com/2012/01/23/salary-negotiation/", "Salary Negotiation: Make More Money, Be More Valued", "Patrick McKenzie"],
+  ["https://meltingasphalt.com/crony-beliefs/", "Crony Beliefs", "Kevin Simler"],
+  ["https://meltingasphalt.com/ads-dont-work-that-way/", "Ads Don't Work That Way", "Kevin Simler"],
+  ["https://idlewords.com/talks/website_obesity.htm", "The Website Obesity Crisis", "Maciej Cegłowski"],
+  ["https://www.benkuhn.net/hard/", "Impact, agency, and taste", "Ben Kuhn"],
+  ["https://blog.rootsofprogress.org/why-did-we-wait-so-long-for-the-bicycle", "Why Did We Wait So Long for the Bicycle?", "Jason Crawford"],
+  ["https://sive.rs/hellyeah", "No Yes. Either HELL YEAH! or No.", "Derek Sivers"],
+  ["https://sive.rs/ff", "The First Follower", "Derek Sivers"],
+  ["https://guzey.com/personal/what-should-you-do-with-your-life/", "What Should You Do with Your Life?", "Alexey Guzey"],
+  ["https://fs.blog/chestertons-fence/", "Chesterton's Fence: A Lesson in Second-Order Thinking", "Shane Parrish"],
+  ["https://fs.blog/inversion/", "Inversion: The Crucial Thinking Skill Nobody Ever Taught You", "Shane Parrish"],
+  ["https://www.berkshirehathaway.com/letters/1983.html", "1983 Chairman's Letter (Owner's Manual)", "Warren Buffett"],
+  ["https://terrytao.wordpress.com/career-advice/does-one-have-to-be-a-genius-to-do-maths/", "Does One Have to Be a Genius to Do Maths?", "Terence Tao"],
+  ["https://moores.samaltman.com/", "Moore's Law for Everything", "Sam Altman"],
+  ["https://www.aboutamazon.com/news/company-news/2016-letter-to-shareholders", "2016 Letter to Shareholders", "Jeff Bezos"],
+  ["https://danwang.co/definite-optimism-as-human-capital/", "Definite Optimism as Human Capital", "Dan Wang"],
+  ["https://nabeelqu.co/understanding", "How to Understand Things", "Nabeel Qureshi"],
 ];
 
 function ArticleCard() {
@@ -219,7 +331,7 @@ function ArticleCard() {
   async function importArticleBytes(title: string, epubBytes: Uint8Array) {
     const safeName = `${title.replace(/[^a-z0-9._ -]+/gi, "_").slice(0, 80) || "article"}.epub`;
     const file = new File([epubBytes as BlobPart], safeName, { type: "application/epub+zip" });
-    await importFiles([file], true);
+    await importFiles([file], true, false, true);
   }
 
   async function fetchText(targetUrl: string): Promise<string> {
@@ -246,32 +358,7 @@ function ArticleCard() {
       if (mod.isMediaUrl(clean)) {
         const yt = !!mod.youtubeIdFromUrl(clean);
         if (!yt) { toast(t("article.media"), { ms: 7000 }); return; }
-        const ytAi = await import("../ai/youtube");
-        const hasGemini = ytAi.canWatchYouTubeWithGemini();
-        const fetchBytes = async (u: string) => {
-          try {
-            if (isNative()) {
-              const { invoke } = await import("@tauri-apps/api/core");
-              const ab = await invoke<ArrayBuffer>("native_fetch_bytes", { url: u });
-              return new Uint8Array(ab);
-            }
-            const res = await fetch(u, { signal: AbortSignal.timeout(10000) });
-            return res.ok ? new Uint8Array(await res.arrayBuffer()) : null;
-          } catch { return null; }
-        };
-        const r = await mod.fetchArticleEpub(clean, fetchText, {
-          allowWatchOnly: true,
-          ...(isNative() ? {
-            player: async id => {
-              const { invoke } = await import("@tauri-apps/api/core");
-              return invoke<string>("native_youtube_player", { videoId: id, clientVersion: mod.YOUTUBE_CLIENT });
-            },
-          } : {}),
-          ...(hasGemini ? {
-            transcribeVideo: (id, meta) => ytAi.transcribeYouTubeWithGemini(id, meta, lang),
-          } : {}),
-          fetchBytes,
-        });
+        const r = await (await import("./video-import")).fetchVideoEpub(clean);
         await importArticleBytes(r.title, r.bytes);
         if (!overrideUrl) setUrl("");
         return;
@@ -280,7 +367,7 @@ function ArticleCard() {
       const xPost = mod.xStatusFromUrl(clean);
       if (xPost) {
         const r = await mod.fetchArticleEpub(clean, fetchText, {
-          describeImages: (imgs, ctx) => import("../ai/ties").then(m => m.transcribeSlides(imgs, ctx, lang === "es" ? "es" : "en")),
+          describeImages: (imgs, ctx, l) => readSlidesWithProgress(imgs, ctx, l),
         });
         await importArticleBytes(r.title, r.bytes);
         if (!overrideUrl) setUrl("");
@@ -333,15 +420,14 @@ function ArticleCard() {
       </form>
       <div class="row essay-picks">
         <span class="muted small">{t("discover.essayPicks")}</span>
-        {(showAllEssays ? ESSAY_PICKS : ESSAY_PICKS.slice(0, 6)).map(([href, title, author]) => (
+        {!showAllEssays && ESSAY_PICKS.slice(0, 6).map(([href, title, author]) => (
           <button key={href} type="button" class="chip small" disabled={busy} onClick={() => void saveUrl(href, { title, author })}>{title}</button>
         ))}
-        {ESSAY_PICKS.length > 6 && (
-          <button type="button" class="link small" onClick={() => setShowAllEssays(v => !v)}>
-            {showAllEssays ? t("tags.fewer") : `+${ESSAY_PICKS.length - 6}`}
-          </button>
-        )}
+        <button type="button" class="link small" aria-expanded={showAllEssays} onClick={() => setShowAllEssays(v => !v)}>
+          {showAllEssays ? t("tags.fewer") : `+${ESSAY_PICKS.length - 6}`}
+        </button>
       </div>
+      {showAllEssays && <EssayList busy={busy} save={(href, title, author) => void saveUrl(href, { title, author })} />}
       {pasteMode && (
         <form class="artpaste" onSubmit={e => { e.preventDefault(); void savePasted(); }}>
           <div style="display:flex;flex-direction:column;gap:8px">

@@ -134,19 +134,77 @@ function pill(x: number, y: number, label: string): string {
   return `<g class="vd-pill"><rect x="${(x - w / 2).toFixed(1)}" y="${(y - 11).toFixed(1)}" width="${w.toFixed(1)}" height="22" rx="11"/><text x="${x.toFixed(1)}" y="${y.toFixed(1)}" text-anchor="middle" dominant-baseline="central">${esc(txt)}</text></g>`;
 }
 
-function wrapFigure(title: string | undefined, inner: string, kind: string): string {
+function wrapFigure(title: string | undefined, inner: string, kind: string, narrow?: string): string {
   const cap = title ? `<figcaption class="vd-title">${esc(title)}</figcaption>` : "";
-  return `<figure class="vdiag vdiag-${esc(kind)}" data-vdiag="${esc(kind)}">${cap}<div class="vd-stage">${inner}</div></figure>`;
+  const stages = narrow ? `<div class="vd-stage vd-wide">${inner}</div><div class="vd-stage vd-narrow">${narrow}</div>` : `<div class="vd-stage">${inner}</div>`;
+  return `<figure class="vdiag vdiag-${esc(kind)}" data-vdiag="${esc(kind)}">${cap}${stages}</figure>`;
 }
 
-function svgBox(w: number, h: number, body: string, title?: string): string {
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${Math.round(w)} ${Math.round(h)}" width="${Math.round(w)}" height="${Math.round(h)}" role="img" aria-label="${esc(title || "Diagram")}">${DEFS}${body}</svg>`;
+// The phone layout of a cycle or a branching map: one column of full-width boxes, each arrow labelled beside it, a
+// cycle's way back drawn down the left margin, and any link that skips a step written under its source box
+// ("→ label: target"). Drawn at 340 wide it is shown at its own size on a phone, so nothing shrinks or overlaps (a
+// 540-wide ring squeezed to 330 px cut its labels and laid its pills over the boxes).
+function renderStack(d: GraphDiagram, order: GraphNode[], loop: boolean): string {
+  const nodes = order.slice(0, 8), edges = d.edges || [];
+  const W = 340, padL = loop ? 30 : 14, padR = 14, padY = 14, gapY = 40, boxW = W - padL - padR;
+  const idx = new Map(nodes.map((n, i) => [n.id, i]));
+  const next = new Map<number, string>(), linked = new Set<number>();
+  const extra = new Map<number, string[]>();
+  for (const e of edges) {
+    const a = idx.get(e.from), b = idx.get(e.to);
+    if (a === undefined || b === undefined || a === b) continue;
+    if (b === a + 1) { linked.add(a); if (e.label) next.set(a, e.label); }
+    else if (!(loop && a === nodes.length - 1 && b === 0)) extra.set(a, [...(extra.get(a) || []), `→ ${e.label ? `${e.label}: ` : ""}${nodes[b].label}`]);
+  }
+  const backLabel = loop ? edges.find(e => idx.get(e.from) === nodes.length - 1 && idx.get(e.to) === 0)?.label : undefined;
+  const boxes = nodes.map((nd, i) => {
+    const l1 = wrap(nd.label, 36, 3), l2 = nd.note ? wrap(nd.note, 44, 3) : [], l3 = (extra.get(i) || []).flatMap(x => wrap(x, 44, 2));
+    return { nd, l1, l2, l3, h: 20 + l1.length * 19 + (l2.length ? 4 + l2.length * 16 : 0) + (l3.length ? 6 + l3.length * 16 : 0) };
+  });
+  let y = padY, body = "";
+  const tops: number[] = [];
+  boxes.forEach((b, i) => {
+    tops.push(y);
+    const role = b.nd.role || (i === 0 ? "input" : i === nodes.length - 1 && !loop ? "outcome" : "process");
+    body += `<g class="vd-node vd-role-${role}"><rect x="${padL}" y="${y}" width="${boxW}" height="${b.h}" rx="12"/>`;
+    let ty = y + 10 + 19 / 2;
+    for (const line of b.l1) { body += `<text x="${padL + 14}" y="${ty.toFixed(1)}" dominant-baseline="central" class="vd-lbl vd-left">${esc(line)}</text>`; ty += 19; }
+    if (b.l2.length) { ty += 4 - 19 / 2 + 16 / 2; for (const line of b.l2) { body += `<text x="${padL + 14}" y="${ty.toFixed(1)}" dominant-baseline="central" class="vd-note vd-left">${esc(line)}</text>`; ty += 16; } ty -= 16 / 2 - 19 / 2; }
+    if (b.l3.length) { ty += 6 - 19 / 2 + 16 / 2; for (const line of b.l3) { body += `<text x="${padL + 14}" y="${ty.toFixed(1)}" dominant-baseline="central" class="vd-note vd-left">${esc(line)}</text>`; ty += 16; } }
+    body += `</g>`;
+    if (i < boxes.length - 1 && (loop || linked.has(i))) {
+      const cx = padL + 28, y1 = y + b.h + 2, y2 = y + b.h + gapY - 4;
+      body += `<line x1="${cx}" y1="${y1}" x2="${cx}" y2="${y2}" class="vd-edge" marker-end="url(#vd-arr)"/>`;
+      const lbl = next.get(i);
+      if (lbl) body += `<text x="${cx + 12}" y="${((y1 + y2) / 2).toFixed(1)}" dominant-baseline="central" class="vd-note vd-left">${esc(wrap(lbl, 38, 1)[0])}</text>`;
+    }
+    y += b.h + (loop || linked.has(i) ? gapY : 14);
+  });
+  const H = y - (loop || linked.has(boxes.length - 1) ? gapY : 14) + padY + (loop ? 22 : 0);
+  if (loop && boxes.length > 1) {
+    const last = boxes.length - 1, yA = tops[last] + boxes[last].h / 2, yEnd = tops[last] + boxes[last].h + 14, x0 = 12;
+    body += `<path d="M${padL + 40} ${tops[last] + boxes[last].h} L${padL + 40} ${yEnd} L${x0} ${yEnd} L${x0} ${tops[0] + 18} L${padL - 3} ${tops[0] + 18}" class="vd-edge" marker-end="url(#vd-arr)"/>`;
+    if (backLabel) body += `<text x="${padL + 50}" y="${yEnd}" dominant-baseline="central" class="vd-note vd-left">${esc(wrap(backLabel, 34, 1)[0])}</text>`;
+    void yA;
+  }
+  return svgBox(W, H, body, d.title, "vd-stack");
+}
+
+// each drawing gets its own arrowhead id: with one shared id, a second diagram (or the phone and wide copies of one)
+// pointed at a marker inside a hidden copy, and Chrome drew every arrow without its head
+let arrowSeq = 0;
+function svgBox(w: number, h: number, body: string, title?: string, cls = ""): string {
+  const id = `vd-arr-${(++arrowSeq).toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${Math.round(w)} ${Math.round(h)}" width="${Math.round(w)}" height="${Math.round(h)}" role="img"${cls ? ` class="${cls}"` : ""} aria-label="${esc(title || "Diagram")}">${DEFS.replace('id="vd-arr"', `id="${id}"`)}${body.replaceAll("url(#vd-arr)", `url(#${id})`)}</svg>`;
 }
 
 // ---- 1. Cycle: true circular orbital ring with curved tangent arcs ----
 function renderCycle(d: GraphDiagram): string {
   const nodes = d.nodes.slice(0, 8), edges = d.edges || [];
   const n = nodes.length;
+  // a ring holds four short boxes; five, or sentence-long labels, collided (labels cut with "...", pills on boxes)
+  // at any width, so those loops are drawn as the stacked loop everywhere
+  if (n >= 5 || nodes.some(x => x.label.length > 40) || edges.some(e => (e.label || "").length > 24)) return wrapFigure(d.title, renderStack(d, nodes, true), "cycle");
   const W = 540, H = n <= 4 ? 380 : 450;
   const cx = W / 2, cy = H / 2;
   const rx = n <= 3 ? 148 : 168, ry = n <= 4 ? 114 : 148;
@@ -194,7 +252,7 @@ function renderCycle(d: GraphDiagram): string {
     const role = nd.role || (i === 0 ? "key" : "process");
     body += `<g class="vd-node vd-role-${role}"><rect x="${(p.x - nw / 2).toFixed(1)}" y="${(p.y - h / 2).toFixed(1)}" width="${nw}" height="${h}" rx="12"/>${textBlock(p.x, p.y, lines, "vd-lbl")}</g>`;
   });
-  return wrapFigure(d.title, svgBox(W, H, body, d.title), "cycle");
+  return wrapFigure(d.title, svgBox(W, H, body, d.title), "cycle", renderStack(d, nodes, true));
 }
 
 // ---- 2. Process: crisp numbered sequential progression ----
@@ -401,7 +459,7 @@ function renderLayered(d: GraphDiagram): string {
     body += `<g class="vd-node vd-role-${role}"><rect x="${(p.x - p.w / 2).toFixed(1)}" y="${(p.y - p.h / 2).toFixed(1)}" width="${p.w}" height="${p.h}" rx="12"/>${txt}</g>`;
   }
   body += pills.join("");
-  return wrapFigure(d.title, svgBox(W, H, body, d.title), d.type);
+  return wrapFigure(d.title, svgBox(W, H, body, d.title), d.type, maxCols > 1 ? renderStack(d, layers.flat(), false) : undefined);
 }
 
 // ---- 4. Compare: crisp editorial two-column comparison card ----

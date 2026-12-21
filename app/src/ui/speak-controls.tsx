@@ -39,6 +39,7 @@ export function SpeakControls({
     void import("../ai/speak").then(sp => {
       if (!live) return;
       modRef.current = sp;
+      sp.prewarmSpeech();
       const sync = () => { if (live) setSt(sp.getSpeakState()); };
       sync();
       off = sp.onSpeakChange(sync);

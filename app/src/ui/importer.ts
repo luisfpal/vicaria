@@ -3,14 +3,14 @@ import { listBooks, type LibraryBook } from "../core/read";
 import { busy, whileBusy } from "../core/busy";
 import { t } from "../core/i18n";
 
-export async function importFiles(files: File[], open = files.length === 1, anyway = false) {
+export async function importFiles(files: File[], open = files.length === 1, anyway = false, fromLink = false) {
   const done = busy("import");
-  try { return await importAll(files, open, anyway); } finally { done(); }
+  try { return await importAll(files, open, anyway, fromLink); } finally { done(); }
 }
 // Many files at once say how far along they are ("Adding 62 of 100"); an empty file and a file that is not a book
 // say so in plain words; a book already here (same title and author) is not added twice, and one closing message
 // names them with "Add anyway" (another edition is a real reason to keep both).
-async function importAll(files: File[], open: boolean, anyway = false) {
+async function importAll(files: File[], open: boolean, anyway = false, fromLink = false) {
   let last: LibraryBook | null = null;
   const { dismiss } = await import("./state");
   const isBook = (f: File) => /\.(epub|pdf)$/i.test(f.name) || f.type === "application/epub+zip" || f.type === "application/pdf";
@@ -29,6 +29,8 @@ async function importAll(files: File[], open: boolean, anyway = false) {
     finally { dismiss(id); }
   }
   if (last) { setLibrary(await listBooks()); persist(); }
+  // a link saved again: the fresh copy may take the old one's place (twin-replace.ts)
+  if (fromLink && twins.length === 1) { void import("./twin-replace").then(m => m.offerReplace(twins[0][0], twins[0][1])).catch(console.warn); if (open) go(`/book/${twins[0][1].id}`); return last; }
   if (twins.length) toast(twins.length === 1 ? t("importer.twin", { title: twins[0][1].title }) : t("importer.twins", { n: twins.length }),
     { ms: 10000, action: { label: t("importer.addAnyway"), run: () => { void importFiles(twins.map(x => x[0]), twins.length === 1, true); } } });
   if (last && open) go(`/book/${last.id}`);

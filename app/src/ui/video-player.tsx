@@ -9,9 +9,11 @@ import { t, lang as uiLang } from "../core/i18n";
 import "../core/i18n-reader";
 import "../core/i18n-more";
 import { formatTimestamp } from "../core/article";
-import { computeVideoResume, loadVideoPos, saveVideoPos } from "../core/listen-state";
+import { clearVideoPos, computeVideoResume, loadVideoPos, saveVideoPos } from "../core/listen-state";
 import { updateBackgroundMedia } from "../ai/speak";
 import { toast } from "./state";
+import { isAndroidNative, isNative } from "./platform";
+import { claimSound } from "../core/one-sound";
 
 const RATES = [0.75, 1, 1.25, 1.5, 1.75, 2] as const;
 const RATE_KEY = "vic:yt:rate";
@@ -29,6 +31,61 @@ function savedCc(): boolean {
   try { return localStorage.getItem(CC_KEY) === "1"; } catch { return false; }
 }
 
+// Pure builder for the YouTube embed URL. `startSec` must ONLY come from the initial saved resume point
+// (or a snapshot taken when CC toggles), NEVER from live `curSec`, otherwise every 1-second tick mutates
+// `iframe.src` and reloads/pauses the video continuously.
+export function buildYouTubeEmbedUrl(opts: {
+  videoId: string;
+  startSec?: number;
+  cc?: boolean;
+  uiLang?: string;
+  origin?: string;
+}): string {
+  const start = opts.startSec && opts.startSec > 2 ? Math.floor(opts.startSec) : 0;
+  const startParam = start > 0 ? `&start=${start}` : "";
+  const ccParam = opts.cc ? `&cc_load_policy=1&cc_lang_pref=${encodeURIComponent((opts.uiLang || "en").slice(0, 2))}` : "";
+  const originParam = opts.origin ? `&origin=${encodeURIComponent(opts.origin)}` : "";
+  return `https://www.youtube.com/embed/${opts.videoId}?enablejsapi=1&rel=0&modestbranding=1&playsinline=1&iv_load_policy=3${ccParam}${startParam}${originParam}`;
+}
+
+export function isYouTubeOrigin(origin: unknown): boolean {
+  if (typeof origin !== "string") return false;
+  try { return /(^|\.)youtube(-nocookie)?\.com$/i.test(new URL(origin).hostname); } catch { return false; }
+}
+
+// A video its owner keeps off other sites still plays as YouTube's own page, inside Vicaria: an overlay on Android
+// (WatchOverlay.kt, screen off included), a window trimmed to the player on a computer (watch_youtube in lib.rs).
+// Both report the second reached while playing and when they close; a video watched to its end reopens at its start.
+type WatchHost = { open(id: string, sec: number, title: string): boolean };
+const watchHost = () => (window as unknown as { VicariaWatchHost?: WatchHost }).VicariaWatchHost;
+const canWatchHere = () => !!watchHost() || (isNative() && !isAndroidNative());
+function watchHere(id: string, sec: number, title: string, onSec: (sec: number) => void): boolean {
+  claimSound("watch", () => {});
+  let last = 0;
+  const onTime = (s: number) => { if (Date.now() - last > 4000) { last = Date.now(); onSec(s); } };
+  const onDone = (s: number, ended: boolean) => { if (ended) { onSec(0); clearVideoPos(id); } else onSec(s); };
+  const host = watchHost();
+  if (host) {
+    const w = window as unknown as { __vicWatchTime?: (s: number) => void; __vicWatchDone?: (s: number, ended: boolean) => void };
+    w.__vicWatchTime = onTime;
+    w.__vicWatchDone = (s, ended) => { onDone(s, ended); w.__vicWatchTime = undefined; w.__vicWatchDone = undefined; };
+    try { return host.open(id, sec, title || "YouTube"); } catch { return false; }
+  }
+  if (!isNative() || isAndroidNative()) return false;
+  // a window with no network is a blank page (the phone's player says so and retries on its own)
+  if (!navigator.onLine) { toast(t("video.offline")); return true; }
+  void (async () => {
+    const [{ invoke }, { listen }] = await Promise.all([import("@tauri-apps/api/core"), import("@tauri-apps/api/event")]);
+    const offTime = await listen<number>("watch-time", e => onTime(e.payload));
+    const offDone = await listen<{ sec: number; ended: boolean }>("watch-done", e => { onDone(e.payload.sec, e.payload.ended); offTime(); offDone(); });
+    await invoke("watch_youtube", { id, start: sec, title: title || "YouTube" }).catch(() => {
+      offTime(); offDone();
+      void import("../ai/openrouter").then(m => m.openExternal(`https://www.youtube.com/watch?v=${id}${sec ? `&t=${sec}s` : ""}`)).catch(console.warn);
+    });
+  })();
+  return true;
+}
+
 export function VideoPlayer({
   videoId,
   title,
@@ -39,6 +96,7 @@ export function VideoPlayer({
   onAsk,
   showTranscript,
   onToggleTranscript,
+  noTranscript,
 }: {
   videoId: string;
   title: string;
@@ -49,6 +107,8 @@ export function VideoPlayer({
   onAsk: () => void;
   showTranscript?: boolean;
   onToggleTranscript?: () => void;
+  // saved without its words: say so, with one tap to try again
+  noTranscript?: { busy: boolean; retry: () => void };
 }) {
   const frameRef = useRef<HTMLIFrameElement>(null);
   const [rate, setRate] = useState<number>(savedRate);
@@ -56,11 +116,35 @@ export function VideoPlayer({
   const [cinema, setCinema] = useState(false);
   const [playing, setPlaying] = useState(false);
   const [ready, setReady] = useState(false);
+  // The player's own error (YouTube codes): 101/150 the owner allows it only on YouTube, 100 removed or private,
+  // anything else the embedded player could not start. The transcript, Ask and Listen keep working either way.
+  const [blocked, setBlocked] = useState<number | null>(null);
   const initialResume = useRef<{ sec: number; rewound: boolean } | null>(null);
   if (initialResume.current === null) initialResume.current = computeVideoResume(loadVideoPos(videoId));
   const [curSec, setCurSec] = useState<number>(initialResume.current.sec);
   const curSecRef = useRef<number>(curSec);
   curSecRef.current = curSec;
+  // Frozen initial start second for the mounted iframe; NEVER updated on playback ticks.
+  const [embedStart, setEmbedStart] = useState<number>(() =>
+    initialResume.current && initialResume.current.sec > 2 ? Math.floor(initialResume.current.sec) : 0,
+  );
+  const prevVideoId = useRef<string>(videoId);
+  if (prevVideoId.current !== videoId) {
+    prevVideoId.current = videoId;
+    const nextRes = computeVideoResume(loadVideoPos(videoId));
+    initialResume.current = nextRes;
+    setCurSec(nextRes.sec);
+    setEmbedStart(nextRes.sec > 2 ? Math.floor(nextRes.sec) : 0);
+    setBlocked(null);
+  }
+  // Hide then Watch mounts a fresh player: it starts where the last one stopped, not where the video first opened.
+  const wasOpen = useRef<boolean>(open);
+  if (open && !wasOpen.current) {
+    const at = curSecRef.current > 2 ? Math.floor(curSecRef.current) : 0;
+    if (at !== embedStart) setEmbedStart(at);
+    if (ready) setReady(false);
+  }
+  wasOpen.current = open;
   const playingRef = useRef<boolean>(playing);
   playingRef.current = playing;
   const lastSavedAt = useRef<number>(0);
@@ -94,14 +178,17 @@ export function VideoPlayer({
   useEffect(() => {
     if (!open) return;
     const onMsg = (e: MessageEvent) => {
-      if (typeof e.origin === "string" && !/youtube(-nocookie)?\.com$/i.test(new URL(e.origin).hostname)) return;
+      if (!isYouTubeOrigin(e.origin)) return;
       let data: unknown = e.data;
       if (typeof data === "string") {
         try { data = JSON.parse(data); } catch { return; }
       }
       if (!data || typeof data !== "object") return;
       const d = data as { event?: string; info?: number | { currentTime?: number; playerState?: number } };
-      if (d.event === "onReady") {
+      if (d.event === "onError" && typeof d.info === "number") {
+        setBlocked(d.info);
+        setPlaying(false);
+      } else if (d.event === "onReady") {
         setReady(true);
         cmd("setPlaybackRate", [rate]);
       } else if (d.event === "infoDelivery" && d.info && typeof d.info === "object") {
@@ -116,7 +203,8 @@ export function VideoPlayer({
         if (typeof d.info.playerState === "number") {
           const isPlay = d.info.playerState === 1;
           setPlaying(isPlay);
-          if (!isPlay && curSecRef.current > 1) saveVideoPos(videoId, curSecRef.current);
+          if (d.info.playerState === 0) { clearVideoPos(videoId); setCurSec(0); }
+          else if (!isPlay && curSecRef.current > 1) saveVideoPos(videoId, curSecRef.current);
         }
       }
     };
@@ -145,6 +233,7 @@ export function VideoPlayer({
 
   const togglePlay = () => { if (playingRef.current) pauseNow(); else playNow(); };
 
+  useEffect(() => { if (playing) claimSound("video", () => { if (playingRef.current) pauseNow(); }); }, [playing]);
   // Drive Android MediaPlaybackService + OS lock-screen MediaSession so audio continues with screen off (Brave-style)
   useEffect(() => {
     if (!playing) {
@@ -196,6 +285,8 @@ export function VideoPlayer({
 
   const toggleCc = () => {
     const next = !cc;
+    // Snapshot current time before CC remounts the iframe so playback resumes in place.
+    setEmbedStart(curSecRef.current > 2 ? Math.floor(curSecRef.current) : 0);
     setCc(next);
     try { localStorage.setItem(CC_KEY, next ? "1" : "0"); } catch { /* ignore */ }
   };
@@ -217,8 +308,16 @@ export function VideoPlayer({
     </svg>
   );
 
+  const missing = noTranscript && (
+    <div class="yt-notranscript" role="status">
+      <p>{t("video.noTranscript")}</p>
+      <button type="button" class="btn small" disabled={noTranscript.busy} onClick={noTranscript.retry}>{noTranscript.busy ? t("video.gettingTranscript") : t("video.getTranscript")}</button>
+    </div>
+  );
+
   if (!open) {
     return (
+      <>
       <div class="yt-collapsed" dir="ltr">
         <button type="button" class="chip on ico-inline" onClick={onToggle}>
           <PlaySvg />
@@ -233,32 +332,44 @@ export function VideoPlayer({
           </button>
         )}
       </div>
+      {missing}
+      </>
     );
   }
 
   // Only send origin= for real https/localhost origins; Android Tauri runs on http://tauri.localhost which YouTube rejects.
   const canSendOrigin = typeof location !== "undefined"
     && (location.protocol === "https:" || location.hostname === "localhost" || location.hostname === "127.0.0.1");
-  const origin = canSendOrigin ? `&origin=${encodeURIComponent(location.origin)}` : "";
-  const startSec = seekTo && seekTo.sec > 0 ? Math.floor(seekTo.sec) : curSec > 2 ? Math.floor(curSec) : 0;
-  const startParam = startSec > 0 ? `&start=${startSec}` : "";
-  const ccParam = cc ? `&cc_load_policy=1&cc_lang_pref=${encodeURIComponent(uiLang.slice(0, 2))}` : "";
-  const src = `https://www.youtube.com/embed/${videoId}?enablejsapi=1&rel=0&modestbranding=1&playsinline=1&iv_load_policy=3${ccParam}${startParam}${origin}`;
+  const src = buildYouTubeEmbedUrl({
+    videoId,
+    startSec: embedStart,
+    cc,
+    uiLang,
+    origin: canSendOrigin ? location.origin : undefined,
+  });
 
   return (
+    <>
     <section class={`yt-dock ${cinema ? "cinema" : ""}`} dir="ltr" aria-label={t("video.playerLabel")}>
-      {cinema && (
-        <div class="yt-cinema-bar">
-          <button type="button" class="yt-cbtn" onClick={() => setCinema(false)} aria-label={t("video.exitCinema")}>
-            ← {t("video.exitCinema")}
-          </button>
-          <span class="grow" />
-          <button type="button" class={`yt-cbtn ${cc ? "on" : ""}`} onClick={toggleCc} aria-pressed={cc}>CC</button>
-          <button type="button" class="yt-cbtn" onClick={cycleRate} data-rate={rate} aria-label={t("listen.speed")}>{rate}×</button>
-          <button type="button" class="yt-cbtn" onClick={() => { setCinema(false); onAsk(); }}>{t("video.askVideo")}</button>
-        </div>
-      )}
-      <div class="yt-frame">
+      <div class="yt-frame" key="yt-frame">
+        {blocked !== null && (
+          // YouTube's own page plays what the embed refuses: where Vicaria can open it, the card is just the picture and
+          // a play button; words only when the video is gone or can play only in the browser
+          <div class="yt-blocked" role="status" style={{ backgroundImage: `url(https://i.ytimg.com/vi/${videoId}/hqdefault.jpg)` }}>
+            {blocked === 100 ? <p>{t("video.gone")}</p> : canWatchHere() ? (
+              <button type="button" class="yt-bigplay" aria-label={t("video.play")} onClick={() => {
+                const at = curSecRef.current > 2 ? Math.floor(curSecRef.current) : 0;
+                watchHere(videoId, at, title, sec => { setCurSec(sec); saveVideoPos(videoId, sec); });
+              }}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z" fill="currentColor" /></svg></button>
+            ) : <>
+              <p>{t("video.onlyOnYouTube")}</p>
+              <button type="button" class="btn small" onClick={() => {
+                const at = curSecRef.current > 2 ? Math.floor(curSecRef.current) : 0;
+                void import("../ai/openrouter").then(m => m.openExternal(`https://www.youtube.com/watch?v=${videoId}${at ? `&t=${at}s` : ""}`)).catch(console.warn);
+              }}>{t("video.openYouTube")}</button>
+            </>}
+          </div>
+        )}
         <iframe
           ref={frameRef}
           key={`${videoId}-${cc ? "cc" : "nocc"}`}
@@ -273,8 +384,20 @@ export function VideoPlayer({
           }}
         />
       </div>
+      {cinema && (
+        <div class="yt-cinema-bar">
+          <button type="button" class="yt-cbtn" onClick={() => setCinema(false)} aria-label={t("video.exitCinema")}>
+            ← {t("video.exitCinema")}
+          </button>
+          <span class="grow" />
+          <button type="button" class={`yt-cbtn ${cc ? "on" : ""}`} onClick={toggleCc} aria-pressed={cc}>CC</button>
+          <button type="button" class="yt-cbtn" onClick={cycleRate} data-rate={rate} aria-label={t("listen.speed")}>{rate}×</button>
+          <button type="button" class="yt-cbtn" onClick={() => { setCinema(false); onAsk(); }}>{t("video.askVideo")}</button>
+        </div>
+      )}
       {!cinema && (
         <div class="yt-controls">
+          {blocked === null && <>
           <button type="button" class="chip small" onClick={() => nudge(-10)} aria-label={t("listen.rewind10")}>-10s</button>
           <button type="button" class="btn small yt-play ico-inline" onClick={togglePlay} aria-label={playing ? t("listen.pause") : t("listen.play")}>
             {playing ? <><PauseSvg /><span>{t("listen.pause")}</span></> : <><PlaySvg /><span>{t("listen.play")}</span></>}
@@ -292,6 +415,7 @@ export function VideoPlayer({
             <ExpandSvg />
             <span>{t("video.cinema")}</span>
           </button>
+          </>}
           {onToggleTranscript && (
             <button type="button" class={`chip small ${showTranscript ? "on" : ""}`} aria-pressed={showTranscript} onClick={onToggleTranscript}>
               {t("video.showTranscript")}
@@ -302,5 +426,7 @@ export function VideoPlayer({
         </div>
       )}
     </section>
+    {missing}
+    </>
   );
 }

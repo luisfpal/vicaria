@@ -519,7 +519,7 @@ export function parseSlideNotes(text: string, expected: number): string[] {
   try {
     const j = JSON.parse(m[0]) as { slides?: unknown[] };
     if (!Array.isArray(j.slides)) return [];
-    return j.slides.slice(0, expected).map(x => String(x ?? "").replace(/\s+/g, " ").trim().slice(0, 900));
+    return j.slides.slice(0, expected).map(x => String(x ?? "").replace(/[ \t]+/g, " ").replace(/\n{3,}/g, "\n\n").trim().slice(0, 8000));
   } catch {
     return [];
   }
@@ -534,7 +534,7 @@ export async function transcribeSlides(
   const r = activeRoute();
   if (!r || !r.route.vision) return [];
   const out: string[] = new Array(imgs.length).fill("");
-  const BATCH_IMGS = 4;
+  const BATCH_IMGS = 2;
   for (let i = 0; i < imgs.length; i += BATCH_IMGS) {
     const slice = imgs.slice(i, i + BATCH_IMGS);
     const parts: Part[] = [
@@ -542,7 +542,8 @@ export async function transcribeSlides(
         type: "text",
         text: [
           `These are ${slice.length} sequential slides/figures from a saved post titled "${context}".`,
-          "For each image in exact order, transcribe all readable text and concisely explain any diagram, chart, or mental model shown so a reader can search, highlight, and connect these ideas to books.",
+          "For each image in exact order, transcribe all readable text in reading order (column by column, a blank line between paragraphs), then at most one short sentence for a diagram or chart that carries meaning the text does not, so a reader can listen, search, highlight, and connect these ideas to books.",
+          "Skip page numbers, slide numbers, watermarks, handles (@name) and logos. Never start a line with \"Diagram:\" or describe colours and layout; never describe book covers or decoration. Keep the slide's own capitalisation only for real headings; write body text in normal sentence case.",
           `Keep the original language of the slide (default ${lang === "es" ? "Spanish" : "English"} if purely visual). Plain prose, no markdown fences, no em dashes.`,
           `Return ONLY JSON: {"slides":[${slice.map((_, k) => `"slide ${k + 1} text"`).join(", ")}]}`,
         ].join("\n"),
@@ -550,7 +551,7 @@ export async function transcribeSlides(
       ...slice.map(im => ({ type: "image" as const, mime: im.mime || "image/jpeg", data: bytesToBase64(im.bytes) })),
     ];
     try {
-      const res = await stream(r.route, r.key, [{ role: "user", content: parts }], { maxTokens: 1600, json: true });
+      const res = await stream(r.route, r.key, [{ role: "user", content: parts }], { maxTokens: 4000, json: true });
       const parsed = parseSlideNotes(res.text, slice.length);
       for (let k = 0; k < parsed.length; k++) out[i + k] = parsed[k];
     } catch {
@@ -558,6 +559,25 @@ export async function transcribeSlides(
     }
   }
   return out;
+}
+
+// The text inside a post's pictures: the reader's vision AI when one is set up, and on-device recognition for every
+// picture the AI did not read (no AI, offline AI, a refusal, a cut answer), so the words are always there to listen
+// to, search and mark.
+export async function readSlides(
+  imgs: { mime: string; bytes: Uint8Array }[],
+  context: string,
+  lang: Lang = "en",
+  onProgress?: (done: number, total: number) => void,
+): Promise<string[]> {
+  const out = await transcribeSlides(imgs, context, lang).catch(() => [] as string[]);
+  const missing = imgs.map((_, i) => i).filter(i => !(out[i] || "").trim());
+  if (!missing.length) return out;
+  const { readPictures } = await import("./ocr");
+  const read = await readPictures(missing.map(i => imgs[i]), lang === "es" ? "es" : "en", onProgress);
+  const all = imgs.map((_, i) => out[i] || "");
+  missing.forEach((i, k) => { all[i] = read[k] || ""; });
+  return all;
 }
 
 export interface ClipAnalysis {
@@ -602,7 +622,7 @@ export async function analyzeClipImages(
   if (!r || !r.route.vision) return [];
   const out: ClipAnalysis[] = imgs.map(() => ({ text: "", tags: [] }));
   const vocabHint = existingTags.slice(0, 30).join(", ");
-  const BATCH_IMGS = 4;
+  const BATCH_IMGS = 2;
   for (let i = 0; i < imgs.length; i += BATCH_IMGS) {
     if (signal?.aborted) break;
     const slice = imgs.slice(i, i + BATCH_IMGS);

@@ -297,7 +297,7 @@ function ClipLightbox({
                   author: by.trim() || undefined,
                   source: from.trim() || undefined,
                   domain: tags[0] || undefined,
-                }));
+                })).catch(console.warn);
               }}
             >
               {t("clips.shareCard")}

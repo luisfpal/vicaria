@@ -32,6 +32,29 @@ function splitLong(text: string, start: number, end: number): Piece[] {
   return out;
 }
 
+// The first thing said is synthesised whole before any sound, and synthesis time grows with its length (an Ask answer's
+// 170-character opening took 2 s on a phone). So a long opening sentence starts at its first natural pause: a colon or
+// semicolon after 12 characters, or a comma or clause word after 24, within the first 110. The rest follows while the
+// opening plays; if the rest is long too it is split once more, so the voice never waits on the synthesiser.
+// `minRest`: what must follow the cut (0 while an answer is still streaming in: the rest is on its way).
+export function quickStart(sentence: string, minRest = 20): string[] {
+  const cutAt = (t: string, min: number): number => {
+    if (t.length <= 70) return -1;
+    let best = -1;
+    for (const [re, lo] of [[/[;:][ \t]+/g, Math.max(12, min)], [/,[ \t]+/g, Math.max(24, min)], [CLAUSE_WORD, Math.max(24, min)]] as const) {
+      re.lastIndex = 0;
+      let m: RegExpExecArray | null;
+      while ((m = re.exec(t))) { const at = m.index + m[0].length; if (at >= lo && at <= 110 && t.length - at >= minRest) { if (best < 0 || at < best) best = at; break; } }
+    }
+    return best;
+  };
+  const a = cutAt(sentence, 12);
+  if (a < 0) return [sentence];
+  const head = sentence.slice(0, a).trimEnd(), rest = sentence.slice(a);
+  const b = rest.length > 120 ? cutAt(rest, 40) : -1;
+  return b < 0 ? [head, rest] : [head, rest.slice(0, b).trimEnd(), rest.slice(b)];
+}
+
 // Sentences of a text with their offsets. Very short pieces ("Mr.", "I.", a lone quote) join the next sentence,
 // so the voice does not stop after them.
 export interface Piece { start: number; end: number; text: string; cont?: boolean }

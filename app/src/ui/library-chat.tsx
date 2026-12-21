@@ -741,7 +741,7 @@ export function LibraryChat({
                   const next = !autoSpeak;
                   setAutoSpeak(next);
                   try { localStorage.setItem("vic:libchat:speak", next ? "1" : "0"); } catch { /* ignore */ }
-                  if (!next) void import("../ai/speak").then(s => s.stopSpeaking());
+                  if (!next) void import("../ai/speak").then(s => s.stopSpeaking()).catch(console.warn);
                 }}
               >
                 <svg width="17" height="17" viewBox="0 0 18 18" aria-hidden="true">

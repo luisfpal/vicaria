@@ -1,4 +1,4 @@
-import { toast } from "./state";
+import { go, library, toast } from "./state";
 import { importFiles } from "./importer";
 import { t } from "../core/i18n";
 import { importSharedClips, isClipImageFile, mimeForIncomingName, saveSharedPhraseClip } from "./share-intake";
@@ -31,28 +31,37 @@ function readAndroidIncomingFile(bridge: AndroidIncomingBridge, name: string): F
 }
 
 async function importSharedUrl(url: string) {
+  // shared again: open the copy we have at once; fetch (and read its pictures) only if the reader asks to replace it
+  const { sourceKey } = await import("../core/article");
+  const key = sourceKey(url), have = library.get().find(b => b.sourceUrl && sourceKey(b.sourceUrl) === key);
+  if (have) {
+    go(`/book/${have.id}`);
+    const { offerReplace } = await import("./twin-replace");
+    offerReplace(() => fetchShared(url), have);
+    return;
+  }
+  const f = await fetchShared(url);
+  if (f) await importFiles([f], true, false, true);
+}
+
+async function fetchShared(url: string): Promise<File | null> {
   const id = toast(t("importer.adding", { name: url.replace(/^https?:\/\//, "").slice(0, 40) }), { sticky: true });
   try {
-    const [{ fetchArticleEpub, YOUTUBE_CLIENT }, { invoke }, ytAi] = await Promise.all([
-      import("../core/article"),
-      import("@tauri-apps/api/core"),
-      import("../ai/youtube"),
-    ]);
+    const [{ fetchArticleEpub, youtubeIdFromUrl }, { invoke }] = await Promise.all([import("../core/article"), import("@tauri-apps/api/core")]);
     const fetchBytes = async (u: string) => {
       try { return new Uint8Array(await invoke<ArrayBuffer>("native_fetch_bytes", { url: u })); } catch { return null; }
     };
-    const { bytes, filename } = await fetchArticleEpub(url, u => invoke<string>("native_fetch_text", { url: u }), {
-      allowWatchOnly: true,
-      player: id => invoke<string>("native_youtube_player", { videoId: id, clientVersion: YOUTUBE_CLIENT }),
-      ...(ytAi.canWatchYouTubeWithGemini() ? { transcribeVideo: (id, meta) => ytAi.transcribeYouTubeWithGemini(id, meta) } : {}),
-      fetchBytes,
-      describeImages: (imgs, ctx) => import("../ai/ties").then(m => m.transcribeSlides(imgs, ctx)),
-    });
-    const f = new File([bytes as BlobPart], filename, { type: "application/epub+zip" });
-    await importFiles([f], true);
+    const { bytes, filename } = youtubeIdFromUrl(url)
+      ? await (await import("./video-import")).fetchVideoEpub(url)
+      : await fetchArticleEpub(url, u => invoke<string>("native_fetch_text", { url: u }), {
+        fetchBytes,
+        describeImages: (imgs, ctx, l) => import("./read-slides").then(m => m.readSlidesWithProgress(imgs, ctx, l)),
+      });
+    return new File([bytes as BlobPart], filename, { type: "application/epub+zip" });
   } catch (e) {
     const { articleProblem } = await import("./article-problem");
     toast(articleProblem(e), { ms: 7000 });
+    return null;
   } finally {
     const { dismiss } = await import("./state");
     dismiss(id);

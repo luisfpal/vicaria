@@ -8,6 +8,9 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.media.MediaMetadata
+import android.media.session.MediaSession
+import android.media.session.PlaybackState
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
@@ -29,10 +32,43 @@ class MediaPlaybackService : Service() {
     const val EXTRA_CMD = "cmd"
 
     @Volatile var isPlaying: Boolean = false
+    // true while the playback notification exists, playing or paused: the web view keeps running so a Play from the
+    // lock screen or a headset can start the sound again with the screen off
+    @Volatile var active: Boolean = false
+    // the last notification shown, so it can be posted again once the reader allows notifications
+    @Volatile var lastTitle: String = "Vicaria"
+    @Volatile var lastChapter: String = ""
     @Volatile var onCommand: ((String) -> Unit)? = null
   }
 
   override fun onBind(intent: Intent?): IBinder? = null
+
+  // Headset and Bluetooth buttons (play/pause, next, previous) reach an app only through a media session.
+  private var session: MediaSession? = null
+  private fun session(): MediaSession = session ?: MediaSession(this, "vicaria").also { ms ->
+    ms.setCallback(object : MediaSession.Callback() {
+      override fun onPlay() { onCommand?.invoke("play") }
+      override fun onPause() { onCommand?.invoke("pause") }
+      override fun onFastForward() { onCommand?.invoke("fwd") }
+      override fun onSkipToNext() { onCommand?.invoke("fwd") }
+      override fun onRewind() { onCommand?.invoke("back") }
+      override fun onSkipToPrevious() { onCommand?.invoke("back") }
+      override fun onStop() { stopPlayback() }
+    })
+    ms.isActive = true
+    session = ms
+  }
+
+  private fun stopPlayback() {
+    isPlaying = false
+    active = false
+    releaseWakeLock()
+    onCommand?.invoke("stop")
+    session?.let { it.isActive = false; it.release() }
+    session = null
+    stopForeground(STOP_FOREGROUND_REMOVE)
+    stopSelf()
+  }
 
   override fun onCreate() {
     super.onCreate()
@@ -45,11 +81,7 @@ class MediaPlaybackService : Service() {
       ACTION_CMD -> {
         val cmd = intent.getStringExtra(EXTRA_CMD) ?: return START_NOT_STICKY
         if (cmd == "stop") {
-          isPlaying = false
-          releaseWakeLock()
-          onCommand?.invoke("stop")
-          stopForeground(STOP_FOREGROUND_REMOVE)
-          stopSelf()
+          stopPlayback()
           return START_NOT_STICKY
         }
         onCommand?.invoke(cmd)
@@ -60,6 +92,16 @@ class MediaPlaybackService : Service() {
         val chapter = intent.getStringExtra(EXTRA_CHAPTER) ?: ""
         val playing = intent.getBooleanExtra(EXTRA_PLAYING, false)
         isPlaying = playing
+        active = true
+        lastTitle = title; lastChapter = chapter
+        val ms = session()
+        ms.setMetadata(MediaMetadata.Builder().putString(MediaMetadata.METADATA_KEY_TITLE, title).putString(MediaMetadata.METADATA_KEY_ARTIST, chapter).build())
+        ms.setPlaybackState(PlaybackState.Builder()
+          .setActions(PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_PLAY_PAUSE or
+            PlaybackState.ACTION_FAST_FORWARD or PlaybackState.ACTION_REWIND or PlaybackState.ACTION_SKIP_TO_NEXT or
+            PlaybackState.ACTION_SKIP_TO_PREVIOUS or PlaybackState.ACTION_STOP)
+          .setState(if (playing) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED, PlaybackState.PLAYBACK_POSITION_UNKNOWN, 1f)
+          .build())
         if (playing) acquireWakeLock() else releaseWakeLock()
         val notif = buildNotification(title, chapter, playing)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -75,6 +117,9 @@ class MediaPlaybackService : Service() {
 
   override fun onDestroy() {
     isPlaying = false
+    active = false
+    session?.release()
+    session = null
     releaseWakeLock()
     super.onDestroy()
   }
@@ -133,9 +178,9 @@ class MediaPlaybackService : Service() {
       PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
     )
     return NotificationCompat.Builder(this, CHANNEL_ID)
-      .setSmallIcon(R.mipmap.ic_launcher)
+      .setSmallIcon(R.drawable.ic_stat_vicaria)
       .setContentTitle(title)
-      .setContentText(if (chapter.isNotBlank()) chapter else if (playing) "Reading aloud" else "Paused")
+      .setContentText(if (chapter.isNotBlank() && chapter.trim() != title.trim()) chapter else if (playing) "Reading aloud" else "Paused")
       .setContentIntent(openPending)
       .setOngoing(playing)
       .setOnlyAlertOnce(true)

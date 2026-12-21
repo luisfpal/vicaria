@@ -97,7 +97,7 @@ export function Library() {
 
   const updateShelves = (next: ShelfState) => { setShelves(next); saveShelves(next, shelves).catch(() => toast(t("reader.saveFailed"))); };
   // shelves changed on another device, synced while the library is open
-  useEffect(() => { let off: (() => void) | undefined, live = true; void import("../core/docs").then(m => { if (live) off = m.onDoc(k => { if (k === "shelves") setShelves(loadShelves()); }); }); return () => { live = false; off?.(); }; }, []);
+  useEffect(() => { let off: (() => void) | undefined, live = true; void import("../core/docs").then(m => { if (live) off = m.onDoc(k => { if (k === "shelves") setShelves(loadShelves()); }); }).catch(console.warn); return () => { live = false; off?.(); }; }, []);
   const addShelf = () => {
     const n = newShelf.trim().slice(0, 36);
     if (!n || shelves.names.includes(n)) { setNewShelf(""); setAddingShelf(false); return; }

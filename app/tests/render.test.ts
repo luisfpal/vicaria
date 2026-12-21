@@ -57,10 +57,11 @@ describe("rendering answers", () => {
     expect(renderAnswer('Text.\n\n{"type":"process","nodes":[]}\n\nMore.')).not.toContain('"type"');
   });
   it("labels a citation by the chapter's short name, never a title cut mid-word", () => {
-    expect(citeLabel("XXVI: An Exhortation to Liberate Italy", "26.5")).toBe("XXVI ¶5");
-    expect(citeLabel("Book X", "10.13")).toBe("Book X ¶13");
-    expect(citeLabel("The Tail End", "1.27")).toBe("The Tail End ¶27");
-    expect(citeLabel("A very long chapter title about many things", "3.2")).toBe("A very long…  ¶2".replace("  ", " "));
+    expect(citeLabel("XXVI: An Exhortation to Liberate Italy", "26.5")).toBe("XXVI ¶6");
+    expect(citeLabel("Book X", "10.13")).toBe("Book X ¶14");
+    expect(citeLabel("How to use 10 paradoxes", "0.0", "How to use 10 paradoxes")).toBe("¶1");
+    expect(citeLabel("The Tail End", "1.27")).toBe("The Tail End ¶28");
+    expect(citeLabel("A very long chapter title about many things", "3.2")).toBe("A very long…  ¶3".replace("  ", " "));
   });
 
   it("renders model-emitted graph JSON with concept/nodes/edges as an SVG diagram instead of raw JSON", () => {
@@ -97,5 +98,13 @@ describe("rendering answers", () => {
     expect(html).toContain("Intro");
     expect(html).toContain("Outro");
     expect(html).not.toContain("not valid json");
+  });
+  it("shows each passage once per paragraph, at its last use", () => {
+    const html = renderAnswer("Faith [1.61]. Facts [1.61]. Rule [1.62]. Again [1.61].\n\nNext [1.61].", { sent: new Set(["1.61", "1.62"]) });
+    const paras = html.split("</p>");
+    expect((paras[0].match(/data-cite="1.61"/g) || []).length).toBe(1);
+    expect(paras[0].indexOf('data-cite="1.62"')).toBeLessThan(paras[0].indexOf('data-cite="1.61"'));
+    expect((paras[1].match(/data-cite="1.61"/g) || []).length).toBe(1);
+    expect(paras[0]).toContain("Faith. Facts.");
   });
 });

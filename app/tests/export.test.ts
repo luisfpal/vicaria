@@ -10,6 +10,13 @@ const at = (section: number, block: number, exact: string) => ({ section, block,
 const mark = (id: string, o: Partial<Mark>): Mark => ({ id, book: "b1", conflicts: [], tags: [], tagOps: {}, made: 1e12, edited: 1e12, gone: false, ...o });
 
 describe("export of every facet", () => {
+  it("gives each book note properties and links each passage to its mental models, for note apps and agents", () => {
+    const b: ExportBook = { ...book, title: 'Meditations: "Book I"', kind: "book", sourceUrl: "https://example.com/m" };
+    const md = markdownFor(b, [mark("a", { at: at(0, 1, "ruled by reason"), color: "yellow" }), mark("c", { at: at(0, 2, "plain"), color: "yellow" })], {}, { a: ["Inversion", "Map [and] territory"] });
+    expect(md.startsWith('---\ntitle: "Meditations: \\"Book I\\""\nauthor: "[[Marcus Aurelius]]"\nkind: book\nsource: "https://example.com/m"\ntags: [vicaria]\n---\n\n# Meditations')).toBe(true);
+    expect(md).toContain("[[Inversion]] [[Map and territory]]");
+    expect(md.match(/\[\[/g)?.length).toBe(3);
+  });
   it("keeps loved, styles, sticky notes, cards, questions and lost marks in both formats", () => {
     const ms = [
       mark("s", { at: at(0, 1, "ruled by reason"), color: "yellow", style: "strike", loved: true, sticky: { side: "l", tint: "pink" }, note: "margin" }),

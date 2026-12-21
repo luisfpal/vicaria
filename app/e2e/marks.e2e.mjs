@@ -67,10 +67,10 @@ for (const [label, viewport] of [["desktop", { width: 1280, height: 860 }], ["ph
   await p.locator(".stickycard").first().waitFor({ timeout: 3000 }).catch(async () => fail(`${label}: sticky note not in the margin ${await p.evaluate(() => JSON.stringify([...document.querySelectorAll(".stickycard")].map(e => { const r = e.getBoundingClientRect(); return [r.left, r.top, r.width, r.height, getComputedStyle(e).display]; })))}`));
   // bookmarks come from the ribbon (the selection toolbar keeps six actions in two rows on a phone)
   await p.evaluate(b => document.querySelector(`.prose [data-b="${b}"]`).scrollIntoView({ block: "start" }), blocks[5]); await p.waitForTimeout(300);
-  await p.locator('button[aria-label="Bookmark this page"]').click();
+  await p.locator('button[aria-label="Bookmark here"]').click();
   await p.locator(".toast", { hasText: "Bookmarked" }).waitFor({ timeout: 3000 }).catch(() => fail(`${label}: no bookmark toast`));
   await p.evaluate(() => scrollBy(0, 900)); await p.waitForTimeout(300);
-  await p.locator('button[aria-label="Bookmark this page"]').click();
+  await p.locator('button[aria-label="Bookmark here"]').click();
   await p.waitForTimeout(400);
   // a new tag while highlighting: Tag, type it, Enter
   await select(p, blocks[6] ?? blocks[3], 0, 18); await p.locator(".seltools button", { hasText: "Tag" }).click();

@@ -26,6 +26,7 @@ export const en = {
   "importer.empty": "{name} is empty.",
   "importer.twin": "{title} is already in your library.",
   "importer.twins": "{n, plural, one {# book was} other {# books were}} already in your library.",
+  "importer.replace": "Replace",
   "importer.addAnyway": "Add anyway",
   "importer.couldNotAdd": "Could not add {name}: {error}",
   "importer.moved": "Your {n, plural, one {# book} other {# books}} and {h, plural, one {# highlight} other {# highlights}} from the previous version are here.",

@@ -79,19 +79,36 @@ export function renderAnswer(text: string, o: RenderOpts = {}): string {
   const slots: Slot[] = [];
   text = text.split(/(```[\s\S]*?(?:```|$))/).map((part, i) => i % 2 ? part : part.replace(BARE_DIAGRAM, m => (renderDiagram(m) ? "\n```diagram\n" + m.trim() + "\n```\n" : ""))).join("");
   const html = md.parse(protect(text, o.sent, slots, o.videoTimestamps)) as string;
-  return html.replace(new RegExp(`${OPEN}(\\d+)${CLOSE}`, "g"), (_m, n) => {
+  return onceEach(html.replace(new RegExp(`${OPEN}(\\d+)${CLOSE}`, "g"), (_m, n) => {
     const s = slots[+n]; if (!s) return "";
     if (s.k === "cite") return s.ids.map(id => `<button type="button" class="cite" data-cite="${esc(id)}">${esc(o.label?.(id) ?? id)}</button>`).join("");
     if (s.k === "ts") return `<button type="button" class="cite ts" data-sec="${s.sec}">▶ ${esc(s.label)}</button>`;
     if (!o.katex) return `<code class="tex">${esc(s.tex)}</code>`;
     try { return o.katex.renderToString(s.tex, { displayMode: s.display, throwOnError: false, output: "htmlAndMathml" }); }
     catch { return `<code class="tex">${esc(s.tex)}</code>`; }
-  });
+  }));
+}
+
+// One chip per passage per paragraph: a paragraph that rests on one passage read "¶61 ... ¶61 ... ¶61 ... ¶61".
+// The last chip of a run stays, at the end of what it supports.
+function onceEach(html: string): string {
+  return html.split(/(<\/(?:p|li|h\d|blockquote|td)>)/).map(part => {
+    const ids = [...part.matchAll(/<button type="button" class="cite" data-cite="([^"]+)">/g)].map(m => m[1]);
+    if (ids.length < 2) return part;
+    let seen = 0;
+    // the space before a dropped chip goes with it ("sumos ." was "sumos [0.15].")
+    return part.replace(/(\s*)<button type="button" class="cite" data-cite="([^"]+)">[^<]*<\/button>/g, (m, _ws: string, id: string) => {
+      const i = seen++;
+      return ids.indexOf(id, i + 1) > i ? "" : m;
+    });
+  }).join("");
 }
 
 // A citation chip's label: the chapter's own short name (its number, or "Book X"), never a title cut mid-word.
-export function citeLabel(chapter: string | undefined, id: string): string {
-  const para = id.split(".")[1];
+// Paragraphs count from 1 for people ("¶0" read as a bug); a one-part item (a post, an article) names no chapter.
+export function citeLabel(chapter: string | undefined, id: string, title?: string): string {
+  const para = +id.split(".")[1] + 1;
+  if (chapter && title && chapter.trim() === title.trim()) return `¶${para}`;
   if (!chapter) return id;
   const head = /^((?:book|part|chapter|libro|parte|cap[ií]tulo)\s+[\w]+|[IVXLCDM]+|\d+)\b/i.exec(chapter.trim())?.[1];
   const short = head ?? (chapter.length <= 18 ? chapter : chapter.slice(0, 18).replace(/\s+\S*$/, "") + "…");

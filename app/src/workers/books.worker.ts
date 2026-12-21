@@ -1,4 +1,5 @@
 // Heavy work off the page: import, re-import, search inside a book, backup and restore.
+import { around } from "../core/snippet";
 import { serve, progress } from "./rpc";
 import { importBytes, importUnlessTwin, listBooks, reparseIfStale, section, head, readOriginal } from "../core/library";
 import { allOps, mergeOps, anchorsMap, resolver, clean, compact } from "../core/ops";
@@ -8,7 +9,7 @@ import { bookStats } from "../core/ideas";
 import { buildVocab } from "../core/tags";
 import { sourceOf } from "../wiser/source";
 import { shelfStates, shelfPlan, trashBook, restoreBook, deleteForever, trashList, purgeTrash, recordAdded } from "../core/shelf";
-import { exportFiles, type ExportBook, type Labels } from "../core/export";
+import { exportFiles, type ExportBook, type Labels, type ModelLinks } from "../core/export";
 import { migrate } from "../core/migrate";
 import { legacyStamp, readLegacy, migrateLegacy, relocateStale, reanchorAll, type LegacyReport } from "../core/legacy";
 import { get, put } from "../core/idb";
@@ -123,7 +124,7 @@ const api = {
       s.blocks.forEach((t, b) => {
         for (const i of wordHits(fold(t), needle)) {
           if (hits.length >= limit) break;
-          hits.push({ section: info.idx, block: b, offset: i, before: t.slice(Math.max(0, i - 50), i), match: t.slice(i, i + needle.length), after: t.slice(i + needle.length, i + needle.length + 70), title });
+          hits.push({ section: info.idx, block: b, offset: i, ...around(t, i, needle.length), match: t.slice(i, i + needle.length), title });
         }
       });
       if (hits.length >= limit) break;
@@ -142,12 +143,12 @@ const api = {
     await compact();
     return r;
   },
-  async markdown(labels: Labels = {}) {
+  async markdown(labels: Labels = {}, models: ModelLinks = {}) {
     const ops = await allOps();
     const marks = foldMarks(ops, undefined, resolver(ops, await anchorsMap()));
     const list: ExportBook[] = [];
-    for (const b of await listBooks()) list.push({ id: b.id, title: b.title, author: b.author, sha256: b.sha256, toc: (await head(b.id))?.toc ?? [] });
-    const files = Object.fromEntries(Object.entries(exportFiles(list, marks, labels)).map(([k, v]) => [k, strToU8(v)]));
+    for (const b of await listBooks()) list.push({ id: b.id, title: b.title, author: b.author, sha256: b.sha256, toc: (await head(b.id))?.toc ?? [], kind: b.kind, sourceUrl: b.sourceUrl });
+    const files = Object.fromEntries(Object.entries(exportFiles(list, marks, labels, models)).map(([k, v]) => [k, strToU8(v)]));
     return new Blob([zipSync(files, { level: 1 }) as BlobPart], { type: "application/zip" });
   },
 };

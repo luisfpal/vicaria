@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { extractArticle, articleFromText, buildArticleEpub, cleanTrackingUrl, formatPodcastShowNotes, parseTranscriptToHtml, fetchArticleEpub, xStatusFromUrl, xArticleBlocksToHtml } from "../src/core/article";
+import { youtubeXmlToArticle, extractArticle, articleFromText, buildArticleEpub, cleanTrackingUrl, formatPodcastShowNotes, parseTranscriptToHtml, fetchArticleEpub, xStatusFromUrl, xArticleBlocksToHtml } from "../src/core/article";
 import { parseEpubSync } from "../src/core/epub";
 
 describe("Substack and web article offline EPUB importer", () => {
@@ -282,6 +282,22 @@ describe("pages that carry more than the essay", () => {
   });
 });
 
+describe("auto-captions without punctuation", () => {
+  it("still break into paragraphs about a minute long, each with its time", () => {
+    const cues = Array.from({ length: 300 }, (_, i) => `<text start="${i * 2}" dur="2">and then we talk about rockets number ${i}</text>`).join("");
+    const art = youtubeXmlToArticle(`<transcript>${cues}</transcript>`, { title: "T", author: "A", lang: "en", sourceUrl: "https://www.youtube.com/watch?v=abcdefghijk", timestamps: true });
+    const paras = art.bodyHtml.match(/<p id="yt-\d+">/g) || [];
+    expect(paras.length).toBeGreaterThanOrEqual(9);
+    expect(paras.length).toBeLessThanOrEqual(11);
+  });
+  it("turn a speaker change (>>) into a paragraph break and never keep the marks", () => {
+    const xml = `<transcript><text start="0" dur="2">so the question is</text><text start="25" dur="2">what matters most</text><text start="30" dur="2">&gt;&gt; Taste. It comes down to taste.</text></transcript>`;
+    const art = youtubeXmlToArticle(xml, { title: "T", author: "A", lang: "en", sourceUrl: "https://www.youtube.com/watch?v=abcdefghijk", timestamps: true });
+    expect(art.bodyHtml).not.toMatch(/&gt;|>>/);
+    expect(art.bodyHtml).toContain('<p id="yt-30">Taste. It comes down to taste.</p>');
+  });
+});
+
 describe("X posts, X Articles, and quoted posts", () => {
   it("recognizes both /status/ and /article/ X URLs", () => {
     expect(xStatusFromUrl("https://x.com/EricJorgenson/article/2121318166517199338")).toEqual({ user: "EricJorgenson", id: "2121318166517199338", isArticle: true });
@@ -325,6 +341,71 @@ describe("X posts, X Articles, and quoted posts", () => {
     const allText = doc.sections[0].blocks.join(" ");
     expect(allText).toContain("My father used to say this a lot");
     expect(allText).toContain("Do the thing and come back with a demo.");
+  });
+
+  it("folds a slide's words under its picture: kept for search and Ask, not printed as the post twice", async () => {
+    const fxPayload = JSON.stringify({ tweet: { text: "How to use Leverage to build generational wealth:", author: { name: "Book Notes" }, media: { all: [{ type: "photo", url: "https://pbs.twimg.com/media/abc.jpg" }] } } });
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = (async () => new Response(new Uint8Array([0xff, 0xd8, 0xff, 0xd9]), { headers: { "content-type": "image/jpeg" } })) as typeof fetch;
+    try {
+      const res = await fetchArticleEpub("https://x.com/BookNoteApp/status/2134280092654133323", async () => fxPayload, { describeImages: async () => ["Most people are paid for what they put in.\n\nLeverage lets output grow without effort growing."] });
+      const { doc } = parseEpubSync(res.bytes, "xslides123456789", Date.now());
+      const html = doc.sections[0].html;
+      expect(html).toMatch(/<div data-t="imgtext"><p data-b="\d+">Most people are paid/);
+      expect(doc.sections[0].blocks.join(" ")).toContain("Leverage lets output grow");
+      expect(html.match(/build generational wealth/g)?.length ?? 0, "the post's first line is the title, said once").toBeLessThanOrEqual(1);
+    } finally { globalThis.fetch = realFetch; }
+  });
+
+  it("keeps a post's quoted videos as a link each, with their length", async () => {
+    const fxPayload = JSON.stringify({ tweet: { text: "Starship flight videos", author: { name: "Elon Musk" }, quote: { url: "https://x.com/SpaceX/status/2105003298692448470", text: "Slow motion views of Flight 14 liftoff", author: { name: "SpaceX" },
+      media: { all: [{ type: "video", duration: 150.15 }, { type: "video", duration: 130.2 }] } } } });
+    const res = await fetchArticleEpub("https://x.com/elonmusk/status/2105030525132124476", async () => fxPayload);
+    const { doc } = parseEpubSync(res.bytes, "xvideo1234567890", Date.now());
+    const html = doc.sections[0].html;
+    expect(html).toContain("Slow motion views of Flight 14 liftoff");
+    expect(html.match(/▶ Video · 2:30/g)?.length).toBe(1);
+    expect(html).toContain("▶ Video · 2:10");
+    expect(html).toContain('href="https://x.com/SpaceX/status/2105003298692448470"');
+    expect(html.match(/Starship flight videos/g)?.length).toBe(1);
+  });
+
+  it("keeps an X Article's dividers, inline pictures, bold, italics and links, as X marked them", async () => {
+    const entityMap = [
+      { key: "0", value: { type: "DIVIDER", data: {} } },
+      { key: "1", value: { type: "MEDIA", data: { mediaItems: [{ mediaId: "77" }] } } },
+      { key: "2", value: { type: "LINK", data: { url: "https://ouros.energy/" } } },
+    ];
+    const blocks = [
+      { type: "unstyled", text: "Ask yourself: \u201cWho would I have to become?\u201d", inlineStyleRanges: [{ style: "Bold", offset: 14, length: 29 }] },
+      { type: "atomic", text: " ", entityRanges: [{ key: 0, offset: 0, length: 1 }] },
+      { type: "atomic", text: " ", entityRanges: [{ key: 1, offset: 0, length: 1 }] },
+      { type: "unstyled", text: "We back Ouros and The \u200b\u200bWebsite\u200b\u200b too, quietly.", entityRanges: [{ key: 2, offset: 8, length: 5 }], inlineStyleRanges: [{ style: "Italic", offset: 39, length: 7 }] },
+      { type: "header-two", text: "Go find users", inlineStyleRanges: [{ style: "Bold", offset: 0, length: 13 }] },
+    ];
+    const html = xArticleBlocksToHtml(blocks, entityMap, id => (id === "77" ? { href: "img-100.jpg", alt: "" } : null));
+    expect(html).toContain("<p>Ask yourself: <strong>\u201cWho would I have to become?\u201d</strong></p>");
+    expect(html).toContain("<hr/>");
+    expect(html).toContain('<figure><img src="img-100.jpg" alt=""/></figure>');
+    expect(html).toContain('We back <a href="https://ouros.energy/">Ouros</a> and The Website too, <em>quietly</em>.');
+    expect(html).toContain("<h2>Go find users</h2>");
+    expect(html).not.toMatch(/\u200b/);
+
+    const fx = JSON.stringify({ tweet: { author: { name: "Eric" }, text: "", article: {
+      title: "Win", content: { blocks, entityMap },
+      media_entities: [{ media_id: "77", media_info: { original_img_url: "https://pbs.twimg.com/media/ABC.jpg" } }],
+    } } });
+    const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4, 0xff, 0xd9]);
+    const realFetch = globalThis.fetch;
+    const asked: string[] = [];
+    globalThis.fetch = (async (u: string) => { asked.push(String(u)); return new Response(jpeg, { headers: { "content-type": "image/jpeg" } }); }) as typeof fetch;
+    try {
+      const res = await fetchArticleEpub("https://x.com/EricJorgenson/article/2121318166517199338", async () => fx);
+      const { doc } = parseEpubSync(res.bytes, "xarticleimgs0001", Date.now());
+      expect(asked.some(u => u.includes("pbs.twimg.com/media/ABC"))).toBe(true);
+      expect(doc.sections[0].html).toMatch(/<img[^>]+img-100\.jpg/);
+      expect(doc.sections[0].html).toContain("https://ouros.energy/");
+    } finally { globalThis.fetch = realFetch; }
   });
 
   it("embeds Vision-transcribed slide text as searchable figcaptions on X photo carousels", async () => {

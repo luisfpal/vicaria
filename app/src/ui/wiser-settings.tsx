@@ -80,7 +80,8 @@ export function WiserSettings() {
     const seen = new Set(p.people.map(normPerson));
     const out: string[] = [];
     for (const b of bs) {
-      const a = cleanSuggestedAuthor(thinkerOf(b.title || "", b.author || "", b.kind, b.sourceUrl));
+      // a known thinker behind the item; for a book, its author is a person the reader chose to read
+      const a = cleanSuggestedAuthor(thinkerOf(b.title || "", b.author || "", b.kind, b.sourceUrl) || (!b.kind || b.kind === "book" ? b.author || "" : ""));
       const k = normPerson(a);
       if (!a || !k || seen.has(k) || /^[a-z0-9.-]+\.[a-z]{2,}$/i.test(a)) continue;
       seen.add(k);

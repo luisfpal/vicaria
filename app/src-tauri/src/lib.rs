@@ -110,6 +110,10 @@ fn validate_public_https_url(url: &reqwest::Url) -> Result<(), String> {
 }
 
 fn build_safe_client() -> Result<reqwest::Client, String> {
+    build_client_from(None)
+}
+
+fn build_client_from(bind: Option<std::net::IpAddr>) -> Result<reqwest::Client, String> {
     let policy = reqwest::redirect::Policy::custom(|attempt| {
         if attempt.previous().len() >= 5 {
             return attempt.error("Too many redirects.");
@@ -122,6 +126,8 @@ fn build_safe_client() -> Result<reqwest::Client, String> {
     reqwest::Client::builder()
         .user_agent("Vicaria/1.1")
         .timeout(Duration::from_secs(30))
+        .connect_timeout(Duration::from_secs(6))
+        .local_address(bind)
         .redirect(policy)
         .build()
         .map_err(|e| format!("http: {e}"))
@@ -277,50 +283,50 @@ fn youtube_player_body(video_id: &str, client_version: &str) -> Result<String, S
     youtube_player_body_for(video_id, "ANDROID", client_version)
 }
 
+// YouTube answers "confirm you're not a bot" to whole address ranges (shared mobile and ISP IPv4 addresses) while
+// the same phone's IPv6 address is fine, so a refused request is tried again from each address family.
 #[tauri::command]
 async fn native_youtube_player(video_id: String, client_version: String) -> Result<String, String> {
-    let clients: [(&str, &str, &str); 3] = [
+    let clients: [(&str, &str, &str); 2] = [
         ("ANDROID", &client_version, "com.google.android.youtube/20.10.38 (Linux; U; Android 14)"),
         ("IOS", "20.10.4", "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3 like Mac OS X)"),
-        ("TVHTML5_SIMPLY_EMBEDDED_PLAYER", "2.0", "Mozilla/5.0 (SMART-TV; Linux; Tizen 6.0) AppleWebKit/537.36"),
     ];
-    let http = build_safe_client()?;
+    let families: [(&str, Option<std::net::IpAddr>); 3] = [
+        ("", None),
+        ("IPv6", Some(std::net::IpAddr::V6(std::net::Ipv6Addr::UNSPECIFIED))),
+        ("IPv4", Some(std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED))),
+    ];
     let mut best_fallback: Option<String> = None;
-    let mut last_err = String::from("YouTube did not answer.");
-    for (name, ver, ua) in clients {
-        let body = youtube_player_body_for(&video_id, name, ver)?;
-        let resp = match http
-            .post(YOUTUBE_PLAYER)
-            .header("content-type", "application/json")
-            .header("user-agent", ua)
-            .body(body)
-            .send()
-            .await
-        {
-            Ok(r) => r,
-            Err(e) => { last_err = format!("YouTube did not answer: {e}"); continue; }
-        };
-        if !resp.status().is_success() {
-            last_err = format!("HTTP {}", resp.status().as_u16());
-            continue;
+    let mut tried: Vec<String> = Vec::new();
+    for (fam, bind) in families {
+        let http = build_client_from(bind)?;
+        let mut unreachable = false;
+        for (name, ver, ua) in clients {
+            let who = if fam.is_empty() { name.to_string() } else { format!("{name} over {fam}") };
+            let body = youtube_player_body_for(&video_id, name, ver)?;
+            let resp = match http.post(YOUTUBE_PLAYER).header("content-type", "application/json").header("user-agent", ua).body(body).send().await {
+                Ok(r) => r,
+                Err(e) => { tried.push(format!("{who}: {}", if e.is_connect() { "no connection".to_string() } else { e.to_string() })); unreachable = e.is_connect(); if unreachable { break } else { continue } }
+            };
+            if !resp.status().is_success() { tried.push(format!("{who}: HTTP {}", resp.status().as_u16())); continue; }
+            let text = match resp.bytes().await {
+                Ok(b) if b.len() <= MAX_ARTICLE_BYTES => String::from_utf8_lossy(&b).into_owned(),
+                Ok(_) => { tried.push(format!("{who}: too large")); continue; }
+                Err(e) => { tried.push(format!("{who}: {e}")); continue; }
+            };
+            if text.contains("\"captionTracks\"") { return Ok(text); }
+            if text.contains("\"videoDetails\"") { best_fallback.get_or_insert(text); continue; }
+            tried.push(format!("{who}: {}", refusal_of(&text)));
         }
-        let bytes = match resp.bytes().await {
-            Ok(b) => b,
-            Err(e) => { last_err = format!("read response: {e}"); continue; }
-        };
-        if bytes.len() > MAX_ARTICLE_BYTES {
-            last_err = "File is too large.".into();
-            continue;
-        }
-        let text = String::from_utf8_lossy(&bytes).into_owned();
-        if text.contains("\"captionTracks\"") {
-            return Ok(text);
-        }
-        if best_fallback.is_none() && text.contains("\"videoDetails\"") {
-            best_fallback = Some(text);
-        }
+        if best_fallback.is_some() && !unreachable { break; }
     }
-    best_fallback.ok_or(last_err)
+    best_fallback.ok_or_else(|| format!("YouTube refused ({})", tried.join("; ")))
+}
+
+fn refusal_of(text: &str) -> String {
+    serde_json::from_str::<serde_json::Value>(text).ok()
+        .and_then(|j| { let p = &j["playabilityStatus"]; Some(format!("{} {}", p["status"].as_str()?, p["reason"].as_str().unwrap_or("")).trim().to_string()) })
+        .unwrap_or_else(|| "no video".into())
 }
 
 #[tauri::command]
@@ -505,6 +511,112 @@ fn open_external_url(url: String) -> Result<(), String> {
     siwc::open_external(&url)
 }
 
+// A video whose owner turned off embedding still plays as YouTube's own page. On a computer it opens in a Vicaria
+// window trimmed to the player (no feed, no comments), which closes itself when the video ends and reports the second
+// reached back to the reader. The page has no access to Vicaria's commands (capabilities name only "main"); it talks
+// back by asking to navigate to vicaria.invalid, which is refused here and turned into an event.
+#[cfg(desktop)]
+const WATCH_SCRIPT: &str = r#"
+(function(){
+  if (location.hostname !== 'www.youtube.com' && location.hostname !== 'youtube.com') return;
+  try {
+    Object.defineProperty(document, 'hidden', { get: function(){ return false; }, configurable: true });
+    Object.defineProperty(document, 'visibilityState', { get: function(){ return 'visible'; }, configurable: true });
+    document.addEventListener('visibilitychange', function(e){ e.stopImmediatePropagation(); }, true);
+  } catch (e) {}
+  var css = '#masthead-container,ytd-masthead,#secondary,#below,#comments,ytd-watch-next-secondary-results-renderer,tp-yt-app-drawer,ytd-mini-guide-renderer{display:none!important}' +
+    'html,body,ytd-app{background:#000!important;overflow:hidden!important}' +
+    '#movie_player{position:fixed!important;inset:0!important;width:100vw!important;height:100vh!important;z-index:2147483646!important;background:#000!important}' +
+    '#movie_player video{width:100vw!important;height:100vh!important;left:0!important;top:0!important;object-fit:contain!important}';
+  function addCss(){ if (document.getElementById('vic-watch-css') || !document.documentElement) return; var s = document.createElement('style'); s.id = 'vic-watch-css'; s.textContent = css; document.documentElement.appendChild(s); }
+  addCss(); document.addEventListener('DOMContentLoaded', addCss);
+  var want = new URLSearchParams(location.search).get('v'), done = false, last = -1, sent = 0, touched = 0, userMuted = false, bound = null;
+  ['pointerdown', 'keydown'].forEach(function(e){ document.addEventListener(e, function(){ touched = Date.now(); }, true); });
+  function tell(kind, t){ location.href = 'https://vicaria.invalid/' + kind + '?t=' + Math.floor(t || 0); }
+  function finish(t){ if (done) return; done = true; tell('ended', t); }
+  function lengthOfThis(){ try { var r = window.ytInitialPlayerResponse; var n = r && r.videoDetails && r.videoDetails.videoId === want ? +r.videoDetails.lengthSeconds : 0; return n > 0 ? n : 0; } catch (e) { return 0; } }
+  setInterval(function(){
+    addCss();
+    if (done) return;
+    var pl = document.querySelector('#movie_player');
+    var api = pl && typeof pl.getPlayerState === 'function' ? pl : null;
+    var now = new URLSearchParams(location.search).get('v');
+    try { if (api && api.getVideoData) now = api.getVideoData().video_id || now; } catch (e) {}
+    if (want && now && now !== want) { finish(last); return; }
+    try { if (api && api.getPlayerState() === 0) { finish(api.getCurrentTime()); return; } } catch (e) {}
+    var v = document.querySelector('#movie_player video'); if (!v) return;
+    var ad = !!pl && /ad-showing|ad-interrupting/.test(pl.className);
+    // YouTube starts muted when it thinks nothing allowed sound; the reader asked for this video, so it has sound
+    // unless they mute it themselves
+    if (v.muted && !userMuted) { try { if (api && api.unMute) { api.unMute(); api.setVolume(100); } } catch (e) {} v.muted = false; }
+    if (v !== bound) { bound = v; v.addEventListener('volumechange', function(){ if (Date.now() - touched < 1500) userMuted = v.muted; }); }
+    var len = lengthOfThis();
+    if (ad || !isFinite(v.duration) || v.duration <= 1 || (len && Math.abs(v.duration - len) >= 2.5)) return;
+    if (len && v.currentTime >= v.duration - 0.9) { finish(v.duration); return; }
+    last = Math.floor(v.currentTime || 0);
+    if (Date.now() - sent > 4000) { sent = Date.now(); tell('time', last); }
+  }, 500);
+})();
+"#;
+
+#[cfg(desktop)]
+static WATCH_LAST: Mutex<u64> = Mutex::new(0);
+#[cfg(desktop)]
+static WATCH_ENDED: Mutex<bool> = Mutex::new(false);
+
+#[cfg(desktop)]
+#[tauri::command]
+fn watch_youtube(app: AppHandle, id: String, start: u64, title: String) -> Result<(), String> {
+    if id.len() != 11 || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+        return Err("not a YouTube video id".into());
+    }
+    if let Some(old) = app.get_webview_window("watch") { let _ = old.close(); }
+    *WATCH_LAST.lock().unwrap() = start;
+    *WATCH_ENDED.lock().unwrap() = false;
+    let t = if start > 0 { format!("&t={start}s") } else { String::new() };
+    let url: tauri::Url = format!("https://www.youtube.com/watch?v={id}{t}").parse().map_err(|e| format!("{e}"))?;
+    let nav = app.clone();
+    let win = tauri::WebviewWindowBuilder::new(&app, "watch", tauri::WebviewUrl::External(url))
+        .title(if title.trim().is_empty() { "YouTube".to_string() } else { title })
+        .inner_size(1024.0, 600.0)
+        .initialization_script(WATCH_SCRIPT)
+        .on_navigation(move |u| {
+            if u.host_str() == Some("vicaria.invalid") {
+                let sec: u64 = u.query_pairs().find(|(k, _)| k == "t").and_then(|(_, v)| v.parse().ok()).unwrap_or(0);
+                *WATCH_LAST.lock().unwrap() = sec;
+                if u.path() == "/ended" {
+                    *WATCH_ENDED.lock().unwrap() = true;
+                    if let Some(w) = nav.get_webview_window("watch") { let _ = w.close(); }
+                } else {
+                    let _ = nav.emit_to("main", "watch-time", sec);
+                }
+                return false;
+            }
+            // only YouTube's and Google's own pages load here (consent, sign-in); other links open in the browser
+            let host = u.host_str().unwrap_or("");
+            let ok = u.scheme() == "https" && (host == "youtube.com" || host.ends_with(".youtube.com") || host == "google.com" || host.ends_with(".google.com"));
+            if !ok && (u.scheme() == "https" || u.scheme() == "http") { let _ = siwc::open_external(u.as_str()); }
+            ok
+        })
+        .build()
+        .map_err(|e| format!("{e}"))?;
+    let done = app.clone();
+    win.on_window_event(move |e| {
+        if let tauri::WindowEvent::Destroyed = e {
+            let sec = *WATCH_LAST.lock().unwrap();
+            let ended = *WATCH_ENDED.lock().unwrap();
+            let _ = done.emit_to("main", "watch-done", serde_json::json!({ "sec": sec, "ended": ended }));
+        }
+    });
+    Ok(())
+}
+
+#[cfg(mobile)]
+#[tauri::command]
+fn watch_youtube(_id: String, _start: u64, _title: String) -> Result<(), String> {
+    Err("the phone plays it in its own overlay".into())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = tauri::Builder::default()
@@ -531,6 +643,7 @@ pub fn run() {
             openrouter_finish,
             openrouter_cancel,
             open_external_url,
+            watch_youtube,
             native_tts_status,
             native_tts_download,
             native_tts_pause,
@@ -584,6 +697,14 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
+    #[tokio::test]
+    #[ignore = "live network"]
+    async fn live_youtube_player_has_captions() {
+        let s = super::native_youtube_player("L-s_3b5fRd8".into(), "20.10.38".into()).await;
+        match &s { Ok(t) => eprintln!("ok len {} captions {}", t.len(), t.contains("captionTracks")), Err(e) => eprintln!("err {e}") }
+        assert!(s.unwrap().contains("captionTracks"));
+    }
+
     use super::*;
 
     #[test]

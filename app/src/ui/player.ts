@@ -6,6 +6,7 @@ import "../core/i18n-more";
 import { normalizeForSpeech, tidyPunctuation } from "../core/tts-normalize";
 import { sentences, rankVoices, speechLang } from "../core/speech";
 import { encodeWav } from "../core/wav";
+import { claimSound } from "../core/one-sound";
 import { saveListenMark, loadListenMark, computeSmartRewind, skipBySeconds, type ListenMark } from "../core/listen-state";
 import { client } from "../workers/rpc";
 import { progressOf, startModel, isWanted, onProgress, checkModels, metered } from "../models/client";
@@ -103,6 +104,8 @@ export function speechText(text: string): string {
 // slipped through and was read aloud
 const SKIP_SPEECH_BLOCK = /^(?:https?:\/\/\S+|[^\n]{1,80}?\s*·\s*Open original\s*↗?)$/i;
 
+// a saved post's "▶ Video · 2:30" link to a video the EPUB cannot hold: shown, never read aloud
+const VIDEO_LINK = /^▶ (?:Video|GIF)(?: · [\d:]+)?$/;
 const LINE_BREAK = /^(?:BR|P|DIV|H[1-6]|LI|UL|OL|BLOCKQUOTE|ASIDE|FIGURE|FIGCAPTION|SECTION|ARTICLE|TABLE|TR|TD|TH|PRE|DT|DD|HR)$/;
 const BLOCK_SEL = "p, div, h1, h2, h3, h4, h5, h6, li, blockquote, aside, figure, figcaption, section, article, td, th, pre, dt, dd";
 
@@ -124,7 +127,7 @@ export function utterances(el: HTMLElement, fromBlock: number, lang: string, aut
     let brk = false, inBlock: Element | null = null;
     for (let n = w.nextNode(); n; n = w.nextNode()) {
       if (n.nodeType === 1) { if (LINE_BREAK.test((n as Element).tagName)) brk = true; continue; }
-      const t = n as Text, p = t.parentElement; if (p?.closest("a.nref, sup.nref, .katex-mathml, script, style, rt")) continue;
+      const t = n as Text, p = t.parentElement; if (p?.closest("a.nref, sup.nref, .katex-mathml, script, style, rt") || VIDEO_LINK.test(t.data.trim())) continue;
       const blk = p?.closest(BLOCK_SEL) ?? null;
       if (blk !== inBlock) { if (inBlock) brk = true; inBlock = blk; }
       if (brk && text && !/\s$/.test(text)) text += "\n";
@@ -476,6 +479,7 @@ async function play(k: number) {
   const useNeural = neuralReady(meta.lang);
   let neuralTrimmed = useNeural && isNativeTts(); // false again if this sentence falls back to the device voice
   listen.engine = useNeural ? "neural" : synth() ? "system" : "none"; listen.playing = true; emit();
+  claimSound("listen", () => { if (listen.playing) pause(); });
   media();
   const next = (bakedBreath = false) => {
     if (my !== token || !listen.playing) return;
@@ -546,6 +550,12 @@ export function startIndex(full: { block: number }[], block: number, scrollY: nu
   return k < 0 ? 0 : k;
 }
 
+function visibleBlocks(el: HTMLElement): [number, number] | undefined {
+  if (typeof innerHeight !== "number") return undefined;
+  const seen = [...el.querySelectorAll<HTMLElement>("[data-b]")].filter(x => { const r = x.getBoundingClientRect(); return r.bottom > 80 && r.top < innerHeight; }).map(x => +x.dataset.b!);
+  return seen.length ? [seen[0], seen[seen.length - 1]] : undefined;
+}
+
 export function resolveResumeIndex(
   full: { block: number; text: string }[],
   block: number,
@@ -554,16 +564,16 @@ export function resolveResumeIndex(
   section: number | undefined,
   rate: number,
   now = Date.now(),
+  visible?: [number, number],
 ): { index: number; rewound: boolean } {
   const baseIdx = startIndex(full, block, scrollY);
   if (!saved || section === undefined || saved.section !== section || !full.length) {
     return { index: baseIdx, rewound: false };
   }
-  // Resume from the saved listening position when reopening at the top of the chapter/essay
-  // or when still near where the reader left off. Only ignore the saved mark if the reader
-  // deliberately scrolled far away (> 8 blocks) to start somewhere else.
+  // Resume from the saved listening position when reopening at the top of the chapter or when the saved sentence is
+  // still on screen; a reader who scrolled it out of view chose to start where they are looking.
   const atTop = block <= 0 || scrollY < 40;
-  const nearSaved = Math.abs(saved.block - block) <= 8;
+  const nearSaved = visible ? saved.block >= visible[0] && saved.block <= visible[1] : Math.abs(saved.block - block) <= 8;
   if ((atTop && (saved.sentence > 0 || saved.block > 0)) || nearSaved) {
     let candidate = Math.min(Math.max(0, saved.sentence), full.length - 1);
     if (full[candidate]?.block !== saved.block) {
@@ -587,7 +597,7 @@ export async function start(el: HTMLElement, block: number, m: Meta, onSectionEn
   const full = utterances(el, 0, m.lang, m.author);
   const y = typeof window !== "undefined" ? window.scrollY : 0;
   const saved = m.bookId ? loadListenMark(m.bookId) : null;
-  const resolved = resolveResumeIndex(full, block, y, saved, m.section, listen.rate);
+  const resolved = resolveResumeIndex(full, block, y, saved, m.section, listen.rate, Date.now(), visibleBlocks(el));
   const startIdx = resolved.index;
   const rewound = resolved.rewound;
 
@@ -685,7 +695,7 @@ function media() {
   const am = androidMedia();
   if (am) {
     if (!listen.on) am.stop();
-    else am.update(meta.title || "Vicaria", meta.chapter || meta.author || "", listen.playing);
+    else am.update(meta.title || "Vicaria", (meta.chapter && meta.chapter.trim() !== meta.title?.trim() ? meta.chapter : "") || meta.author || "", listen.playing);
   }
   const ms = (navigator as Navigator & { mediaSession?: MediaSession }).mediaSession; if (!ms || typeof MediaMetadata === "undefined") return;
   if (!listen.on) { ms.metadata = null; ms.playbackState = "none"; return; }

@@ -27,7 +27,7 @@ export function savedTargetLang(): string {
     const v = localStorage.getItem(LANG_KEY);
     if (v) return v;
   } catch { /* ignore */ }
-  return (navigator.language || "en").toLowerCase().startsWith("es") ? "es" : "en";
+  return uiLang;
 }
 export function setTargetLang(code: string) {
   try { localStorage.setItem(LANG_KEY, code); } catch { /* ignore */ }
@@ -176,7 +176,7 @@ export function LookupPopover(p: {
       {/* hearing the word: for children, for a word never heard said, for a language being learned */}
       <div class="row lookup-qrow">
         <blockquote class="lookup-q grow">“{p.text.trim().slice(0, 220)}”</blockquote>
-        <button type="button" class="icon" aria-label={t("lookup.say")} title={t("lookup.say")} onClick={() => void import("../ai/speak").then(m => m.speakMarkdown(p.text.trim().slice(0, 220), p.bookLang || "en"))}><svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M3 7h3l4-3.5v11L6 11H3z" fill="currentColor" /><path d="M12.5 6.2a4 4 0 0 1 0 5.6M14.6 4.1a7 7 0 0 1 0 9.8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" /></svg></button>
+        <button type="button" class="icon" aria-label={t("lookup.say")} title={t("lookup.say")} onClick={() => void import("../ai/speak").then(m => m.speakMarkdown(p.text.trim().slice(0, 220), p.bookLang || "en")).catch(console.warn)}><svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M3 7h3l4-3.5v11L6 11H3z" fill="currentColor" /><path d="M12.5 6.2a4 4 0 0 1 0 5.6M14.6 4.1a7 7 0 0 1 0 9.8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" /></svg></button>
       </div>
 
       {tab === "define" && (

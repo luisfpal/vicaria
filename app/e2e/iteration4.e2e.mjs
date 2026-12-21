@@ -144,7 +144,11 @@ try {
   const headerSub2 = await page.locator(".rtitle span").textContent();
   assert.equal(headerSub2?.trim(), "Be Patient", `Expected header subtitle "Be Patient", got "${headerSub2}"`);
 
-  // Verify both raster PNG and inline vector SVG images loaded with naturalWidth > 0
+  // Verify both raster PNG and inline vector SVG images loaded with naturalWidth > 0 (they sit above "How to Get
+  // Lucky", and the reader renders only the blocks near the view, so go back to them first)
+  await page.getByRole("button", { name: "Contents" }).click();
+  await page.locator(".toc button", { hasText: /^Building Wealth$/ }).click();
+  await page.locator(".prose img").nth(1).waitFor({ timeout: 5000 });
   const imgStats = await page.evaluate(async () => {
     const imgs = [...document.querySelectorAll(".prose img")];
     await Promise.all(imgs.map(im => im.complete ? Promise.resolve() : new Promise(r => { im.onload = r; im.onerror = r; setTimeout(r, 2000); })));

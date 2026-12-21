@@ -200,7 +200,7 @@ export async function drawLatticeGraph(parent: HTMLElement, data: LatticeData, o
     g.addNode(node.id, {
       x, y, size,
       color: isModel ? modelColor : clusterColor(c, dark),
-      label: isModel ? node.label : shortLabel(node.label),
+      label: isModel ? node.label : shortLabel(node.label, compact ? 24 : 32),
       cluster: c,
       kind: node.kind,
       isRealModel: !!node.modelId,
@@ -245,6 +245,45 @@ export async function drawLatticeGraph(parent: HTMLElement, data: LatticeData, o
     });
   }
 
+  // a few loose dots far out set the view's frame, so the dense core showed at a third of the box: pull every dot
+  // within 2.2 times the typical distance from the centre (its direction kept), so the frame is the graph
+  if (g.order > 8) {
+    let cx = 0, cy = 0; g.forEachNode((_, a) => { cx += a.x; cy += a.y; }); cx /= g.order; cy /= g.order;
+    const d: number[] = []; g.forEachNode((_, a) => d.push(Math.hypot(a.x - cx, a.y - cy)));
+    d.sort((a, b) => a - b);
+    const cap = 2.2 * (d[Math.floor(d.length / 2)] || 1);
+    g.forEachNode((id, a) => {
+      const r = Math.hypot(a.x - cx, a.y - cy);
+      if (r > cap) { const k = (cap + Math.log1p(r - cap) * 0.15 * cap) / r; g.mergeNodeAttributes(id, { x: cx + (a.x - cx) * k, y: cy + (a.y - cy) * k }); }
+    });
+  }
+
+  // a layout wider than tall drawn in a phone's tall box filled the width and left half the height empty: turn it a
+  // quarter so its long side runs along the box's long side (a force layout has no meaningful up or right)
+  const fitRatio = compact ? 1.0 : 1.05;
+  if (g.order > 2) {
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    g.forEachNode((_, a) => { x0 = Math.min(x0, a.x); x1 = Math.max(x1, a.x); y0 = Math.min(y0, a.y); y1 = Math.max(y1, a.y); });
+    const w = el.clientWidth, h = el.clientHeight, sx = x1 - x0, sy = y1 - y0;
+    const tall = (a: number, b: number) => a > b * 1.15;
+    const turn = w > 0 && h > 0 && Number.isFinite(sx + sy) && ((tall(h, w) && tall(sx, sy)) || (tall(w, h) && tall(sy, sx)));
+    if (turn) g.forEachNode((id, a) => g.mergeNodeAttributes(id, { x: a.y, y: a.x }));
+    // then stretch it along the box's long side (at most 1.8 times; a force layout's distances are only roughly meant):
+    // a square graph in a phone's tall box filled the width and left the top and bottom empty
+    const [gx, gy] = turn ? [sy, sx] : [sx, sy];
+    if (w > 0 && h > 0 && gx > 0 && gy > 0) {
+      const want = h / w, have = gy / gx;
+      const ky = want > have * 1.1 ? Math.min(1.8, want / have) : 1, kx = have > want * 1.1 ? Math.min(1.8, have / want) : 1;
+      if (ky > 1 || kx > 1) g.forEachNode((id, a) => g.mergeNodeAttributes(id, { x: a.x * kx, y: a.y * ky }));
+    }
+  }
+  // a name drawn to the right of a dot near the right edge ran off the canvas: those dots put their name on the left
+  if (g.order > 1) {
+    let lo = Infinity, hi = -Infinity; g.forEachNode((_, a) => { lo = Math.min(lo, a.x); hi = Math.max(hi, a.x); });
+    const cut = lo + (hi - lo) * 0.55;
+    if (hi > lo) g.forEachNode((id, a) => g.setNodeAttribute(id, "labelSide", a.x > cut ? "left" : "right"));
+  }
+
   if (!el.isConnected) return deadHandle(performance.now() - t0, el);
   const sigma = new Sigma(g, el, {
     styles: {
@@ -254,16 +293,17 @@ export async function drawLatticeGraph(parent: HTMLElement, data: LatticeData, o
         label: { attribute: "label" },
         labelColor: dark ? "#e8e2d6" : "#1d1a16",
         labelVisibility: { attribute: "forceLabel", then: "visible", else: "auto" },
+        labelPosition: { attribute: "labelSide", defaultValue: "right" },
       },
     },
     settings: { labelDensity: compact ? 0.32 : 0.45, labelGridCellSize: compact ? 150 : 135, labelRenderedSizeThreshold: compact ? 5.2 : 5.5, hideEdgesOnMove: true, minCameraRatio: 0.12, maxCameraRatio: 4.5, enableEdgeEvents: false, enableCameraRotation: true, enableCameraMouseRotation: true, labelPixelSnapping: true },
   });
   guardTinyBBox(sigma, g);
   const cam = sigma.getCamera();
-  cam.setState({ x: 0.5, y: 0.5, ratio: compact ? 1.18 : 1.12, angle: 0 });
+  cam.setState({ x: 0.5, y: 0.5, ratio: fitRatio, angle: 0 });
   cam.on("updated", st => {
     if (!Number.isFinite(st.x) || !Number.isFinite(st.y) || !Number.isFinite(st.ratio) || st.ratio < 0.08 || st.ratio > 6) {
-      cam.setState({ x: 0.5, y: 0.5, ratio: compact ? 1.18 : 1.12, angle: 0 });
+      cam.setState({ x: 0.5, y: 0.5, ratio: fitRatio, angle: 0 });
     }
   });
   const layout = performance.now() - t0;
@@ -292,7 +332,7 @@ export async function drawLatticeGraph(parent: HTMLElement, data: LatticeData, o
     zoomTo(id) { const p = sigma.getNodeDisplayData(id); if (p) sigma.getCamera().animate({ x: p.x, y: p.y, ratio: 0.3, angle: 0 }, { duration: 300 }); },
     zoomIn() { const cam = sigma.getCamera(); cam.animate({ ratio: Math.max(0.05, cam.ratio * 0.65) }, { duration: 200 }); },
     zoomOut() { const cam = sigma.getCamera(); cam.animate({ ratio: Math.min(8, cam.ratio * 1.45) }, { duration: 200 }); },
-    resetView() { sigma.getCamera().animate({ x: 0.5, y: 0.5, ratio: 1, angle: 0 }, { duration: 250 }); },
+    resetView() { sigma.getCamera().animate({ x: 0.5, y: 0.5, ratio: fitRatio, angle: 0 }, { duration: 250 }); },
     resize() { sigma.resize(); sigma.refresh(); },
   };
 }

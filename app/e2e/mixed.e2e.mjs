@@ -84,7 +84,11 @@ const fits = sel => p.evaluate(sel => {
 const checkFits = async (sel, where) => { const f = await fits(sel); if (f.missing) fail(`${where}: no search field`); else if (f.width > f.room) fail(`${where}: "${f.text}" is ${f.width} px in ${f.room} px`); return f; };
 const openTitle = async title => {
   await p.goto(BASE + "/"); await p.locator(".book-card", { hasText: title }).first().click();
-  await p.waitForURL(/\/book\/[0-9a-f]{16}/, { timeout: 15000 }); await p.locator(".prose [data-b]").first().waitFor();
+  await p.waitForURL(/\/book\/[0-9a-f]{16}/, { timeout: 15000 });
+  // a video opens on the player with its transcript folded; a reader opens it with the Transcript button
+  await p.locator(".prose [data-b], .yt-dock").first().waitFor();
+  if (await p.locator(".pagewrap[hidden]").count()) await p.getByRole("button", { name: "Transcript", exact: true }).first().click();
+  await p.locator(".prose [data-b]").first().waitFor();
 };
 // select the start of the first long paragraph, tag it while highlighting
 async function highlightTagged(tag) {

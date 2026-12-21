@@ -30,7 +30,7 @@ input[type=search] { width: 100%; }
 button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 input:focus-visible, select:focus-visible, textarea:focus-visible { outline: none; border-color: color-mix(in srgb, var(--accent) 68%, var(--line)); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent); }
 
-.bar { position: sticky; top: 0; z-index: 20; display: flex; align-items: center; gap: 18px; padding: calc(10px + var(--sat)) calc(18px + var(--sar)) 10px calc(18px + var(--sal)); background: color-mix(in srgb, var(--paper) 98%, transparent); backdrop-filter: blur(22px) saturate(1.35); -webkit-backdrop-filter: blur(22px) saturate(1.35); border-bottom: 1px solid var(--line); }
+.bar { position: sticky; top: 0; z-index: 20; display: flex; align-items: center; gap: 18px; padding: calc(10px + var(--sat)) calc(18px + var(--sar)) 10px calc(18px + var(--sal)); background: var(--paper); border-bottom: 1px solid var(--line); }
 /* anything scrolled into view (a #section link, focus moving to a field) stops below the sticky bar, not under it */
 html:has(header.bar) { scroll-padding-top: calc(76px + var(--sat)); } /* not the reader: its own position logic sets where a jump lands */
 .bar .brand { color: var(--ink); text-decoration: none; display: inline-flex; align-items: center; gap: 7px; }
@@ -48,6 +48,7 @@ html:has(header.bar) { scroll-padding-top: calc(76px + var(--sat)); } /* not the
 .bar.tighter { padding-left: 12px; padding-right: 12px; }
 .bar.tighter nav { gap: 6px; font-size: 13px; letter-spacing: -0.01em; }
 .page { max-width: 1040px; margin: 0 auto; padding: 24px 20px calc(96px + var(--sab)); }
+@media (max-width: 640px) { .page { padding-inline: 12px; } .page .aacard { padding-inline: 14px; } } /* a phone's width goes to the content, as iOS lists do */
 .page h1 { font-family: var(--serif); font-weight: 600; letter-spacing: -.015em; margin: 6px 0 12px; }
 .page h2 { font-size: 12.5px; letter-spacing: .07em; text-transform: uppercase; color: var(--muted); margin: 24px 0 8px; }
 
@@ -140,6 +141,13 @@ h3.src { font-size: 13px; letter-spacing: .06em; text-transform: uppercase; colo
 .localcard-row { justify-content: space-between; align-items: center; gap: 12px; }
 .essay-picks { margin-top: 2px; gap: 6px; align-items: center; }
 .essay-picks .chip.small { padding: 4px 10px; font-size: 13px; }
+.essay-list { margin-top: 10px; display: flex; flex-direction: column; gap: 2px; }
+.essay-list input[type=search] { width: 100%; margin-bottom: 6px; }
+.essay-list h3 { font: 600 11.5px/1.2 var(--sans); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin: 14px 0 4px; }
+.essay-list .essay { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; background: none; border: 0; border-top: 1px solid var(--line); padding: 10px 2px; font: 15px/1.35 var(--serif); color: var(--ink); cursor: pointer; }
+.essay-list section .essay:first-of-type { border-top: 0; }
+.essay-list .essay span:first-child { flex: 1; }
+.essay-list .have { color: var(--accent); font: 600 14px var(--sans); }
 .aacard .aamirror { margin: 4px 0; }
 .aacard .aamirror input { flex: 1 1 160px; min-width: 0; padding: 5px 10px; font-size: 13px; }
 
@@ -169,6 +177,14 @@ h3.src { font-size: 13px; letter-spacing: .06em; text-transform: uppercase; colo
 .prose h1, .prose h2, .prose h3 { line-height: 1.25; font-weight: 600; margin: 1.6em 0 .7em; }
 .prose h1 { font-size: 1.6em; } .prose h2 { font-size: 1.35em; } .prose h3 { font-size: 1.15em; }
 .prose img { max-width: 100%; height: auto; display: block; margin: 1em auto; border-radius: 6px; }
+/* a figure had the browser's 40 px side margins: a slide used 292 of a phone's 412 px. On a phone it now reaches
+   into the page padding, leaving an 8 px gutter */
+.prose figure { margin: 1.2em 0; }
+.prose figure img { margin: 0 auto; }
+@media (max-width: 640px) { .prose figure { margin-inline: -12px; } .prose figure img { border-radius: 4px; } }
+/* a post's slide words: kept for search, Ask and Listen, shown on request (Text in the picture menu) */
+.prose [data-t="imgtext"] { display: none; }
+.prose [data-t="imgtext"].open { display: block; font-size: .92em; color: var(--muted); border-left: 2px solid var(--line); padding-left: .8em; margin: -.4em 0 1.2em; }
 .prose blockquote { margin: 1em 0; padding-left: 1em; border-left: 3px solid var(--line); }
 .prose table { border-collapse: collapse; max-width: 100%; display: block; overflow-x: auto; }
 .prose td, .prose th { border: 1px solid var(--line); padding: 4px 8px; }
@@ -345,8 +361,8 @@ mark.hl[data-s][data-c=pink] { text-decoration-color: #d0507f; } mark.hl[data-s]
 .bgpick label.check { justify-content: flex-start; }
 .bgpick .contrast { font: 13px var(--sans); margin: 8px 0 0; } .bgpick .contrast.low { color: #b23; }
 html.hasbg body { background: transparent; }
-html.hasbg .resume, html.hasbg .wisercard, html.hasbg .lib-quick, html.hasbg .settings .setcard, html.hasbg .aacard, html.hasbg .revcard { background: color-mix(in srgb, var(--surface, var(--paper)) 78%, transparent); backdrop-filter: blur(20px) saturate(1.3); -webkit-backdrop-filter: blur(20px) saturate(1.3); }
-html.hasbg .bar { background: color-mix(in srgb, var(--paper) 82%, transparent); }
+html.hasbg .resume, html.hasbg .wisercard, html.hasbg .lib-quick, html.hasbg .settings .setcard, html.hasbg .aacard, html.hasbg .revcard { background: color-mix(in srgb, var(--surface, var(--paper)) 78%, transparent); backdrop-filter: blur(20px) saturate(1.3); }
+html.hasbg .bar { background: color-mix(in srgb, var(--paper) 82%, transparent); backdrop-filter: blur(20px) saturate(1.3); }
 
 /* your devices */
 .devices .row { flex-wrap: wrap; }
@@ -367,11 +383,13 @@ html.hasbg .bar { background: color-mix(in srgb, var(--paper) 82%, transparent);
 .ask.empty { padding: 16px 16px 40px; display: block; }
 /* the three chips stay on one row at any width or font: a chip that cannot fit shortens with an ellipsis */
 .askscope { display: flex; flex-direction: column; gap: 6px; padding: 10px 14px; border-bottom: 1px solid var(--line); }
-.askscope .scope-chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.askscope .scope-chips { display: flex; flex-wrap: nowrap; gap: 6px; align-items: center; overflow-x: auto; scrollbar-width: none; }
 .askscope .scope-chips::-webkit-scrollbar { display: none; }
 .askscope .whole { font-size: 13px; color: var(--muted); display: flex; gap: 6px; align-items: center; }
 .askscope .way { display: inline-flex; gap: 2px; } .askscope .whole .grow { flex: 1; }
 .askscope .chip { font-size: 13.5px; padding: 5px 11px; flex: none; white-space: nowrap; }
+/* one height for every scope chip: "More" carries an icon and stood 2 px taller, off the row's line */
+.askscope .scope-chips .chip { height: 30px; box-sizing: border-box; display: inline-flex; align-items: center; }
 .turns { flex: 1; overflow: auto; padding: 14px 16px 20px; display: flex; flex-direction: column; gap: 14px; }
 .ask-empty { display: flex; flex-direction: column; gap: 10px; }
 .quickprompts { gap: 6px; }
@@ -416,6 +434,12 @@ html.hasbg .bar { background: color-mix(in srgb, var(--paper) 82%, transparent);
 .vdiag { margin: .85em 0; padding: 14px 14px 12px; border: 1px solid var(--line); border-radius: 14px; background: color-mix(in srgb, var(--ink) 2.5%, var(--paper)); }
 .vdiag .vd-title { font: 600 13px/1.3 var(--sans); letter-spacing: .02em; color: var(--muted); margin: 0 0 10px; }
 .vdiag .vd-stage { overflow-x: auto; }
+/* a cycle or branching map has a one-column layout for narrow places (a phone, a side panel): chosen by the width
+   the answer has, not the screen's */
+.answer, .vdiag-host { container-type: inline-size; }
+.vdiag .vd-narrow { display: none; }
+.vdiag svg.vd-stack { max-width: 420px; margin: 0 auto; }
+@container (max-width: 520px) { .vdiag .vd-wide { display: none; } .vdiag .vd-narrow { display: block; } .vdiag .vd-narrow svg { max-width: 340px; margin: 0 auto; } }
 .vdiag svg { display: block; width: 100%; max-width: 100%; height: auto; cursor: zoom-in; }
 .vdiag .vd-node rect { fill: var(--paper); stroke: color-mix(in srgb, var(--ink) 24%, transparent); stroke-width: 1.4; }
 .vdiag .vd-role-input rect { fill: color-mix(in srgb, #3a7fc8 9%, var(--paper)); stroke: color-mix(in srgb, #3a7fc8 42%, var(--line)); }
@@ -575,7 +599,7 @@ button.cite:hover, button.cite:focus-visible { background: color-mix(in srgb, va
 .graph-fs-inspector .pick { margin-top: 0; }
 .legend { display: flex; flex-wrap: nowrap; gap: 6px; margin: 6px 0 8px; overflow-x: auto; scrollbar-width: none; padding: 0 22px 2px 0; -webkit-mask-image: linear-gradient(to right, #000 0%, #000 calc(100% - 22px), transparent 100%); mask-image: linear-gradient(to right, #000 0%, #000 calc(100% - 22px), transparent 100%); }
 .legend::-webkit-scrollbar { display: none; }
-.legend > * { flex: 0 0 auto; white-space: nowrap; }
+.legend > * { flex: 0 0 auto; white-space: nowrap; font-size: 13px; } /* the same size as the controls above it */
 .legend .chip i { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; }
 .pick { margin-top: 10px; display: flex; gap: 12px; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; }
 .pick-body { display: flex; flex-direction: column; gap: 4px; flex: 1 1 220px; min-width: 0; }
@@ -712,6 +736,13 @@ input[type="range"] { accent-color: var(--ink); }
 .leaf.sug blockquote { color: var(--muted); }
 .tree-empty .row { gap: 6px; flex-wrap: wrap; }
 .tcatrow { margin: 0 0 4px; line-height: 1.45; }
+/* closed: the name and one line of the idea; open: the whole line, then the card */
+.tcatrow .tmline { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tcatrow[aria-expanded="true"] .tmline { white-space: normal; }
+.mnote { margin: 2px 0 10px; max-width: 62ch; font-family: var(--serif); font-size: 15.5px; line-height: 1.5; }
+.mnote p { margin: 0 0 8px; }
+.mnote-k { margin: 12px 0 2px !important; font-family: var(--sans); font-size: 11px; font-weight: 600; letter-spacing: .09em; text-transform: uppercase; color: var(--muted); }
+.mnote-ask { margin-top: 12px !important; padding-left: 10px; border-left: 2px solid var(--accent); font-style: italic; }
 
 /* Mental Model & Library Studio: spacious slide-over chat workspace with persistent multi-thread bar */
 .studio-backdrop { position: fixed; inset: 0; z-index: 60; background: rgba(0, 0, 0, .52); backdrop-filter: blur(4px); display: flex; justify-content: flex-end; }
@@ -853,7 +884,7 @@ input[type="range"] { accent-color: var(--ink); }
   .libchat-head-left { min-width: 0; flex: 1 1 auto; overflow-x: auto; scrollbar-width: none; padding-right: 4px; }
   .libchat-head-left::-webkit-scrollbar { display: none; }
   .libchat-lenses { padding: 6px 22px 6px 10px; }
-  .askscope .scope-chips .seg { flex-wrap: wrap; max-width: 100%; }
+  .askscope .scope-chips .seg { flex-wrap: nowrap; flex: none; }
   .askscope .scope-chips .seg > .chip { padding: 5px 8px; font-size: 12.5px; }
   .libchat-body { padding: 12px 12px; }
   .libchat-starters { grid-template-columns: 1fr; }
@@ -885,10 +916,18 @@ details.keys[open] > summary { margin-bottom: 8px; }
 }
 .yt-cinema-bar { position: fixed; top: calc(10px + var(--sat)); left: calc(12px + var(--sal)); right: calc(12px + var(--sar)); z-index: 85; display: flex; align-items: center; gap: 8px; pointer-events: none; }
 .yt-cinema-bar .grow { flex: 1; }
-.yt-cbtn { pointer-events: auto; background: rgba(18, 18, 18, .72); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); color: #f5f5f7; border: 1px solid rgba(255, 255, 255, .18); border-radius: 999px; padding: 6px 12px; font-size: 13px; font-weight: 500; }
+.yt-cbtn { pointer-events: auto; background: rgba(18, 18, 18, .72); backdrop-filter: blur(12px); color: #f5f5f7; border: 1px solid rgba(255, 255, 255, .18); border-radius: 999px; padding: 6px 12px; font-size: 13px; font-weight: 500; }
 .yt-cbtn.on { background: #f5f5f7; color: #111; border-color: #f5f5f7; }
 .yt-frame { position: relative; width: 100%; aspect-ratio: 16 / 9; background: #000; }
 .yt-frame iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; display: block; }
+.yt-blocked { position: absolute; inset: 0; z-index: 2; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 16px 20px; background: #111 center / cover no-repeat; color: #fff; text-align: center; font-size: 15px; }
+.yt-blocked::before { content: ""; position: absolute; inset: 0; background: rgb(0 0 0 / 0.45); }
+.yt-blocked > * { position: relative; }
+.yt-blocked p { margin: 0; font-weight: 600; text-shadow: 0 1px 3px rgb(0 0 0 / 0.6); }
+.yt-blocked .btn { background: #fff; color: #111; border-color: #fff; }
+.yt-bigplay { width: 72px; height: 72px; border-radius: 50%; border: 0; background: rgb(255 255 255 / 0.92); color: #111; display: grid; place-items: center; cursor: pointer; box-shadow: 0 4px 18px rgb(0 0 0 / 0.35); }
+.yt-bigplay svg { width: 34px; height: 34px; margin-left: 4px; }
+.yt-bigplay:active { transform: scale(0.96); }
 .yt-audio-stage { padding: 20px 16px; background: color-mix(in srgb, var(--ink) 4%, var(--paper)); display: flex; flex-direction: column; gap: 12px; }
 .yt-audio-meta { display: flex; flex-direction: column; gap: 2px; }
 .yt-audio-stage audio { width: 100%; }
@@ -897,6 +936,8 @@ details.keys[open] > summary { margin-bottom: 8px; }
 .yt-controls .yt-rate { font-variant-numeric: tabular-nums; min-width: 44px; text-align: center; }
 .yt-controls .yt-time { font-variant-numeric: tabular-nums; padding: 0 4px; }
 .yt-collapsed { max-width: min(var(--measure), calc(100vw - 24px)); margin: 14px auto 4px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.yt-notranscript { max-width: min(var(--measure), calc(100vw - 24px)); margin: 12px auto 0; padding: 12px 14px; border: 1px solid var(--line, #ddd); border-radius: 12px; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; font-size: 14px; }
+.yt-notranscript p { margin: 0; flex: 1 1 16em; }
 .yt-zen-card { max-width: min(var(--measure), calc(100vw - 24px)); margin: 14px auto 32px; padding: 4px 4px; }
 .yt-zen-card h1 { font-family: var(--serif); font-size: clamp(22px, 3vw, 28px); line-height: 1.25; margin: 0 0 6px; letter-spacing: -.015em; }
 .yt-zen-card p { margin: 0; font-size: 15px; }
@@ -953,7 +994,7 @@ button.cite.ts { font-variant-numeric: tabular-nums; }
 .clip-tags { margin: 0; font-size: 12.5px; color: var(--accent); }
 .clip-card-acts { gap: 6px; flex-wrap: nowrap; align-items: center; opacity: .78; flex: none; }
 .clip-mini-ico { width: 28px; height: 28px; padding: 0; display: grid; place-items: center; }
-.clip-modal-bg { position: fixed; inset: 0; z-index: 95; background: rgba(0, 0, 0, .62); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); display: flex; align-items: center; justify-content: center; padding: 16px; }
+.clip-modal-bg { position: fixed; inset: 0; z-index: 95; background: rgba(0, 0, 0, .62); backdrop-filter: blur(8px); display: flex; align-items: center; justify-content: center; padding: 16px; }
 .clip-modal { width: min(560px, 100%); max-height: calc(100dvh - 32px); display: flex; flex-direction: column; border-radius: 18px; border: 1px solid var(--line); background: var(--paper); color: var(--ink); box-shadow: 0 22px 60px rgba(0, 0, 0, .48); overflow: hidden; }
 .clip-modal-head { display: flex; align-items: center; justify-content: space-between; padding: 12px 16px; border-bottom: 1px solid var(--line); }
 .clip-modal-body { flex: 1 1 auto; overflow-y: auto; padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }
@@ -962,7 +1003,7 @@ button.cite.ts { font-variant-numeric: tabular-nums; }
 .clip-field { display: flex; flex-direction: column; gap: 5px; }
 .clip-field textarea { width: 100%; resize: vertical; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface, var(--paper)); color: var(--ink); font: inherit; font-size: 14.5px; line-height: 1.5; }
 .clip-modal-foot { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 11px 16px; border-top: 1px solid var(--line); background: var(--surface, var(--paper)); }
-html.hasbg .clip-composer, html.hasbg .clip-card, html.hasbg .clip-progress { background: color-mix(in srgb, var(--surface) 78%, transparent); backdrop-filter: blur(18px) saturate(1.25); -webkit-backdrop-filter: blur(18px) saturate(1.25); }
+html.hasbg .clip-composer, html.hasbg .clip-card, html.hasbg .clip-progress { background: color-mix(in srgb, var(--surface) 78%, transparent); backdrop-filter: blur(18px) saturate(1.25); }
 .clips-root.dropping { outline: 2px dashed var(--accent); outline-offset: 8px; border-radius: 16px; }
 .clip-card { position: relative; content-visibility: auto; contain-intrinsic-size: auto 220px; }
 .clip-card.pick-on { border-color: var(--accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 32%, transparent); }
@@ -1005,3 +1046,8 @@ html.hasbg .clip-composer, html.hasbg .clip-card, html.hasbg .clip-progress { ba
   .clips-grid { grid-template-columns: 1fr; }
   .clips-grid.images-only { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+
+/* Glass only on small chrome that floats over text (Listen bar, the selection menu): the page stays readable through
+   it and you still see where you are. Solid for anyone who asked the system for less transparency. */
+.listenbar, .popover { background: color-mix(in srgb, var(--surface, var(--paper)) 80%, transparent); backdrop-filter: blur(16px) saturate(1.4); }
+@media (prefers-reduced-transparency: reduce) { .listenbar, .popover, html.hasbg .bar { background: var(--surface, var(--paper)); backdrop-filter: none; } }

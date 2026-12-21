@@ -1,0 +1,10 @@
+# Injected into wry's generated RustWebView (Android): Chromium pauses every <video> once its window is hidden, so a
+# video stopped the moment the screen went off. While Vicaria has a playback notification (playing or paused), the
+# WebView is told it is still visible, so Play from the lock screen or a headset works with the screen off.
+[env]
+WRY_RUSTWEBVIEW_CLASS_EXTENSION = '''
+    override fun onWindowVisibilityChanged(visibility: Int) {
+        if (visibility != android.view.View.VISIBLE && MediaPlaybackService.active) super.onWindowVisibilityChanged(android.view.View.VISIBLE)
+        else super.onWindowVisibilityChanged(visibility)
+    }
+'''

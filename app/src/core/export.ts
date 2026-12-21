@@ -6,7 +6,10 @@ import { PARSER_VERSION } from "./types";
 
 export { exportAnnotatedEpub, exportCollectionZip, type CollectionBook, type CollectionShelf } from "./epub-export";
 
-export interface ExportBook { id: string; title: string; author: string; sha256: string; toc: { title: string; section: number; block: number }[] }
+export interface ExportBook { id: string; title: string; author: string; sha256: string; toc: { title: string; section: number; block: number }[]; kind?: string; sourceUrl?: string }
+// the mental models each mark is tied to (kept ties only), by mark id: written as [[Model]] links, so a note app or an
+// agent reading the export sees the reader's ideas as a graph across books
+export type ModelLinks = Record<string, string[]>;
 export type Labels = Partial<Record<string, string>>;
 const DEFAULT_LABELS: Labels = { yellow: "Highlight", green: "Idea", blue: "Quote", pink: "Question", purple: "Word", orange: "Important" };
 
@@ -19,9 +22,18 @@ export function chapterAt(b: ExportBook, section: number, block: number): string
   return c;
 }
 
-export function markdownFor(b: ExportBook, marks: Mark[], labels: Labels = {}): string {
+const yaml = (s: string) => JSON.stringify(s); // a JSON string is a valid YAML scalar, quotes and colons included
+const wiki = (s: string) => `[[${s.replace(/[[\]|#^]+/g, " ").replace(/\s+/g, " ").trim()}]]`;
+
+export function markdownFor(b: ExportBook, marks: Mark[], labels: Labels = {}, models: ModelLinks = {}): string {
   const L = { ...DEFAULT_LABELS, ...labels };
-  const lines = [`# ${b.title}`]; if (b.author) lines.push(`*${b.author}*`); lines.push("");
+  // front matter: what Obsidian, Logseq and agent memory tools (gbrain and others) read as the note's properties
+  const front = ["---", `title: ${yaml(b.title)}`];
+  if (b.author) front.push(`author: ${yaml(wiki(b.author))}`);
+  if (b.kind) front.push(`kind: ${b.kind}`);
+  if (b.sourceUrl) front.push(`source: ${yaml(b.sourceUrl)}`);
+  front.push("tags: [vicaria]", "---", "");
+  const lines = [...front, `# ${b.title}`]; if (b.author) lines.push(`*${b.author}*`); lines.push("");
   const placed = marks.filter(m => !m.gone && m.at).sort(byPlace), unplaced = marks.filter(m => !m.gone && !m.at);
   const bms = placed.filter(m => m.bookmark), loved = placed.filter(m => m.loved);
   if (bms.length) { lines.push("## Bookmarks", ""); for (const m of bms) lines.push(`- ${m.bookmark!.name || m.at!.exact.slice(0, 80) || "Bookmark"}${m.loved ? " (loved)" : ""}`); lines.push(""); }
@@ -34,6 +46,7 @@ export function markdownFor(b: ExportBook, marks: Mark[], labels: Labels = {}): 
     if (m.at!.exact) lines.push(quote(m.at!.exact), "");
     const meta = [m.color ? L[m.color] || m.color : "", m.style && m.style !== "fill" ? m.style : "", m.sticky ? "sticky note" : "", m.loved ? "loved" : "", ...m.tags.map(t => "#" + t.replace(/\s+/g, "-"))].filter(Boolean);
     if (meta.length) lines.push(`*${meta.join(" · ")}*`, "");
+    if (models[m.id]?.length) lines.push(models[m.id].map(wiki).join(" "), "");
     if (m.card) lines.push(`Chapter card: ${m.card.text}`, "");
     if (m.ask) lines.push(`Question: ${m.ask.q}`, "", `Answer (${m.ask.model}): ${m.ask.a}`, "");
     if (m.note) lines.push(m.note, "");
@@ -76,7 +89,7 @@ export function webAnnotations(books: ExportBook[], marks: Mark[], labels: Label
   return { "@context": ["http://www.w3.org/ns/anno.jsonld", "http://www.w3.org/ns/ldp.jsonld"], id: "urn:vicaria:export", type: ["BasicContainer", "AnnotationCollection"], total: items.length, first: { type: "AnnotationPage", items } };
 }
 
-export function exportFiles(books: ExportBook[], marks: Mark[], labels: Labels = {}): Record<string, string> {
+export function exportFiles(books: ExportBook[], marks: Mark[], labels: Labels = {}, models: ModelLinks = {}): Record<string, string> {
   const per = new Map<string, Mark[]>();
   for (const m of marks) if (!m.gone) (per.get(m.book) ?? per.set(m.book, []).get(m.book)!).push(m);
   const out: Record<string, string> = {}, used = new Set<string>();
@@ -85,7 +98,7 @@ export function exportFiles(books: ExportBook[], marks: Mark[], labels: Labels =
     let name = safeName(b.author ? `${b.title} - ${b.author}` : b.title) || b.id;
     if (used.has(name.toLowerCase())) name = `${name} (${b.id.slice(0, 6)})`;
     used.add(name.toLowerCase());
-    out[`${name}.md`] = markdownFor(b, ms, labels);
+    out[`${name}.md`] = markdownFor(b, ms, labels, models);
   }
   out["annotations.jsonld"] = JSON.stringify(webAnnotations(books, marks, labels));
   return out;
