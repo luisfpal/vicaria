@@ -198,6 +198,21 @@ export async function relocateStale(sectionsOf?: (book: string) => Promise<{ idx
   }
   return { checked, moved, lost };
 }
+// Every mark of one book found again in its current text: after a fresh copy took an old one's place
+// (same-source.ts), the marks made on the old text.
+export async function relocateBook(book: string): Promise<void> {
+  const ops = await allOps();
+  const r = resolver(ops);
+  const list: { o: Op; at: Anchor }[] = [];
+  for (const o of ops) {
+    const at = o.k === "mark" ? (o.v.set as { at?: Anchor } | undefined)?.at : o.k === "hl" ? o.v.anchor as Anchor | undefined : undefined;
+    if (at && r.bookOf(o) === book) list.push({ o, at });
+  }
+  if (!list.length) return;
+  const blocks: BlockText[] = (await loadSections(book)).flatMap(s => blockTexts(s.idx, s.html));
+  for (const { o, at } of list) await put("anchors", { p: PARSER_VERSION, a: relocate(blocks, at), book } satisfies StoredAnchor, o.id);
+  anchorsChanged(book);
+}
 async function loadSections(book: string) {
   const h = await get<{ sectionInfo: { idx: number }[] }>("heads", book);
   const out: { idx: number; html: string }[] = [];

@@ -42,13 +42,14 @@ export function StartHere(p: { onAddOwn: () => void }) {
   );
 }
 
-// An essay is its author's: the apps fetch it from his site, as Discover saves an article; a web page cannot read
-// another site, so there it opens on the author's site
+// An essay is its author's: it is fetched from the author's site, as Discover saves an article (core/web-fetch.ts on the web)
 async function saveEssay(s: StartPick) {
   const url = s.url!;
-  if (!("__TAURI_INTERNALS__" in window)) { window.open(url, "_blank", "noopener"); return; }
-  const [{ invoke }, art] = await Promise.all([import("@tauri-apps/api/core"), import("../core/article")]);
-  const a = art.extractArticle(await invoke<string>("native_fetch_text", { url }), url);
+  const art = await import("../core/article");
+  const html = "__TAURI_INTERNALS__" in window
+    ? await (await import("@tauri-apps/api/core")).invoke<string>("native_fetch_text", { url })
+    : await (await import("../core/web-fetch")).webFetchText(url);
+  const a = art.extractArticle(html, url);
   a.title = s.title; a.author = s.author;
   await importFiles([new File([art.buildArticleEpub(a) as BlobPart], `${s.title}.epub`, { type: "application/epub+zip" })], true);
 }

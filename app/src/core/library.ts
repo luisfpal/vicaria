@@ -6,6 +6,7 @@ import { parseEpub, sha256 } from "./epub";
 const isPdf = (b: Uint8Array) => b[0] === 0x25 && b[1] === 0x50 && b[2] === 0x44 && b[3] === 0x46; // %PDF
 import { saveOriginal, readOriginal } from "./originals";
 
+import { sourceKey } from "./same-source";
 import { type Head, type LibraryBook, listBooks } from "./read";
 export * from "./read";
 
@@ -20,8 +21,9 @@ export async function importBytes(bytes: Uint8Array, opts: ImportOpts = {}): Pro
 const plain = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 export const twinKey = (b: { title: string; author: string }) => { const t = plain(b.title), a = plain(b.author); return t && a ? `${t}|${a}` : ""; };
 export async function importUnlessTwin(bytes: Uint8Array, opts: ImportOpts = {}): Promise<{ book: LibraryBook; twin: boolean }> {
-  const p = await parse(bytes, opts), key = twinKey(p.doc.meta);
-  const twin = key ? (await listBooks()).find(b => b.id !== p.doc.meta.id && twinKey(b) === key) : undefined;
+  const p = await parse(bytes, opts), key = twinKey(p.doc.meta), src = sourceKey(p.doc.meta.sourceUrl);
+  // a saved link is the same item when its source is: a post saved twice, a video shared from another app
+  const twin = (await listBooks()).find(b => b.id !== p.doc.meta.id && ((src && sourceKey(b.sourceUrl) === src) || (key && twinKey(b) === key)));
   return twin ? { book: twin, twin: true } : { book: await commit(bytes, p), twin: false };
 }
 async function commit(bytes: Uint8Array, { doc, images }: Awaited<ReturnType<typeof parse>>): Promise<LibraryBook> {

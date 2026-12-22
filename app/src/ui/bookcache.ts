@@ -15,7 +15,8 @@ export function cachedHead(id: string) {
 export function cachedSection(id: string, idx: number) {
   const k = id + "|" + idx;
   let p = secs.get(k);
-  if (!p) { p = loadSection(id, idx).catch(() => undefined); secs.set(k, p); trim(secs, 24); }
+  // copies saved before 1.3 end their source line with "↗", which iOS draws as a blue emoji whatever the selector
+  if (!p) { p = loadSection(id, idx).then(s => s && { ...s, html: s.html.replace(" ↗</a>", "</a>") }, () => undefined); secs.set(k, p); trim(secs, 24); }
   return p;
 }
 export function forgetBook(id: string) {

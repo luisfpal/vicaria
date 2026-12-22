@@ -37,6 +37,11 @@ describe("asking about a book", () => {
     expect(a.sent.some(p => p.id === "3:0")).toBe(true);
     expect(systemPrompt(book, { mode: "book", whole: true })).not.toContain("Never reveal");
   });
+  it("an episode's transcript is read through its misheard words; a book is not", () => {
+    expect(systemPrompt({ ...book, kind: "podcast" }, { mode: "book" })).toContain("can be misheard");
+    expect(systemPrompt({ ...book, kind: "video" }, { mode: "book" })).toContain("can be misheard");
+    expect(systemPrompt(book, { mode: "book" })).not.toContain("misheard");
+  });
   it("a post is called a post, never the book", async () => {
     const post = { ...book, kind: "post" as const };
     const a = await prepare(post, { mode: "book", whole: true }, "What is it about?", [], [], all);

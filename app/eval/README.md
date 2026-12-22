@@ -26,7 +26,7 @@ node eval/seed.mjs                                     # eval/out/profiles/seede
 cd eval/ears && uv sync && uv run python fetch_fleurs.py 40 && uv run python make_clips.py
 ```
 
-Optional environment: `VIC_MODELS` (a folder with `piper/` and `whisper/` model files, served instead of
+Optional environment: `VIC_MODELS` (a folder with `supertonic3/` and `whisper/` model files, served instead of
 downloading), `VIC_AI_KEY_FILE` (a file holding an AI key, for scenarios that ask for real; the key goes only into
 the run's own profile copy), `VIC_TTS_MODEL` (the Supertonic folder) for the narration audio.
 

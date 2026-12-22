@@ -90,16 +90,18 @@ export function renderAnswer(text: string, o: RenderOpts = {}): string {
 }
 
 // One chip per passage per paragraph: a paragraph that rests on one passage read "¶61 ... ¶61 ... ¶61 ... ¶61".
-// The last chip of a run stays, at the end of what it supports.
+// The last chip of a run stays, at the end of what it supports. A chip the sentence uses as a word stays too: on a
+// podcast the chips read as times, and "a follow-up under ▶ 32:01, where" lost its time and read "under, where".
 function onceEach(html: string): string {
   return html.split(/(<\/(?:p|li|h\d|blockquote|td)>)/).map(part => {
     const ids = [...part.matchAll(/<button type="button" class="cite" data-cite="([^"]+)">/g)].map(m => m[1]);
     if (ids.length < 2) return part;
     let seen = 0;
     // the space before a dropped chip goes with it ("sumos ." was "sumos [0.15].")
-    return part.replace(/(\s*)<button type="button" class="cite" data-cite="([^"]+)">[^<]*<\/button>/g, (m, _ws: string, id: string) => {
+    return part.replace(/(\s*)<button type="button" class="cite" data-cite="([^"]+)">[^<]*<\/button>/g, (m, _ws: string, id: string, at: number, all: string) => {
       const i = seen++;
-      return ids.indexOf(id, i + 1) > i ? "" : m;
+      const endsSentence = /^\s*(?:[.;!?]|<button|$)/.test(all.slice(at + m.length));
+      return endsSentence && ids.indexOf(id, i + 1) > i ? "" : m;
     });
   }).join("");
 }

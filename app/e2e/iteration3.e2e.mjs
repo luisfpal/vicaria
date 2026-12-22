@@ -59,10 +59,14 @@ console.log("2. Settings dedicated views & single headings: PASSED");
 
 // 3. Discover essays
 await page.goto(URL0 + "/discover");
+// the first look: six essays by six writers, Bezos first; the rest a tap away, Hamming and Altman among them
+await page.locator(".essay-picks .chip").first().waitFor({ timeout: 10000 }).catch(() => {});
+const first = await page.locator(".essay-picks .chip").allInnerTexts();
+if (first.length !== 6 || !/Letter to Shareholders/.test(first[0])) fail(`Discover's first essays are not the six expected (${first.join(" | ")})`);
+await page.locator(".essay-picks .link").click();
+const writers = await page.locator(".essay-list h3").allInnerTexts();
 const discText = await page.locator("section.discover").innerText();
-if (!discText.includes("You and Your Research") || !discText.includes("How To Be Successful")) {
-  fail("Discover missing diverse curated essays");
-}
+if (writers.length < 20 || !discText.includes("You and Your Research") || !discText.includes("How To Be Successful")) fail(`Discover's full list is missing writers (${writers.length})`);
 console.log("3. Discover essays: PASSED");
 
 // 4. Ask panel: "Entire book" present, "The book so far" gone

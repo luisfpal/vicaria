@@ -5,6 +5,7 @@ import Graph from "graphology";
 import forceAtlas2 from "graphology-layout-forceatlas2";
 import Sigma from "sigma";
 import type { LatticeData, SemanticRelation } from "../core/ideas";
+import { placeLabels } from "./graph-labels";
 
 export interface GraphHandle {
   destroy(): void;
@@ -22,6 +23,7 @@ const noop = () => {};
 const deadHandle = (ms: number, el: HTMLElement): GraphHandle => ({ ms: { layout: ms }, destroy() { el.remove(); }, show: noop, select: noop, zoomTo: noop, zoomIn: noop, zoomOut: noop, resetView: noop, resize: noop });
 const shortLabel = (t: string, max = 32) => t.length > max ? t.slice(0, max - 1).trimEnd() + "…" : t;
 const GOLDEN = 2.399963;
+const LABEL_PX = 12; // sigma's default label size
 const hex = (h: number, s: number, l: number) => {
   const a = s * Math.min(l, 1 - l), f = (n: number) => { const k = (n + h / 30) % 12, c = l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1)); return Math.round(255 * c).toString(16).padStart(2, "0"); };
   return `#${f(0)}${f(8)}${f(4)}`;
@@ -277,13 +279,6 @@ export async function drawLatticeGraph(parent: HTMLElement, data: LatticeData, o
       if (ky > 1 || kx > 1) g.forEachNode((id, a) => g.mergeNodeAttributes(id, { x: a.x * kx, y: a.y * ky }));
     }
   }
-  // a name drawn to the right of a dot near the right edge ran off the canvas: those dots put their name on the left
-  if (g.order > 1) {
-    let lo = Infinity, hi = -Infinity; g.forEachNode((_, a) => { lo = Math.min(lo, a.x); hi = Math.max(hi, a.x); });
-    const cut = lo + (hi - lo) * 0.55;
-    if (hi > lo) g.forEachNode((id, a) => g.setNodeAttribute(id, "labelSide", a.x > cut ? "left" : "right"));
-  }
-
   if (!el.isConnected) return deadHandle(performance.now() - t0, el);
   const sigma = new Sigma(g, el, {
     styles: {
@@ -292,7 +287,8 @@ export async function drawLatticeGraph(parent: HTMLElement, data: LatticeData, o
         size: { attribute: "size" },
         label: { attribute: "label" },
         labelColor: dark ? "#e8e2d6" : "#1d1a16",
-        labelVisibility: { attribute: "forceLabel", then: "visible", else: "auto" },
+        labelSize: LABEL_PX,
+        labelVisibility: (a: Record<string, unknown>) => a.forceLabel ? "visible" : a.crowded ? "hidden" : "auto",
         labelPosition: { attribute: "labelSide", defaultValue: "right" },
       },
     },
@@ -308,6 +304,38 @@ export async function drawLatticeGraph(parent: HTMLElement, data: LatticeData, o
   });
   const layout = performance.now() - t0;
 
+  // sigma picks names by a coarse grid, so names in neighbouring cells still overlapped (two titles near the top of a
+  // phone's graph), and a name right of a dot near the edge ran off the canvas. After each camera move every shown name
+  // goes on the side of its dot where it stays inside the box and clear of the names placed before it (chosen ones, then
+  // bigger dots); a name with no room on either side waits until the reader zooms in.
+  const pen = document.createElement("canvas").getContext("2d");
+  if (pen) pen.font = `${LABEL_PX}px sans-serif`;
+  let crowded = new Set<string>();
+  const declutter = () => {
+    if (!pen || !el.isConnected) return;
+    const ids = new Set([...sigma.getNodeDisplayedLabels(), ...crowded]);
+    g.forEachNode((id, a) => { if (a.forceLabel) ids.add(id); });
+    const items = [...ids].filter(id => g.hasNode(id)).map(id => {
+      const a = g.getNodeAttributes(id), at = sigma.graphToViewport({ x: a.x as number, y: a.y as number });
+      return { id, x: at.x, y: at.y, r: sigma.scaleSize(a.size as number) + 4, w: pen.measureText(String(a.label ?? "")).width, rank: (a.forceLabel ? 1e6 : 0) + (a.size as number), forced: !!a.forceLabel };
+    });
+    const next = new Set<string>();
+    const at0 = el.getBoundingClientRect(), dots: number[][] = [];
+    g.forEachNode((_, a) => { const p = sigma.graphToViewport({ x: a.x as number, y: a.y as number }), r = sigma.scaleSize(a.size as number); if (p.x > -r && p.x < at0.width + r && p.y > -r && p.y < at0.height + r) dots.push([p.x - r, p.y - r, p.x + r, p.y + r]); });
+    const buttons = [...(el.parentElement?.querySelectorAll(".gctl") ?? [])].map(b => { const q = b.getBoundingClientRect(); return [q.left - at0.left, q.top - at0.top, q.right - at0.left, q.bottom - at0.top]; });
+    for (const [id, side] of placeLabels(items, el.clientWidth, LABEL_PX + 4, [...dots, ...buttons])) {
+      if (!side) { next.add(id); continue; }
+      if (g.getNodeAttribute(id, "labelSide") !== side) g.setNodeAttribute(id, "labelSide", side);
+    }
+    for (const id of crowded) if (!next.has(id) && g.hasNode(id)) g.setNodeAttribute(id, "crowded", false);
+    for (const id of next) if (!crowded.has(id)) g.setNodeAttribute(id, "crowded", true);
+    crowded = next;
+  };
+  let settle = 0;
+  const declutterSoon = () => { clearTimeout(settle); settle = window.setTimeout(declutter, 120); };
+  cam.on("updated", declutterSoon);
+  requestAnimationFrame(declutter);
+
   let sel: string | null = null, shown: Set<string> | null = null;
   const paint = () => {
     const neigh = sel && g.hasNode(sel) ? new Set([sel, ...g.neighbors(sel)]) : null;
@@ -320,19 +348,20 @@ export async function drawLatticeGraph(parent: HTMLElement, data: LatticeData, o
       g.setNodeAttribute(id, "forceLabel", id === sel || (!!neigh && neigh.has(id)));
     });
     sigma.refresh();
+    declutterSoon();
   };
   const stopDrag = attachNodeDrag(sigma, g, node => { sel = node; paint(); on.pick(node); });
   sigma.on("clickStage", () => { if (sel) { sel = null; paint(); on.pick(null); } });
 
   return {
     ms: { layout },
-    destroy() { stopDrag(); sigma.kill(); el.remove(); },
+    destroy() { clearTimeout(settle); stopDrag(); sigma.kill(); el.remove(); },
     show(ids) { shown = ids; paint(); },
     select(id) { sel = id; paint(); },
     zoomTo(id) { const p = sigma.getNodeDisplayData(id); if (p) sigma.getCamera().animate({ x: p.x, y: p.y, ratio: 0.3, angle: 0 }, { duration: 300 }); },
     zoomIn() { const cam = sigma.getCamera(); cam.animate({ ratio: Math.max(0.05, cam.ratio * 0.65) }, { duration: 200 }); },
     zoomOut() { const cam = sigma.getCamera(); cam.animate({ ratio: Math.min(8, cam.ratio * 1.45) }, { duration: 200 }); },
     resetView() { sigma.getCamera().animate({ x: 0.5, y: 0.5, ratio: fitRatio, angle: 0 }, { duration: 250 }); },
-    resize() { sigma.resize(); sigma.refresh(); },
+    resize() { sigma.resize(); sigma.refresh(); declutterSoon(); },
   };
 }

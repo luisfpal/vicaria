@@ -17,6 +17,13 @@ describe("Discover essay picks", () => {
       seen.add(href);
     }
   });
+  it("opens on six essays by six writers, in the list's order", async () => {
+    const { ESSAY_PICKS, firstPicks } = await import("../src/ui/discover");
+    const first = firstPicks(ESSAY_PICKS);
+    expect(first.length).toBe(6);
+    expect(new Set(first.map(p => p[2])).size).toBe(6);
+    expect(first[0]).toEqual(ESSAY_PICKS[0]);
+  });
 });
 
 // Standard Ebooks keeps in-app search and download for its Patrons Circle: the app only links to its site, where the

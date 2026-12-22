@@ -16,6 +16,9 @@ describe("v1.2.4 real-device overhaul regressions", () => {
     expect(parseCode(`vicaria://pair/${raw}`)).toEqual({ lib: p.lib, key: p.key, relays: [] });
     expect(parseCode(`tauri://localhost/#pair=${raw}`)).toEqual({ lib: p.lib, key: p.key, relays: [] });
     expect(parseCode(`http://tauri.localhost/#pair=${raw}`)).toEqual({ lib: p.lib, key: p.key, relays: [] });
+    expect(parseCode(`My Vicaria code: “${raw}”`)).toEqual({ lib: p.lib, key: p.key, relays: [] });
+    expect(parseCode(raw.slice(0, -1))).toBeNull();
+    expect(parseCode(raw + "x")).toBeNull();
     expect(parseCode("not-a-code")).toBeNull();
   });
 

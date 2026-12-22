@@ -15,9 +15,7 @@ export async function fetchVideoEpub(url: string) {
   const invoke = async <T,>(cmd: string, args: Record<string, unknown>) => (await import("@tauri-apps/api/core")).invoke<T>(cmd, args);
   const fetchText = async (u: string) => {
     if (native) return invoke<string>("native_fetch_text", { url: u });
-    const r = await fetch(u, { signal: AbortSignal.timeout(15000) });
-    if (!r.ok) throw new Error(`HTTP ${r.status}`);
-    return r.text();
+    return (await import("../core/web-fetch")).webFetchText(u);
   };
   const fetchBytes = async (u: string) => {
     try {
@@ -36,11 +34,10 @@ export async function fetchVideoEpub(url: string) {
 
 // A video saved without its words, fetched again: when the transcript comes, the new copy takes the old one's place
 // (the old one goes to the trash, where it can be restored). The new id, or null when YouTube still holds it back.
-export async function replaceWithTranscript(url: string, oldId: string): Promise<string | null> {
+export async function replaceWithTranscript(url: string): Promise<string | null> {
   const r = await fetchVideoEpub(url);
   if (r.watchOnly) { toast(t("video.stillNoTranscript"), { ms: 8000 }); return null; }
   const fresh = await books.call("importFile", [new Uint8Array(r.bytes).buffer as ArrayBuffer, r.filename]);
-  await books.call("trash", [oldId]);
   setLibrary(await listBooks()); void persist();
   toast(t("video.transcriptAdded"));
   return fresh.id;
@@ -49,7 +46,7 @@ export async function replaceWithTranscript(url: string, oldId: string): Promise
 // "Get the transcript" on a video saved without one: the new copy opens in place of the old
 export async function retryTranscript(url: string, oldId: string): Promise<void> {
   try {
-    const fresh = await replaceWithTranscript(url, oldId);
+    const fresh = await replaceWithTranscript(url);
     if (fresh) go(`/book/${fresh}`, true);
   } catch (e) {
     const { articleProblem } = await import("./article-problem");

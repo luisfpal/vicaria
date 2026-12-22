@@ -80,12 +80,12 @@ export async function nativeNetwork(ctx, hosts) {
   });
 }
 
-// ---- local models: the model downloads are served from VIC_MODELS (folders piper/ and whisper/, same file names as
+// ---- local models: the model downloads are served from VIC_MODELS (folders supertonic3/ and whisper/, same file names as
 // the download), so a run neither waits for nor depends on Hugging Face.
 export async function localModels(ctx, dir = process.env.VIC_MODELS) {
   if (!dir) return false;
-  await ctx.route(/huggingface\.co\/(onnx-community\/whisper-base|rhasspy\/piper-voices)\/resolve\//, r => {
-    const url = r.request().url(), f = url.split("/").pop(), sub = url.includes("whisper") ? "whisper" : "piper";
+  await ctx.route(/huggingface\.co\/(onnx-community\/whisper-base|askurios8\/supertonic-3-int8)\/resolve\//, r => {
+    const url = r.request().url(), f = url.split("/").pop(), sub = url.includes("whisper") ? "whisper" : "supertonic3";
     const rel = url.includes("whisper") ? url.split(/\/resolve\/[0-9a-f]+\//)[1] : f;
     const p = join(dir, sub, rel);
     return existsSync(p) ? r.fulfill({ body: readFileSync(p), headers: { "access-control-allow-origin": "*", "content-type": "application/octet-stream" } }) : r.continue();

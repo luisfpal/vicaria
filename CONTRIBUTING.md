@@ -14,9 +14,9 @@ performance budgets. A bug fix comes with the test that would have caught it.
 
 ## Contributor License Agreement
 
-Code contributions need a signed Contributor License Agreement before they can be merged. The agreement lets the
-project keep a single copyright holder, so it can be relicensed or offered under additional terms later; you keep the
-right to use your own contribution however you like. Open an issue saying what you'd like to change and we'll send
+Code contributions need a signed Contributor License Agreement before they can be merged. Vicaria is free for
+noncommercial use and licensed to companies for a fee ([LICENSING.md](LICENSING.md)), so the project keeps a single
+copyright holder; you keep the right to use your own contribution however you like. Open an issue saying what you'd like to change and we'll send
 the agreement.
 
 By opening a pull request you confirm the work is yours to contribute.

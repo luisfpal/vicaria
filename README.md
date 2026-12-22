@@ -15,7 +15,7 @@
   <a href="https://github.com/luisfpal/vicaria/releases/latest/download/Vicaria-Windows.exe"><img src="docs/media/icons/windows.svg" width="14" height="14" alt="">&nbsp;Windows</a> ·
   <a href="https://github.com/luisfpal/vicaria/releases/latest/download/Vicaria-Android.apk"><img src="docs/media/icons/android.svg" width="14" height="14" alt="">&nbsp;Android</a> ·
   <img src="docs/media/icons/linux.svg" width="14" height="14" alt="">&nbsp;Linux (<a href="https://github.com/luisfpal/vicaria/releases/latest/download/Vicaria-Linux.deb">.deb</a> · <a href="https://github.com/luisfpal/vicaria/releases/latest/download/Vicaria-Linux.rpm">.rpm</a> · <a href="https://github.com/luisfpal/vicaria/releases/latest/download/Vicaria-Linux.AppImage">AppImage</a>) ·
-  <a href="https://github.com/luisfpal/vicaria/releases/latest/download/Vicaria-iOS.ipa"><img src="docs/media/icons/ios.svg" width="14" height="14" alt="">&nbsp;iOS (experimental)</a>
+  <a href="https://luisfpal.github.io/vicaria/"><img src="docs/media/icons/ios.svg" width="14" height="14" alt="">&nbsp;iPad and iPhone</a>
 </p>
 
 <p align="center">
@@ -81,14 +81,14 @@ New to Vicaria? First launch includes *How to Do Great Work*, *Meditations*, and
 read or listen right away.
 
 <details>
-<summary><b>Install notes</b> (Homebrew, macOS, Windows, Android, iOS)</summary>
+<summary><b>Install notes</b> (Mac, Windows, Android, Linux, iPad and iPhone)</summary>
 <br>
 
 - **Mac:** `brew install --cask luisfpal/tap/vicaria` opens normally. With the `.dmg`, macOS blocks the unsigned first launch: open **System Settings** > **Privacy & Security** > **Open Anyway** once. Updates install inside the app.
 - **Windows:** SmartScreen may warn once on the unsigned installer. Updates install inside the app.
 - **Android:** Allow installing from your browser once; later updates install from inside Vicaria.
 - **Linux:** `.AppImage` updates inside the app; `.deb` and `.rpm` update by installing the new package.
-- **iOS:** The unsigned `.ipa` can be sideloaded with SideStore or AltStore (experimental).
+- **iPad and iPhone:** open [luisfpal.github.io/vicaria](https://luisfpal.github.io/vicaria/) in Safari, tap **Share**, then **Add to Home Screen**. No account, nothing expires, and it updates itself. [What it can and cannot do, and the full app](docs/install-ios.md).
 
 </details>
 
@@ -131,5 +131,5 @@ npx tauri android build --apk --target aarch64
   <a href="SECURITY.md">Security</a> ·
   <a href="CHANGELOG.md">Changelog</a>
   <br>
-  <sub><a href="LICENSE">AGPL-3.0-or-later</a> · © 2026 Luis Palacios · <a href="TRADEMARK.md">Trademark</a></sub>
+  <sub><a href="LICENSING.md">Free for personal and noncommercial use</a> · <a href="LICENSING.md#commercial-license">Commercial license</a> · © 2026 Luis Palacios · <a href="TRADEMARK.md">Trademark</a></sub>
 </p>

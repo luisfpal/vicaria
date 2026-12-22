@@ -76,7 +76,7 @@ for (const count of [5, 25, 50, 100]) {
     if (count === 100) {
       await page.screenshot({ path: `${SHOTS}/graph-fs-${count}-${vp.name}.png` });
     }
-    await page.locator(".graph-fs-bar .iconbtn").click();
+    await page.locator(".graph-fs-bar button").click();
 
     results.push({
       books: count,

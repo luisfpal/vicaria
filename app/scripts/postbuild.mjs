@@ -24,9 +24,9 @@ const lazyOnly = (() => {
 // PDF.js (the reader's copy, the books worker's copy and its own worker) is fetched the first time a PDF is added
 // or opened. Worker chunks are not in the manifest, so these go by name.
 const pdfOnly = f => /^assets\/pdf(view|\.worker[^/]*)?-[^/]+$/.test(f);
-// The neural voice's runtime (ONNX Runtime's WebAssembly, espeak-ng's glue, the voice worker) is fetched once the
+// The neural voice's runtime (ONNX Runtime's WebAssembly, the voice worker) is fetched once the
 // voice has downloaded, when the page warms it up, so it is cached before the reader goes offline.
-const voiceOnly = f => /^assets\/(voice\.worker|embed\.worker|whisper\.worker|ort-wasm[^/]*|piper-phonemize)-[^/]+$/.test(f);
+const voiceOnly = f => /^assets\/(voice\.worker|embed\.worker|whisper\.worker|ort-wasm[^/]*)-[^/]+$/.test(f);
 // A page opened on a book: the reader's files (a chunk of their own, so the library's first script stays small) start
 // downloading with the first script instead of after it runs.
 (() => {

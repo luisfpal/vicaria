@@ -11,7 +11,7 @@ import { OnDevice } from "./ondevice";
 import { WiserSettings } from "./wiser-settings";
 import { ROUTES, LOCAL_ROUTES, getKey, setKey, hasKey, setModel, setActive, routeById, activeRoute, listModelInfo, listLocalModels, cachedModels, saveModels, modelsFresh, pickModel, pickPlanModel, stream, AiError, detectRouteFromKey, detectLocalTools, getLocalEnabled, setLocalEnabled, type Route, type DetectedLocalTool, type ModelInfo } from "../ai/providers";
 import { CHATGPT } from "../ai/providers";
-import { chatgptAvailable, chatgptStatus, chatgptModels, signInChatGPT, signOutChatGPT, cancelSignIn, type ChatGPTStatus } from "../ai/chatgpt";
+import { USAGE_URL, chatgptAvailable, chatgptStatus, chatgptModels, signInChatGPT, signOutChatGPT, cancelSignIn, type ChatGPTStatus } from "../ai/chatgpt";
 import { startConnect as orStart, nativeConnect as orNativeConnect, cancelNativeConnect as orNativeCancel, openExternal, pendingCode as orPending, finishConnect as orFinish } from "../ai/openrouter";
 import { isNative } from "./nativeupdate";
 import { Link } from "./app";
@@ -255,9 +255,11 @@ function ModelMenu({ id, field, models, list, retry, again }: { id: string; fiel
 
 // Sign in with ChatGPT (ai/chatgpt.ts): the reader's ChatGPT plan, no key, in the desktop and Android apps. The sign-in
 // happens in the system browser; this waits for the reader to come back.
+const WELCOMED = "vic:chatgpt:welcomed";
 function ChatGPTPlan({ again }: { again: () => void }) {
   const [st, setSt] = useState<ChatGPTStatus | null>(null);
   const [waiting, setWaiting] = useState(false);
+  const [welcome, setWelcome] = useState(false); // once, after the first sign-in (OpenAI's rule for plan use)
   const [msg, setMsg] = useState("");
   const [models, setModels] = useState<ModelInfo[]>(() => cachedModels(CHATGPT.id));
   const [list, setList] = useState<ListState>("ok");
@@ -279,7 +281,7 @@ function ChatGPTPlan({ again }: { again: () => void }) {
         ? <><span class="muted small" role="status">{t("settings.chatgptWaiting")}</span><button type="button" class="link" onClick={() => { void cancelSignIn(); setWaiting(false); }}>{t("settings.cancelSignIn")}</button></>
         : <button type="button" class="btn" onClick={async () => {
             setWaiting(true); setMsg("");
-            try { const s2 = await signInChatGPT(); setSt(s2); setActive(CHATGPT.id); void learn(); }
+            try { const s2 = await signInChatGPT(); setSt(s2); setActive(CHATGPT.id); void learn(); if (!localStorage.getItem(WELCOMED)) setWelcome(true); }
             catch (e) { const err = e as AiError; if (err.kind !== "cancelled") setMsg(err.message); }
             finally { setWaiting(false); again(); }
           }}>{t("settings.chatgptSignIn")}</button>}
@@ -295,6 +297,13 @@ function ChatGPTPlan({ again }: { again: () => void }) {
       </div>
       {on && <div class="row"><ModelMenu id={CHATGPT.id} field="gptmodel" models={models} list={list} retry={() => void learn()} again={again} /></div>}
       {on && <p class="muted small">{t("settings.chatgptNote")}</p>}
+      {welcome && (
+        <div class="notice" role="dialog" aria-labelledby="gpt-welcome">
+          <b id="gpt-welcome">{t("settings.chatgptWelcomeTitle")}</b>
+          <p class="small">{t("settings.chatgptWelcome")} <a href={USAGE_URL} target="_blank" rel="noopener noreferrer">{t("chat.manageUsage")}</a></p>
+          <button type="button" class="btn" onClick={() => { localStorage.setItem(WELCOMED, "1"); setWelcome(false); }}>{t("settings.gotIt")}</button>
+        </div>
+      )}
     </>
   );
 }

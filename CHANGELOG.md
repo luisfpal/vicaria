@@ -2,6 +2,41 @@
 
 Notable changes for readers and contributors. Newest first. Versions follow `app/package.json`.
 
+## 1.3.0 (2026-12-22)
+
+- **Podcasts you can ask.** Share a Spotify or Apple Podcasts episode to Vicaria and it plays the show's own audio
+  file in the reader, with speed, skips, resume and the screen off. The transcript comes from the publisher when
+  the feed has one; otherwise the Android and desktop apps write it on the device, with no key and no account, in
+  25 languages (NVIDIA's Parakeet, a 660 MB download once; a long episode takes minutes, not hours). Ad reads are left out of the text, and an AI you have connected also catches the ones that never say
+  "sponsor" and spells the names the recognizer only heard. Tap a time to hear that moment; Ask's answers cite
+  times too and read through misheard words. Spotify's short share links work as well.
+- **One copy of everything.** Saving a link that is already in your library keeps a single copy: the fresh one
+  takes over the old one's highlights, notes, chats and settings. Duplicates saved before merge on their own.
+- **Fewer plugs.** Show notes and video descriptions leave out "my new book", "grab it here" and discount codes.
+- **Install on iPad and iPhone in a minute.** Open luisfpal.github.io/vicaria in Safari and add it to the Home
+  Screen: no account, nothing to renew, and it updates itself. The full app is still there through AltStore, now
+  with Vicaria's own icon instead of the default one.
+- **The Home Screen app saves links from any site,** including the ones that block web pages. A podcast, or a video
+  whose transcript YouTube keeps from web pages, is saved for it by Vicaria on a paired phone or computer and
+  arrives a moment later. Pairing codes paste cleanly even with quotes or a message around them, and the iPhone no
+  longer zooms into the code field.
+- **iPad and iPhone open links and sign in.** Open original, Get a key and Continue with ChatGPT did nothing on iOS;
+  links now open in Safari and the ChatGPT sign-in opens in a Safari sheet over the app. A
+  [step-by-step guide](docs/install-ios.md) shows how to install Vicaria with AltStore.
+- **Sign in with ChatGPT follows OpenAI's rules:** the button reads Continue with ChatGPT, and Ask shows when it
+  uses your plan, with a link to manage its usage.
+- **Discover's essays are for everyone.** Programming and machine learning pieces gave way to Bezos's letters,
+  Munger's talks, Eric Jorgenson, Morgan Housel, Jason Roberts on luck and others with a record behind them.
+- **Graph names never overlap.** Each name in the Ideas graph takes the free side of its dot, or waits for zoom.
+- **Gemini keys made after Google retired 2.5 Flash work again** for Ask and video transcripts.
+- **The Studio voice reads in the browser too,** in 31 languages, with the same eight voices as the desktop and
+  Android apps. It takes over from the device voice at the next sentence, so the switch has no pause.
+- **A dropped download says so.** After a lost connection the bar showed nothing while the voice kept downloading;
+  it now shows the progress, or the retry with a button.
+- **New license.** From this version Vicaria is source-available under the PolyForm Noncommercial License 1.0.0:
+  free for personal use, study and noncommercial organizations, with a commercial license for companies
+  ([LICENSING.md](LICENSING.md)). Versions up to 1.2.0 keep the AGPL.
+
 ## 1.2.0 (2026-12-21)
 
 - **Every YouTube video plays inside Vicaria.** A video whose owner turned off embedding opens as YouTube's own

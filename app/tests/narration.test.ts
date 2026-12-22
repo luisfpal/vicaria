@@ -40,7 +40,7 @@ vi.mock("../src/models/client", () => ({ progressOf: () => undefined, startModel
 vi.mock("../src/models/native-tts", () => ({
   isNativeTts: () => false, initNativeTts: async () => {}, nativeTtsProgress: () => ({ status: "none" }), onNativeTts: () => () => {},
   startNativeTts: async () => {}, warmNativeTts: async () => {}, speakNativeTts: async () => ({ pcm: new Float32Array(), sampleRate: 1 }),
-  getStudioVoice: () => "x", setStudioVoice: () => {}, isStudioWanted: () => false,
+  getStudioVoice: () => "x", setStudioVoice: () => {},
 }));
 vi.mock("../src/ui/state", () => ({ toast: () => {} }));
 

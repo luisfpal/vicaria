@@ -947,6 +947,18 @@ details.keys[open] > summary { margin-bottom: 8px; }
   .reader.panel-open .yt-dock:not(.cinema), .reader.panel-open .yt-collapsed, .reader.panel-open .yt-zen-card { max-width: min(var(--measure), calc(100vw - 412px)); }
   .reader.panel-open:has(.panel > .ask) .yt-dock:not(.cinema), .reader.panel-open:has(.panel > .ask) .yt-collapsed, .reader.panel-open:has(.panel > .ask) .yt-zen-card { max-width: min(var(--measure), calc(100vw - 492px)); }
 }
+/* a podcast episode's bar: held under the header while the transcript scrolls; on a phone the position gets its own row */
+.pod-bar { position: sticky; top: calc(51px + var(--sat)); z-index: 19; display: flex; align-items: center; gap: 4px; max-width: min(var(--measure), calc(100vw - 16px)); margin: 10px auto 6px; padding: 7px 10px 7px 7px; border: 1px solid var(--line); border-radius: 16px; background: var(--paper); box-shadow: 0 8px 24px rgba(0, 0, 0, .08); font: 13px var(--sans); }
+.pod-play { flex: 0 0 auto; width: 38px; height: 38px; border-radius: 50%; border: 0; display: grid; place-items: center; background: var(--accent); color: var(--paper); cursor: pointer; }
+.pod-skip, .pod-rate { flex: 0 0 auto; min-width: 36px; min-height: 36px; border: 0; border-radius: 10px; background: none; color: inherit; font: 600 12px var(--sans); font-variant-numeric: tabular-nums; cursor: pointer; opacity: .78; }
+.pod-skip:hover, .pod-rate:hover { opacity: 1; background: var(--line); }
+.pod-seek { flex: 1 1 90px; min-width: 60px; margin: 0 6px; accent-color: var(--accent); }
+.pod-time { flex: 0 0 auto; font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; opacity: .7; }
+@media (max-width: 560px) { .pod-bar { flex-wrap: wrap; row-gap: 2px; } .pod-seek { order: 10; flex-basis: 100%; margin: 2px 4px 0; } .pod-time { margin-left: auto; } }
+.pod-status { max-width: min(var(--measure), calc(100vw - 16px)); margin: 6px auto 0; padding: 0 8px; box-sizing: border-box; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; font: 14px var(--sans); }
+.pod-status p { margin: 0; flex: 1 1 14em; opacity: .8; }
+.pod-status progress { flex: 1 1 100%; height: 3px; accent-color: var(--accent); }
+.reader.is-video .prose p.pod-now { box-shadow: -3px 0 0 var(--accent); }
 .reader.is-video .prose [data-yt-ts] { position: relative; padding-top: 22px; }
 .reader.is-video .prose [data-yt-ts]::before { content: "▶ " attr(data-yt-ts); position: absolute; top: 0; left: 0; font: 600 11px var(--sans); font-variant-numeric: tabular-nums; color: var(--accent); opacity: .82; cursor: pointer; letter-spacing: .02em; }
 .reader.is-video .prose [data-yt-ts]:hover::before { opacity: 1; text-decoration: underline; }
@@ -1051,3 +1063,10 @@ html.hasbg .clip-composer, html.hasbg .clip-card, html.hasbg .clip-progress { ba
    it and you still see where you are. Solid for anyone who asked the system for less transparency. */
 .listenbar, .popover { background: color-mix(in srgb, var(--surface, var(--paper)) 80%, transparent); backdrop-filter: blur(16px) saturate(1.4); }
 @media (prefers-reduced-transparency: reduce) { .listenbar, .popover, html.hasbg .bar { background: var(--surface, var(--paper)); backdrop-filter: none; } }
+.notice { border: 1px solid var(--line, #ddd); border-radius: 10px; padding: 12px 14px; margin: 8px 0; display: grid; gap: 6px; justify-items: start; }
+.web-install { max-width: 26rem; margin: 0 auto; padding: 4rem 1.5rem; text-align: center; }
+.web-install img { border-radius: 16px; }
+.web-install h1 { font-family: var(--serif); margin: 1rem 0; }
+.web-install ol { text-align: left; line-height: 1.6; padding-left: 1.4rem; display: grid; gap: .6rem; }
+/* iOS zooms the whole page into any field set below 16 px and leaves it zoomed, pushing buttons off the screen */
+@media (pointer: coarse) { input, select, textarea { font-size: max(16px, 1em); } }

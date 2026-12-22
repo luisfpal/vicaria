@@ -7,7 +7,7 @@
     <name>Luis Palacios</name>
   </developer>
   <metadata_license>CC0-1.0</metadata_license>
-  <project_license>AGPL-3.0-or-later</project_license>
+  <project_license>PolyForm-Noncommercial-1.0.0</project_license>
   <description>
     <p>Vicaria is a fast, local-first EPUB, PDF, and web-article reader with highlights, notes, spaced-repetition daily review, semantic diagrams, on-device studio neural voices, multilingual dictation, and encrypted peer-to-peer sync.</p>
     <p>Books, highlights, notes, and API keys stay on your device. No account, no ads, and no server required.</p>

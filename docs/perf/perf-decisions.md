@@ -87,6 +87,11 @@ Spanish. A Whisper round trip (below) recognizes what these voices say with a 1.
 The system voice still speaks first: listening starts at once with the best installed voice, and the neural voice
 takes over at the next sentence once it has downloaded.
 
+Superseded on 2026-12-21: the browser reads with the Studio voice (Supertonic 3), the same model as the desktop and
+Android apps. It reads characters, so it needs no phonemizer and no GPL code, and one 107 MB download speaks 31
+languages. In the browser on an M5 Pro it takes 0.19 of real time at 8 steps with threads, 0.12 at 5, and 0.64 and
+0.43 without threads (a page's first visit, before the service worker isolates it).
+
 ### Speech to text: the browser's own recognizer, Whisper base only where there is none
 
 Chrome 139 and later can recognize speech on the device, and Safari does for its languages; Vicaria uses those

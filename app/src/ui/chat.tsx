@@ -5,6 +5,7 @@ import "../core/i18n-more";
 import { kindOf } from "../core/kinds";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { activeRoute, AiError, type Part } from "../ai/providers";
+import { USAGE_URL } from "../ai/chatgpt";
 import { prepare, askBook, distillLesson, extractFollowUps, tldrPrompt, chatKey, loadChat, saveChat, clearChat, type Turn, type BookInfo, type DistilledLesson, type Way } from "../ai/ask";
 import { renderAnswer, hasMath, hasMermaid, citeLabel, type KatexLike } from "../ai/render";
 import type { Scope } from "../ai/retrieve";
@@ -745,6 +746,7 @@ export function AskPanel(p: AskProps) {
               )}
               {turn.error && <p class={turn.errorKind === "cancelled" ? "muted small" : "err"}>{turn.error}{" "}
                 {turn.errorKind === "key" ? <button class="link" onClick={() => go("/settings#ai")}>{t("chat.openSettings")}</button>
+                  : turn.errorKind === "quota" && r.route.kind === "chatgpt" ? <a href={USAGE_URL} target="_blank" rel="noopener noreferrer">{t("chat.manageUsage")}</a>
                   : i === turns.length - 1 && <button class="link" onClick={() => { const u = turns[i - 1]; setTurns(turns.slice(0, i - 1)); send(u.text); }}>{turn.errorKind === "cancelled" ? t("chat.askAgain") : t("chat.tryAgain")}</button>}</p>}
               {turn.sent?.length ? <details class="sent"><summary>{t("chat.whatWasSent", { n: turn.sent.length })}</summary><ul>{turn.sent.map(id => <li key={id}><button class="link" onClick={() => cite(id)}>{label(id)}</button></li>)}</ul></details> : null}
             </div>;
@@ -851,6 +853,7 @@ export function AskPanel(p: AskProps) {
           <span class="grow" />
           {live ? <button type="button" class="btn ghost" onClick={() => stop.current?.abort()}>{t("chat.stop")}</button> : <button class="btn" disabled={!q.trim()}>{t("chat.ask")}</button>}
         </div>
+        {r.route.kind === "chatgpt" && <p class="muted small">{t("chat.usingPlan")} · <a href={USAGE_URL} target="_blank" rel="noopener noreferrer">{t("chat.manageUsage")}</a></p>}
       </form>
       {talking && VoiceModal && (
         <VoiceModal

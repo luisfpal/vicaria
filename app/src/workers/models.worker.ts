@@ -3,7 +3,7 @@
 // the download resumes from the last byte written.
 import { serve } from "./rpc";
 import { Downloads, nameOf } from "../models/downloads";
-import { opfsStore } from "../models/opfs";
+import { opfsStore, sweep } from "../models/opfs";
 import { CATALOG, modelById } from "../models/catalog";
 
 const ch = new BroadcastChannel("vicaria-models");
@@ -12,12 +12,17 @@ const lock = <T>(id: string, f: () => Promise<T>): Promise<T> => navigator.locks
 const dl = new Downloads(opfsStore, (url, init) => fetch(url, init), p => ch.postMessage(p), undefined, lock);
 const need = (id: string) => { const m = modelById(id); if (!m) throw new Error(`No model ${id}`); return m; };
 
+let swept: Promise<void> | null = null;
 serve({
-  async check(ids: string[]) { return Promise.all(ids.map(id => dl.check(need(id)))); },
+  async check(ids: string[]) {
+    swept ??= sweep(new Set(CATALOG.flatMap(m => m.files.map(f => nameOf(f.url))))).catch(() => {});
+    await swept;
+    return Promise.all(ids.map(id => dl.check(need(id))));
+  },
   start(id: string) { dl.start(need(id)); },
   pause(id: string) { dl.pause(id); },
   pauseAll() { dl.pauseAll(); },
-  // a file shared with another downloaded model (the voices share espeak-ng) stays
+  // a file shared with another downloaded model stays
   async remove(id: string) {
     const m = need(id), keep = new Set<string>();
     for (const o of CATALOG) if (o.id !== id && (await dl.check(o)).status === "done") for (const f of o.files) keep.add(nameOf(f.url));

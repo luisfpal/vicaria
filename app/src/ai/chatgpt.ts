@@ -11,6 +11,8 @@ export interface ChatGPTStatus { signedIn: boolean; name?: string | null; email?
 
 // the sign-in needs a loopback address the system browser returns to: the desktop and Android apps have one, a web page does not
 export const chatgptAvailable = () => native();
+// where OpenAI asks apps to send people to see and manage their plan's usage
+export const USAGE_URL = "https://chatgpt.com/settings/usage";
 // remembered so the active route is known at once, without asking the native side on every question
 const ON = "vic:ai:chatgpt";
 export const chatgptOn = () => { try { return localStorage.getItem(ON) === "1"; } catch { return false; } };
@@ -51,7 +53,7 @@ export function toAiError(e: unknown): AiError {
   if (e instanceof AiError) return e;
   const s = String((e as Error)?.message ?? e);
   const [, code = "", ...rest] = s.split(":"), detail = rest.join(":");
-  if (code === "limit") return new AiError("Your ChatGPT plan has reached its limit for now. It resets on its own; ChatGPT's Settings, Usage, says when.", "quota", 429);
+  if (code === "limit") return new AiError("Your ChatGPT plan has reached its limit for now. It resets on its own; your ChatGPT usage settings say when.", "quota", 429);
   if (code === "signin") { remember(false); return new AiError("ChatGPT needs you to sign in again (Settings, Ask about what you read).", "key", 401); }
   if (code === "eligible") return new AiError("This ChatGPT account's plan cannot be used in other apps. Plus, Pro, Go and Business plans can.", "key", 403);
   if (code === "noplan") return new AiError("You signed in, but did not allow Vicaria to use your ChatGPT plan. Sign in again and allow it.", "key", 403);

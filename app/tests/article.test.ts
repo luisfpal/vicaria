@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { youtubeXmlToArticle, extractArticle, articleFromText, buildArticleEpub, cleanTrackingUrl, formatPodcastShowNotes, parseTranscriptToHtml, fetchArticleEpub, xStatusFromUrl, xArticleBlocksToHtml } from "../src/core/article";
+import { youtubeXmlToArticle, extractArticle, articleFromText, buildArticleEpub, cleanTrackingUrl, fetchArticleEpub, xStatusFromUrl, xArticleBlocksToHtml } from "../src/core/article";
 import { parseEpubSync } from "../src/core/epub";
 
 describe("Substack and web article offline EPUB importer", () => {
@@ -65,44 +65,65 @@ Moving fast without quality creates rework. Moving slowly in the name of perfect
     expect(parsed.doc.stats.words).toBeGreaterThan(20);
   });
 
-  it("strips tracking params, cleans Spotify podcast show notes, parses speaker transcripts, and preserves content kind", async () => {
+  it("saves a Spotify episode as its feed's audio, notes and timed transcript, and keeps the content kind", async () => {
     expect(cleanTrackingUrl("https://open.spotify.com/episode/2NQjkLQl?si=abc&utm_source=native-share-menu&sci=xyz"))
       .toBe("https://open.spotify.com/episode/2NQjkLQl");
-
-    const rawNotes = `Shopify CEO Tobi Lutke joins Shane Parrish to discuss AI agents and judgment.
------ Chapters: () Introduction () The Case for Skeuomorphism () River Internal AI
------ Thank you to the sponsors for this episode: +Applovin +LMNT
-More episodes like this: HomeSearchYour Library`;
-    const { summaryHtml, chaptersHtml } = formatPodcastShowNotes(rawNotes);
-    expect(summaryHtml).toContain("Tobi Lutke joins Shane Parrish");
-    expect(summaryHtml).not.toMatch(/Applovin|LMNT|More episodes like this|HomeSearch/i);
-    expect(chaptersHtml).toContain("The Case for Skeuomorphism");
-    expect(chaptersHtml).toContain("River Internal AI");
-
-    const vtt = `WEBVTT\n\n00:00:01.000 --> 00:00:04.000\nShane Parrish: Welcome to the show.\n\n00:00:04.500 --> 00:00:08.000\nTobi Lutke: Great to be here talking about taste and judgment.`;
-    const trHtml = parseTranscriptToHtml(vtt);
-    expect(trHtml).toContain("<strong>Shane Parrish:</strong> Welcome to the show.");
-    expect(trHtml).toContain("<strong>Tobi Lutke:</strong> Great to be here");
-
+    const page = `<html><head><meta property="og:title" content="Tobi Lutke: The Skills AI Makes More Valuable"/><meta property="og:description" content="The Knowledge Project · Episode"/>
+      <meta name="description" content="Listen to this episode from The Knowledge Project on Spotify. Tobi Lutke joins Shane Parrish."/><meta name="music:duration" content="3600"/></head></html>`;
+    const feed = `<rss><channel><title>The Knowledge Project</title><item><title>Tobi Lutke: The Skills AI Makes More Valuable</title>
+      <enclosure url="https://cdn.example.com/tobi.mp3" type="audio/mpeg"/><itunes:duration>1:00:05</itunes:duration>
+      <description><![CDATA[<p>Shopify CEO Tobi Lutke joins Shane Parrish to discuss AI agents and judgment.</p><p>Sponsors: Applovin, LMNT</p><p>(00:00) Introduction<br>(00:05) The Case for Skeuomorphism</p>]]></description>
+      <podcast:transcript url="https://cdn.example.com/tobi.vtt" type="text/vtt"/></item></channel></rss>`;
+    const vtt = `WEBVTT\n\n00:00:01.000 --> 00:00:04.000\n<v Shane Parrish>Welcome to the show.\n\n00:00:06.500 --> 00:00:08.000\n<v Tobi Lutke>Great to be here talking about taste and judgment.`;
     const res = await fetchArticleEpub(
       "https://open.spotify.com/episode/2NQjkLQl?si=abc&utm_source=native-share-menu",
       async (u) => {
-        if (u.includes("oembed")) return JSON.stringify({ title: "Tobi Lutke: The Skills AI Makes More Valuable" });
-        if (u.includes("open.spotify.com/episode/")) {
-          return `<html><head><meta property="og:title" content="Tobi Lutke: The Skills AI Makes More Valuable"/><meta property="og:description" content="Listen to this episode from The Knowledge Project on Spotify. ${rawNotes.replace(/"/g, "'")}"/></head><body></body></html>`;
-        }
-        if (u.includes("itunes.apple.com")) return JSON.stringify({ results: [] });
-        return "";
+        if (u.startsWith("https://open.spotify.com/episode/")) return page;
+        if (u.includes("itunes.apple.com/search")) return JSON.stringify({ results: [{ collectionName: "The Knowledge Project", feedUrl: "https://feeds.example.com/kp" }] });
+        if (u === "https://feeds.example.com/kp") return feed;
+        if (u === "https://cdn.example.com/tobi.vtt") return vtt;
+        throw new Error("unexpected " + u);
       },
       { allowMedia: true },
     );
     expect(res.sourceKind).toBe("podcast");
+    expect(res.needsTranscript).toBe(false);
     const parsed = parseEpubSync(res.bytes, "9988776655443322", Date.now());
     expect(parsed.doc.meta.kind).toBe("podcast");
     expect(parsed.doc.meta.author).toBe("The Knowledge Project");
     expect(parsed.doc.meta.sourceUrl).toBe("https://open.spotify.com/episode/2NQjkLQl");
-    expect(parsed.doc.sections[0].html).toContain("Spotify · Open original");
-    expect(parsed.doc.sections[0].html).not.toContain("utm_source");
+    expect(parsed.doc.meta.audioUrl).toBe("https://cdn.example.com/tobi.mp3");
+    expect(parsed.doc.meta.audioSec).toBe(3605);
+    const html = parsed.doc.sections[0].html;
+    expect(html).toContain("Spotify · Open original</a>"); // no "↗": iOS draws it as a blue emoji
+    expect(html).not.toContain("utm_source");
+    expect(html).toContain("Tobi Lutke joins Shane Parrish");
+    expect(html).not.toMatch(/Applovin|LMNT/);
+    expect(html).toMatch(/id="[^"]*yt-5"[^>]*>The Case for Skeuomorphism/);
+    expect(html).toMatch(/id="[^"]*yt-1"[^>]*><b>Shane Parrish:<\/b> Welcome to the show\./);
+    expect(html).toMatch(/<b>Tobi Lutke:<\/b> Great to be here/);
+  });
+
+  it("saves an episode with no transcript as its notes and chapters, and says one is needed", async () => {
+    const res = await fetchArticleEpub("https://podcasts.apple.com/us/podcast/founders/id1141877104?i=1000713212121", async (u) => {
+      if (u.includes("itunes.apple.com/lookup")) return JSON.stringify({ results: [
+        { wrapperType: "track", kind: "podcast", collectionName: "Founders", feedUrl: "https://feeds.example.com/founders" },
+        { wrapperType: "podcastEpisode", trackId: 1000713212121, trackName: "#342 The Lessons of History", episodeUrl: "https://traffic.example.com/342.mp3", trackTimeMillis: 3195600 },
+      ] });
+      if (u === "https://feeds.example.com/founders") return `<rss><channel><item><title>#342 The Lessons of History</title><enclosure url="https://traffic.example.com/342.mp3?updated=1"/><description>What I learned from reading The Lessons of History.&lt;br&gt;(1:00) A biography of the human species&lt;br&gt;(4:00) Ruthlessly prioritize</description></item></channel></rss>`;
+      throw new Error("unexpected " + u);
+    }, { allowMedia: true });
+    expect(res.needsTranscript).toBe(true);
+    const parsed = parseEpubSync(res.bytes, "9988776655443323", Date.now());
+    expect(parsed.doc.meta.audioUrl).toBe("https://traffic.example.com/342.mp3?updated=1");
+    expect(parsed.doc.sections[0].html).toMatch(/id="[^"]*yt-240"[^>]*>Ruthlessly prioritize/);
+    expect(parsed.doc.sections[0].html).toContain("Apple Podcasts · Open original");
+  });
+
+  it("names the problem when no feed holds the episode", async () => {
+    const page = `<meta property="og:title" content="A"/><meta property="og:description" content="Gone Show · Episode"/>`;
+    await expect(fetchArticleEpub("https://open.spotify.com/episode/zzz", async u => u.includes("search") ? JSON.stringify({ results: [] }) : page, { allowMedia: true }))
+      .rejects.toMatchObject({ problem: "noEpisode" });
   });
 
   it("refuses a podcast link, and a video link where YouTube's player cannot be asked (the web version)", async () => {
@@ -248,7 +269,8 @@ import { articleProblem } from "../src/ui/article-problem";
 import { ArticleError } from "../src/core/article";
 describe("a link that cannot be saved", () => {
   it("is explained in the reader's language, never as a code or in English by default", () => {
-    expect(articleProblem(new ArticleError("media"))).toMatch(/^Podcast links are not saved yet/);
+    expect(articleProblem(new ArticleError("media"))).toMatch(/^Podcast links are saved in the desktop and Android apps/);
+    expect(articleProblem(new ArticleError("noEpisode"))).toMatch(/public feed/);
     expect(articleProblem(new ArticleError("video"))).toMatch(/desktop and Android apps/);
     expect(articleProblem(new Error(""))).toBe("The link could not be saved.");
   });

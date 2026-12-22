@@ -3,24 +3,36 @@
 import type { Model } from "./downloads";
 
 const HF = "https://huggingface.co";
-const PIPER = `${HF}/rhasspy/piper-voices/resolve/e9c8a39444359388adaa94255becb37a5a2b8e51`;
-const ESPEAK = "https://cdn.jsdelivr.net/npm/@diffusionstudio/piper-wasm@1.0.0/build";
+// the Studio voice: Supertonic 3 (int8), the same revision and files as the desktop and Android apps (tts.rs)
+const STUDIO = `${HF}/askurios8/supertonic-3-int8/resolve/95618f5d61cef4923c3b802a332fd603723718f7`;
 const WHISPER = `${HF}/onnx-community/whisper-base/resolve/27a07b4b52b3a4c5886134bb4320e93e1a4bbc7c`;
 const GEMMA = `${HF}/onnx-community/embeddinggemma-300m-ONNX/resolve/5090578d9565bb06545b4552f76e6bc2c93e4a66`;
 
 export type ModelKind = "voice" | "speech" | "search";
 export interface CatalogModel extends Model { kind: ModelKind; lang?: string; label: string }
 
-export const ESPEAK_FILES = { wasm: `${ESPEAK}/piper_phonemize.wasm`, data: `${ESPEAK}/piper_phonemize.data` };
-const espeak = [{ url: ESPEAK_FILES.wasm, size: 635_212 }, { url: ESPEAK_FILES.data, size: 18_077_249 }];
-export const VOICES: Record<string, { voice: string; onnx: string; json: string }> = {
-  en: { voice: "en_US-lessac-medium", onnx: `${PIPER}/en/en_US/lessac/medium/en_US-lessac-medium.onnx`, json: `${PIPER}/en/en_US/lessac/medium/en_US-lessac-medium.onnx.json` },
-  es: { voice: "es_MX-claude-high", onnx: `${PIPER}/es/es_MX/claude/high/es_MX-claude-high.onnx`, json: `${PIPER}/es/es_MX/claude/high/es_MX-claude-high.onnx.json` },
-};
+const STUDIO_SIZES = {
+  "duration_predictor.onnx": ["variants/mixed-fast/onnx/duration_predictor.onnx", 3_700_147],
+  "text_encoder.onnx": ["variants/mixed-fast/onnx/text_encoder.onnx", 9_816_461],
+  "vector_estimator.onnx": ["variants/mixed-fast/onnx/vector_estimator.onnx", 65_447_164],
+  "vocoder.onnx": ["variants/mixed-fast/onnx/vocoder.onnx", 25_820_373],
+  "tts.json": ["onnx/tts.json", 8_253],
+  "unicode_indexer.json": ["onnx/unicode_indexer.json", 277_676],
+  "F5.json": ["voice_styles/F5.json", 291_479],
+  "F1.json": ["voice_styles/F1.json", 292_046],
+  "F2.json": ["voice_styles/F2.json", 292_423],
+  "F3.json": ["voice_styles/F3.json", 290_794],
+  "F4.json": ["voice_styles/F4.json", 291_808],
+  "M5.json": ["voice_styles/M5.json", 291_469],
+  "M2.json": ["voice_styles/M2.json", 292_055],
+  "M1.json": ["voice_styles/M1.json", 291_748],
+} as const;
+export const STUDIO_FILES = Object.fromEntries(Object.entries(STUDIO_SIZES).map(([k, [path]]) => [k, `${STUDIO}/${path}`])) as Record<keyof typeof STUDIO_SIZES, string>;
 export const CATALOG: CatalogModel[] = [
-  { id: "voice-en", kind: "voice", lang: "en", label: "English voice", files: [{ url: VOICES.en.onnx, size: 63_201_294 }, { url: VOICES.en.json, size: 4_885 }, ...espeak] },
-  { id: "voice-es", kind: "voice", lang: "es", label: "Spanish voice", files: [{ url: VOICES.es.onnx, size: 63_122_309 }, { url: VOICES.es.json, size: 4_963 }, ...espeak] },
+  { id: "voice", kind: "voice", label: "Studio voice", files: Object.values(STUDIO_SIZES).map(([path, size]) => ({ url: `${STUDIO}/${path}`, size })) },
 ];
+// the voices before the Studio voice reached the browser: a reader who wanted one gets the Studio voice instead
+export const RETIRED_VOICES = ["voice-en", "voice-es"];
 export const GEMMA_FILES = ["config.json", "tokenizer.json", "tokenizer_config.json", "onnx/model_quantized.onnx", "onnx/model_quantized.onnx_data"];
 const GEMMA_SIZES = [1_765, 20_323_312, 1_156_830, 567_874, 308_890_624];
 CATALOG.push({ id: "search", kind: "search", label: "Search by meaning", files: GEMMA_FILES.map((f, i) => ({ url: `${GEMMA}/${f}`, size: GEMMA_SIZES[i] })) });

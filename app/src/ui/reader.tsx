@@ -75,6 +75,7 @@ export function Reader({ id }: { id: string }) {
   const [videoOpen, setVideoOpen] = useState(true);
   const [showTranscript, setShowTranscript] = useState(false);
   const [videoSeek, setVideoSeek] = useState<{ sec: number; seq: number } | null>(null);
+  const [Pod, setPod] = useState<typeof import("./podcast-player") | null>(null);
   const [Lookup, setLookup] = useState<typeof import("./lookup").LookupPopover | null>(null);
   const [lookupReq, setLookupReq] = useState<{ mode: "define" | "translate"; text: string; context: string; a: Anchor } | null>(null);
   // the language this book is being read in, kept per book so it opens in it and the next chapter carries on
@@ -152,6 +153,13 @@ export function Reader({ id }: { id: string }) {
   const pdfMode = h?.meta.format === "pdf" ? pdfPref : null;
   const shown = useRef<{ sec: Section | null; mode: string | null }>({ sec: null, mode: null });
   const html = useMemo(() => !sec ? "" : pdfMode === "text" ? pdfTextHtml(sec.html) : sec.html, [sec, pdfMode]);
+  // the section's text, its PDF pages, its wide blocks (equations and tables scroll inside themselves instead of pushing
+  // the page sideways) and its pictures
+  const draw = (el: HTMLElement) => {
+    el.innerHTML = html; drawPdf(el);
+    for (const w of el.querySelectorAll("math, table, pre")) w.closest("[data-b]")?.classList.add("wide");
+    for (const img of el.querySelectorAll<HTMLImageElement>("img[data-src]")) imageUrl(id, img.dataset.src!).then(u => { if (u) img.src = u; });
+  };
   // a PDF's pages are drawn by PDF.js, loaded the first time a PDF is opened
   const pdfOff = useRef<(() => void) | null>(null);
   const drawPdf = (el: HTMLElement) => {
@@ -181,17 +189,14 @@ export function Reader({ id }: { id: string }) {
         fr.srcdoc = html;
       });
       const wrap = document.createElement("div"); wrap.className = "fixed-wrap"; wrap.append(fr); el.append(wrap);
-      const fit = () => { const w = el.clientWidth, s = Math.min(w / sec.fixed!.w, (innerHeight - 120) / sec.fixed!.h); fr.style.width = sec.fixed!.w + "px"; fr.style.height = sec.fixed!.h + "px"; fr.style.transform = `scale(${s})`; wrap.style.height = sec.fixed!.h * s + "px"; wrap.style.width = sec.fixed!.w * s + "px"; };
+      const { w: W, h: H } = sec.fixed;
+      const fit = () => { const s = Math.min(el.clientWidth / W, (innerHeight - 120) / H); fr.style.width = W + "px"; fr.style.height = H + "px"; fr.style.transform = `scale(${s})`; wrap.style.height = H * s + "px"; wrap.style.width = W * s + "px"; };
       fit(); addEventListener("resize", fit);
       mark("vic:book");
       return () => removeEventListener("resize", fit);
     }
-    // switching a PDF between pages and text keeps the reader on the same block
-    el.innerHTML = html; drawPdf(el);
-    // wide equations and tables scroll inside their own block instead of pushing the page sideways
-    for (const w of el.querySelectorAll("math, table, pre")) w.closest("[data-b]")?.classList.add("wide");
+    draw(el);
     mark("vic:book");
-    for (const img of el.querySelectorAll<HTMLImageElement>("img[data-src]")) imageUrl(id, img.dataset.src!).then(u => { if (u) img.src = u; });
     painted.current = false;
     const tg = target.current; target.current = null;
     if (tg) {
@@ -218,9 +223,7 @@ export function Reader({ id }: { id: string }) {
   useLayoutEffect(() => {
     const el = prose.current; if (!el || !sec || !h || sec.fixed) return;
     if (painted.current && !canHighlight()) {
-      const y = scrollY; el.innerHTML = html; drawPdf(el);
-      for (const w of el.querySelectorAll("math, table, pre")) w.closest("[data-b]")?.classList.add("wide");
-      for (const img of el.querySelectorAll<HTMLImageElement>("img[data-src]")) imageUrl(id, img.dataset.src!).then(u => { if (u) img.src = u; });
+      const y = scrollY; draw(el);
       scrollTo(0, y);
     }
     mark("vic:paint0"); paintMarks(el, marks, sec.idx); painted.current = true;
@@ -573,6 +576,7 @@ export function Reader({ id }: { id: string }) {
   const listenMeta = () => ({ bookId: id, section: sec?.idx ?? 0, title: h?.meta.title || "", author: h?.meta.author || "", chapter: sec ? chapterAt(sec.idx, curBlock) : "", lang: listenLang() });
   const listenEnd = () => { const nx = next; if (!nx) return null; return () => { listenNext.current = true; open({ section: nx.idx, block: 0 }, false); }; };
   const startListen = async () => {
+    if (audioUrl && Pod?.togglePodcast()) return;
     if (ytId && !showTranscript) setShowTranscript(true);
     const m = Listen ?? await import("./listen"); setListen(() => m);
     const el = prose.current; if (!el) return;
@@ -585,8 +589,11 @@ export function Reader({ id }: { id: string }) {
   };
   const title = (s: { idx: number; title: string }) => h?.toc.find(x => x.section === s.idx)?.title || s.title || t("reader.part", { n: s.idx + 1 });
   const ytId = useMemo(() => ytIdOf(h?.meta.sourceUrl), [h?.meta.sourceUrl]);
+  // a podcast episode plays its own audio; like a video, its transcript has a time on every paragraph
+  const audioUrl = h?.meta.audioUrl;
+  const timed = !!ytId || !!audioUrl;
   const videoHeadings = useMemo(() => {
-    if (!ytId || !sec?.html) return [] as string[];
+    if (!timed || !sec?.html) return [] as string[];
     const out: string[] = [];
     const re = /<h[23][^>]*>([\s\S]*?)<\/h[23]>/gi;
     let m: RegExpExecArray | null;
@@ -596,7 +603,7 @@ export function Reader({ id }: { id: string }) {
       if (out.length >= 12) break;
     }
     return out;
-  }, [ytId, sec?.html]);
+  }, [timed, sec?.html]);
   // a video saved without its words (YouTube refused this network, no captions yet): one tap tries again, and the
   // new copy with the transcript replaces it (the old one goes to the trash, where it can be restored)
   const watchOnly = !!ytId && !!sec && !/<p[^>]*\bid="[^"]*yt-\d+/.test(sec.html) && (h?.sectionInfo.length ?? 0) <= 1 && sec.blocks.join(" ").split(/\s+/).length < 300;
@@ -607,26 +614,32 @@ export function Reader({ id }: { id: string }) {
     try { await (await import("./video-import")).retryTranscript(url, id); } finally { setRetrying(false); }
   };
   useEffect(() => { if (ytId && !Video) import("./video-player").then(m => setVideo(() => m.VideoPlayer)).catch(() => {}); }, [ytId, Video]);
+  useEffect(() => { if (audioUrl && !Pod) import("./podcast-player").then(m => setPod(() => m)).catch(() => {}); }, [audioUrl, Pod]);
   const seekVideo = useCallback((sec: number) => {
     setVideoOpen(true);
     setVideoSeek(prev => ({ sec: Math.max(0, Math.floor(sec)), seq: (prev?.seq ?? 0) + 1 }));
-    window.scrollTo({ top: 0, behavior: "smooth" });
-  }, []);
+    // the episode's bar stays under the header; a video is at the top of the page
+    if (!audioUrl) window.scrollTo({ top: 0, behavior: "smooth" });
+  }, [audioUrl]);
+  // an episode with no transcript yet: the device writes one from the audio
+  const podNeedsWords = !!audioUrl && !!sec && !/<p[^>]*\bid="[^"]*yt-\d+/.test(sec.html) && (h?.sectionInfo.length ?? 0) <= 1;
   // Tag YouTube transcript paragraphs (id="s0-yt-125") with a subtle non-text data-ts label (never read aloud by TTS)
   useEffect(() => {
     const el = prose.current;
-    if (!ytId || !el || !sec) return;
+    if (!timed || !el || !sec) return;
     for (const b of el.querySelectorAll<HTMLElement>("[data-b][id*='-yt-']")) {
       const m = b.id.match(/-yt-(\d+)$/);
-      if (m) {
-        b.dataset.ytSec = m[1];
-        b.dataset.ytTs = fmtTs(+m[1]);
-      }
+      if (!m) continue;
+      b.dataset.ytSec = m[1];
+      // a chapter's heading already shows its time: the paragraph right under it does not repeat it
+      const h2 = b.previousElementSibling as HTMLElement | null;
+      if (h2?.tagName === "H2" && h2.dataset.ytSec && Math.abs(+h2.dataset.ytSec - +m[1]) <= 5) delete b.dataset.ytTs;
+      else b.dataset.ytTs = fmtTs(+m[1]);
     }
-  }, [ytId, sec, html]);
+  }, [timed, sec, html]);
 
   return (
-    <div class={`reader ${h?.meta.vertical ? "vertical" : ""} ${ytId ? "is-video" : ""} ${panel ? "panel-open" : ""}`} lang={h?.meta.language} dir={h?.meta.dir}>
+    <div class={`reader ${h?.meta.vertical ? "vertical" : ""} ${timed ? "is-video" : ""} ${panel ? "panel-open" : ""}`} lang={h?.meta.language} dir={h?.meta.dir}>
       <BgLayer textShown={!!sec} />
       <header class="rbar" dir="ltr">
         <a class="icon" href={BASE + "/"} aria-label={t("reader.library")} onClick={e => { e.preventDefault(); go("/"); }}><svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M11 4L6 9l5 5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" /></svg></a>
@@ -656,6 +669,8 @@ export function Reader({ id }: { id: string }) {
           noTranscript={watchOnly ? { busy: retrying, retry: () => void retryTranscript() } : undefined}
         />
       )}
+      {audioUrl && Pod && h && <Pod.Episode audioUrl={audioUrl} lengthSec={h.meta.audioSec} title={h.meta.title} author={h.meta.author} seekTo={videoSeek}
+        sourceUrl={h.meta.sourceUrl} bookId={id} needsWords={podNeedsWords} prose={prose} />}
       {ytId && h && !showTranscript && (
         <div class="yt-zen-card" dir="ltr">
           <h1>{h.meta.title}</h1>
@@ -664,7 +679,7 @@ export function Reader({ id }: { id: string }) {
       )}
       <div class="pagewrap" hidden={!!ytId && !showTranscript}>
         <article class="prose" ref={prose} onClick={e => {
-          if (ytId) {
+          if (timed) {
             const targetEl = (e.target as HTMLElement | null)?.closest<HTMLElement>("[data-yt-sec]");
             if (targetEl && !getSelection()?.toString().trim()) {
               const r = targetEl.getBoundingClientRect();
@@ -810,7 +825,7 @@ export function Reader({ id }: { id: string }) {
           {Panels && panel === "contents" && <Panels.Contents h={h} current={sec.idx} currentBlock={curBlock} onPick={t => { if (ytId) setShowTranscript(true); open({ section: t.section, block: t.block }, false); }} />}
           {Panels && panel === "search" && <Panels.Search id={id} k={kindOf(h.meta)} title={h.meta.title} onPick={x => { if (ytId) setShowTranscript(true); open({ section: x.section, block: x.block, flash: true }); }} />}
           {Panels && panel === "type" && <Panels.TypePanel pdf={h.meta.format === "pdf"} />}
-          {panel === "ask" && (Ask ? <Ask book={{ id, title: h.meta.title, author: h.meta.author, kind: kindOf(h.meta) }} sourceUrl={h.meta.sourceUrl} onSeekVideo={ytId ? seekVideo : undefined} videoSection={ytId ? sec?.idx : undefined} videoHeadings={videoHeadings} noTranscript={watchOnly} toc={h.toc} selection={askSel} picture={askPic} chapterOf={chapterOf} place={placeShown}
+          {panel === "ask" && (Ask ? <Ask book={{ id, title: h.meta.title, author: h.meta.author, kind: kindOf(h.meta) }} sourceUrl={h.meta.sourceUrl} onSeekVideo={timed ? seekVideo : undefined} videoSection={timed ? sec?.idx : undefined} videoHeadings={videoHeadings} noTranscript={watchOnly} toc={h.toc} selection={askSel} picture={askPic} chapterOf={chapterOf} place={placeShown}
             onMarkRemoved={mid => { const m = marks.find(x => x.id === mid); if (m) void removeMark(m); }}
             onSaveMarkNote={(mid, note) => { const m = marks.find(x => x.id === mid); if (m) void saveMarkNote(m, m.note ? `${m.note}\n\n${note}` : note); }}
             onHighlightQuote={async (quote, note) => {

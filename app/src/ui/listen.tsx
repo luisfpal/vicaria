@@ -37,21 +37,22 @@ export function ListenBar({ lang, onSave, onReadAlong }: { lang: string; onSave?
   const p = native ? nativeTtsProgress() : (id ? progressOf(id) : undefined);
   // once the neural voice is on the device it is the voice, also before Play is pressed again
   const ready = listen.engine === "neural" || (listen.engine === "none" && p?.status === "done");
-  const studioReady = native && p?.status === "done";
+  const studioReady = p?.status === "done";
   const sysVoices = !studioReady ? listSystemVoices(lang) : [];
   const canPickVoice = studioReady || sysVoices.length > 0;
   const curStudio = STUDIO_VOICES.find(v => v.id === listen.voice) || STUDIO_VOICES[0];
   const curSysName = getSystemVoiceName() || sysVoices[0]?.name || "";
   const voiceLabel = studioReady ? curStudio.name : (curSysName.split(/[\s(]/)[0] || t("listen.voice"));
-  let status = ready ? t(native ? "listen.studioVoice" : "listen.neuralVoice") : listen.engine === "system" ? t("listen.systemVoice") : t("listen.noVoice");
+  let status = ready ? t("listen.studioVoice") : listen.engine === "system" ? t("listen.systemVoice") : t("listen.noVoice");
   let action: preact.JSX.Element | null = null;
   if (id && p && p.status !== "done" && listen.engine !== "neural") {
-    if (!native && retrying(id)) status = t("listen.retrying");
-    else if (p.status === "downloading" || p.status === "queued") {
+    // the bar shows only a line with a button: "trying again" once had none, so after a dropped connection the bar went
+    // blank while the download went on by itself
+    if (p.status === "downloading" || p.status === "queued") {
       status = t("listen.downloading", { pct: Math.floor(100 * p.got / Math.max(1, p.total)) });
       action = <button class="link small" onClick={() => void (native ? pauseNativeTts() : pauseModel(id))}>{t("listen.pauseDownload")}</button>;
     } else if (p.status === "error") {
-      status = t("listen.downloadFailed");
+      status = !native && retrying(id) ? t("listen.retrying") : t("listen.downloadFailed");
       action = <button class="link small" onClick={() => void (native ? startNativeTts() : startModel(id, true))}>{t("listen.tryAgain")}</button>;
     } else if (p.status === "paused" || p.status === "idle") {
       status = metered() ? t("listen.waitsWifi") : t("listen.size", { size: mb(p.total - p.got) });

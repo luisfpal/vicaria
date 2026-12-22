@@ -27,8 +27,8 @@ const fakeSpeech = () => {
   window.SpeechSynthesisUtterance = class { constructor(t) { this.text = t; this.rate = 1; } };
 };
 
-// Piper voice files from VIC_MODELS (as in listen.e2e.mjs), whole and at once, with Range support
-const MODELS = process.env.VIC_MODELS || new URL("../../../models/piper", import.meta.url).pathname;
+// the Studio voice's files from VIC_STUDIO (as in listen.e2e.mjs), whole and at once, with Range support
+const MODELS = process.env.VIC_STUDIO || `${process.env.HOME}/Library/Application Support/io.github.luisfpal.vicaria/models/supertonic3`;
 async function serveModel(route) {
   const name = decodeURIComponent(route.request().url().split("/").pop()), file = `${MODELS}/${name}`;
   const cors = { "access-control-allow-origin": "*", "content-type": "application/octet-stream" };
@@ -44,7 +44,7 @@ for (const scheme of ["light", "dark"]) for (const [form, viewport, dsf] of [["d
   if (process.env.ONLY && !tag.includes(process.env.ONLY)) continue;
   const ctx = await b.newContext({ viewport, deviceScaleFactor: dsf, hasTouch: form === "phone", colorScheme: scheme });
   await ctx.addInitScript(fakeSpeech);
-  await ctx.route(/huggingface\.co|cdn\.jsdelivr\.net/, serveModel); // the clearer voice arrives at once from local files, so the bar shows no download
+  await ctx.route(/huggingface\.co/, serveModel); // the clearer voice arrives at once from local files, so the bar shows no download
   const { page: p, files } = await seedDemo(ctx, { base: BASE, epubDir: EPUBS });
   // a library a reader keeps holds articles too: three essays from Discover's list, saved the way Discover saves a link
   await nativeNetwork(ctx, ESSAY_HOSTS);

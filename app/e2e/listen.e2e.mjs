@@ -2,22 +2,24 @@
 // asked to say), highlights the sentence and keeps it on screen; the clearer voice downloads in the background,
 // survives a reload in the middle of the download (resumes from where it stopped), then takes over and keeps working
 // offline. At the end of a section reading carries on into the next. Lock screen controls are set. Desktop and phone.
-// Model files are served from VIC_MODELS (a folder with the Piper and espeak-ng files) through a slow local server.
+// The Studio voice's files are served from VIC_STUDIO (default: where the Mac app keeps them) through a local route.
 // Usage: node e2e/listen.e2e.mjs [baseUrl] [shotsDir]
 import { chromium } from "playwright";
 import { mkdirSync, readFileSync, existsSync } from "node:fs";
 const BASE = process.argv[2] || "http://127.0.0.1:47812/vicaria/next";
 const SHOTS = process.argv[3] || ""; if (SHOTS) mkdirSync(SHOTS, { recursive: true });
-const MODELS = process.env.VIC_MODELS || new URL("../../../models/piper", import.meta.url).pathname;
+const MODELS = process.env.VIC_STUDIO || `${process.env.HOME}/Library/Application Support/io.github.luisfpal.vicaria/models/supertonic3`;
 const failures = [];
 const fail = m => { console.error("FAIL " + m); failures.push(m); process.exitCode = 1; };
 process.on("exit", () => { if (failures.length) console.error(`failures (${failures.length}): ${failures.join(" || ")}`); });
-if (!existsSync(`${MODELS}/en_US-lessac-medium.onnx`)) { console.error(`no model files in ${MODELS}`); process.exit(1); }
+if (!existsSync(`${MODELS}/vector_estimator.onnx`)) { console.error(`no model files in ${MODELS}`); process.exit(1); }
 
-// model files, with Range requests; the first response for the voice is cut at 30%, as a dropped connection would
-const ranges = []; let cut = true;
+// model files, with Range requests; the first response for the voice is cut at 30%, as a dropped connection would.
+// The largest file takes 4 s, so the download is long enough to be seen and interrupted (locally it took 1 s).
+const ranges = []; let cut = true, slow = true;
 async function serveModel(route) {
   const name = decodeURIComponent(route.request().url().split("/").pop()), file = `${MODELS}/${name}`;
+  if (slow && name === "vector_estimator.onnx") await new Promise(r => setTimeout(r, 4000));
   if (!existsSync(file)) return route.fulfill({ status: 404, headers: { "access-control-allow-origin": "*" }, body: "" });
   const all = readFileSync(file), m = /bytes=(\d+)-/.exec(route.request().headers().range || ""), from = m ? +m[1] : 0;
   ranges.push(`${name}:${from}`);
@@ -47,13 +49,13 @@ const b = await chromium.launch({ args: ["--autoplay-policy=no-user-gesture-requ
 for (const [label, viewport] of [["desktop", { width: 1280, height: 860 }], ["phone", { width: 390, height: 844 }]]) {
   const ctx = await b.newContext({ viewport, deviceScaleFactor: label === "phone" ? 3 : 1, hasTouch: label === "phone" });
   await ctx.addInitScript(fakeSpeech);
-  await ctx.route(/huggingface\.co|cdn\.jsdelivr\.net/, serveModel); cut = true; ranges.length = 0;
+  await ctx.route(/huggingface\.co/, serveModel); cut = true; ranges.length = 0;
   const p = await ctx.newPage();
   const errors = []; p.on("pageerror", e => errors.push(String(e)));
   const fetched = []; p.on("request", r => fetched.push(r.url()));
   const id = await importClassic(p);
   await p.goto(`${BASE}/book/${id}?s=3&b=0`); await p.locator(".prose [data-b]").first().waitFor();
-  if (fetched.some(u => /voice\.worker|ort-wasm|piper|huggingface/.test(u))) fail(`${label}: voice code or models fetched before Listen`);
+  if (fetched.some(u => /voice\.worker|ort-wasm|huggingface/.test(u))) fail(`${label}: voice code or models fetched before Listen`);
 
   // first listen: device voice at once, best voice for the book's language, sentence highlighted
   const t0 = Date.now();
@@ -92,9 +94,9 @@ for (const [label, viewport] of [["desktop", { width: 1280, height: 860 }], ["ph
   // wait for the download to finish (the bar says which voice reads)
   const tDl = Date.now();
   await p.waitForFunction(() => { const s = document.querySelector(".listenbar .lstatus")?.textContent || ""; return !/downloading|waits|Clearer/.test(s); }, null, { timeout: 120000 }).catch(async () => fail(`${label}: the voice did not finish downloading (${await status()})`));
-  const onnx = ranges.filter(r => r.startsWith("en_US-lessac-medium.onnx:"));
+  const onnx = ranges.filter(r => r.startsWith("duration_predictor.onnx:"));
   if (!onnx.slice(1).length || onnx.slice(1).some(r => r.endsWith(":0"))) fail(`${label}: the voice was downloaded again from the start (${onnx.join(",")})`);
-  const afterReload = ranges.slice(before).filter(r => r.startsWith("en_US-lessac-medium.onnx:"));
+  const afterReload = ranges.slice(before).filter(r => r.startsWith("duration_predictor.onnx:"));
   console.log(`${label}: voice file requests ${onnx.map(r => r.split(":")[1]).join(", ")} (bytes from); reloaded at ${pct}%, ${afterReload.length ? `resumed at ${afterReload[0].split(":")[1]}` : "voice file already complete"}`);
   ranges.length = 0;
   // the neural voice takes over at a following sentence
@@ -138,12 +140,41 @@ for (const [label, viewport] of [["desktop", { width: 1280, height: 860 }], ["ph
   if (errors.length) fail(`${label}: page errors: ${errors.join(" | ").slice(0, 300)}`);
   await ctx.close();
 }
+// The Studio voice arrives while the device voice reads (at a real pace, 65 ms a character): the device voice ends its
+// sentence and the Studio voice goes on from the next, with no pause. Cutting in mid-sentence went silent for 2.4 s
+// with threads and 4.8 s without, while the first sentence was written.
+{
+  const ctx = await b.newContext({ viewport: { width: 1280, height: 860 } });
+  await ctx.addInitScript(() => {
+    const voices = [{ name: "Samantha (Enhanced)", lang: "en-US", localService: true, default: true }];
+    let cur = null, timer = 0;
+    const s = { getVoices: () => voices, speaking: false, pending: false, paused: false,
+      speak(u) { cur = u; setTimeout(() => u.onstart?.({}), 10); timer = setTimeout(() => { cur = null; u.onend?.({}); }, 65 * u.text.length); },
+      cancel() { clearTimeout(timer); const u = cur; cur = null; u?.onerror?.({ error: "interrupted" }); }, pause() {}, resume() {}, addEventListener() {}, removeEventListener() {} };
+    Object.defineProperty(window, "speechSynthesis", { value: s, configurable: true });
+    window.SpeechSynthesisUtterance = class { constructor(t) { this.text = t; this.rate = 1; } };
+  });
+  await ctx.route(/huggingface\.co/, serveModel); cut = false; slow = false;
+  const p = await ctx.newPage(); const errors = []; p.on("pageerror", e => errors.push(String(e)));
+  const id = await importClassic(p);
+  await p.goto(`${BASE}/book/${id}?s=3&b=0`); await p.locator(".prose [data-b]").first().waitFor();
+  await p.evaluate(() => { window.__statuses = []; new MutationObserver(() => { const b = document.querySelector(".listenbar"); const s = `${b?.dataset.voice}: ${b?.querySelector(".lstatus")?.textContent ?? ""}`; if (s !== window.__statuses.at(-1)) window.__statuses.push(s); }).observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true }); });
+  await p.getByRole("button", { name: "Listen", exact: true }).click();
+  await p.waitForFunction(() => document.querySelector(".listenbar")?.dataset.voice === "vicaria", null, { timeout: 60000 }).catch(() => fail("takeover: the Studio voice never took over"));
+  await p.waitForTimeout(15000);
+  const st = await p.evaluate(() => window.__statuses);
+  const from = st.findIndex(x => x.startsWith("vicaria"));
+  if (st.slice(from).some(x => /Preparing/.test(x))) fail(`takeover: reading paused for the Studio voice (${st.join(" > ")})`);
+  else console.log("takeover: the Studio voice went on from the next sentence with no pause");
+  if (errors.length) fail(`takeover: page errors: ${errors.join(" | ").slice(0, 300)}`);
+  await ctx.close(); slow = true;
+}
 // a device with no speech engine at all (Android's WebView has no speechSynthesis): one tap on Listen fetches the
 // clearer voice, and reading starts by itself once it is on the device, from the sentence the reader is at
 {
   const ctx = await b.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, hasTouch: true });
   await ctx.addInitScript(() => { delete window.speechSynthesis; delete window.SpeechSynthesisUtterance; });
-  await ctx.route(/huggingface\.co|cdn\.jsdelivr\.net/, serveModel); cut = false;
+  await ctx.route(/huggingface\.co/, serveModel); cut = false;
   const p = await ctx.newPage(); const errors = []; p.on("pageerror", e => errors.push(String(e)));
   const id = await importClassic(p);
   await p.goto(`${BASE}/book/${id}?s=3&b=0`); await p.locator(".prose [data-b]").first().waitFor();

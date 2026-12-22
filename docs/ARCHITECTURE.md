@@ -1,8 +1,8 @@
 # Architecture
 
 Vicaria is a reader for EPUB and PDF books that runs entirely on the reader's devices. The interface is a web app
-(TypeScript and Preact) running inside native apps for Mac, Linux, Android and, experimentally, iPad and iPhone. It is
-not offered as a website. There is no server of ours that holds user data.
+(TypeScript and Preact) running inside native apps for Mac, Windows, Linux, Android, iPad and iPhone, and as a Home
+Screen web app on iPad and iPhone (GitHub Pages; a browser tab only shows how to install it). There is no server of ours that holds user data.
 
 ## Repository layout
 
@@ -12,7 +12,7 @@ not offered as a website. There is no server of ours that holds user data.
 | `app/src-tauri/` | Tauri 2 shell for Mac, Linux, Android and iOS: the updater, the on-device voice and speech recognition (Rust and ONNX), network requests without browser limits, the signed-in AI command-line apps, sharing into the app and media controls. |
 | `book_reader/`, `standalone/` | The previous (0.x) Python version kept in the repository for reference and upgrade fixtures; the site root now serves only the download page. |
 | `get/` | The download site (served at the site root and `/get/`) and the one-line installer (`install.sh`). |
-| `fastlane/` | Store text and screenshots for F-Droid style listings. |
+| `fastlane/` | Store text and screenshots for the Google Play listing. |
 | `docs/` | This documentation, performance decisions, screenshots. |
 | `tests/` | Real books (`corpus/`) and fixtures shared by the unit and end-to-end tests. |
 | `.github/` | CI, release and site deployment workflows, issue templates. |

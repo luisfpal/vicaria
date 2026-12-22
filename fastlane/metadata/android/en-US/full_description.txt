@@ -16,4 +16,4 @@ Free classics from Project Gutenberg, Open Library, and Wikisource are one tap a
 
 To ask, sign in with the ChatGPT plan you already pay for, sign in with OpenRouter, or use an AI key of your own (OpenRouter, DeepSeek, OpenAI, Anthropic, Google, or xAI). Reading, highlights, clips, daily review, offline articles, and listening work without one.
 
-Open source, AGPL-3.0.
+Source available. Free for personal and noncommercial use.

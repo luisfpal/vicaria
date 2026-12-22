@@ -6,7 +6,8 @@ import { activeRoute, getKey, stream } from "./providers";
 import type { Msg } from "./providers";
 import { detectTextLang } from "../core/speech";
 
-const GEMINI_MODEL = "gemini-2.5-flash";
+// the current Flash model: "gemini-2.5-flash" answers 404 to keys made after Google retired it (2026)
+const GEMINI_MODEL = "gemini-flash-latest";
 const GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta/models";
 
 export function canWatchYouTubeWithGemini(): boolean {

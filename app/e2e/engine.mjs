@@ -28,7 +28,7 @@ function screenLocked() {
   try { return /<key>CGSSessionScreenIsLocked<\/key>\s*<true\/>/.test(execSync("ioreg -n Root -d1 -a", { encoding: "utf8" })); } catch { return false; }
 }
 export const chromium = process.env.VIC_ENGINE === "firefox" ? ff : process.env.VIC_ENGINE !== "webkit" ? cr : {
-  async launch(o = {}) {
+  async launch({ args, ...o } = {}) { // Chromium flags (autoplay) stop WebKit from starting
     if (screenLocked()) { console.error("WebKit cannot click while this Mac's screen is locked: unlock it, or run the WebKit tests on l11."); process.exit(2); }
     const open = [];
     return {

@@ -31,3 +31,10 @@ export async function usedBytes(): Promise<number> {
   for await (const h of d.values()) if (h.kind === "file") n += (await (h as FileSystemFileHandle).getFile()).size;
   return n;
 }
+// Files no model names any more (a retired voice's) are removed, with their markers
+export async function sweep(keep: Set<string>): Promise<void> {
+  const d = await dir() as FileSystemDirectoryHandle & { values(): AsyncIterable<FileSystemHandle> };
+  const gone: string[] = [];
+  for await (const h of d.values()) if (h.kind === "file" && !keep.has(h.name.replace(/\.ok$/, ""))) gone.push(h.name);
+  for (const n of gone) await d.removeEntry(n).catch(() => {});
+}

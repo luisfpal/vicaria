@@ -1,5 +1,8 @@
-// Sign in with ChatGPT: the reader's own ChatGPT plan answers, with no API key. OpenAI offers this to open-source
-// apps without registration (https://developers.openai.com/siwc/token-sharing-open-source): OAuth with PKCE in the
+// Sign in with ChatGPT: the reader's own ChatGPT plan answers, with no API key. OpenAI offers this to open-source and
+// locally hosted apps; paid or remotely hosted ones join a waitlist instead
+// (https://developers.openai.com/siwc/token-sharing-open-source). Vicaria is free and talks to OpenAI from the reader's
+// device with no server between. The UI follows OpenAI's guidelines: "Continue with ChatGPT", one welcome notice, and
+// "Using ChatGPT plan" with a Manage usage link beside Ask. OAuth with PKCE in the
 // system browser, a loopback redirect to 127.0.0.1, and a client id OpenAI issues to this installation on the first
 // sign-in. The terms ask that tokens stay on the reader's device and are used only by this app: they live in one file in
 // the app's data folder and never reach the web view; questions go out from here and the answer streams back as the
@@ -545,6 +548,8 @@ pub async fn app_begin(app: &AppHandle) -> Result<String, String> {
     let url = begin(&Ctx::of(app)?).await?;
     #[cfg(desktop)]
     open_browser(&url);
+    #[cfg(target_os = "ios")]
+    crate::ios::sheet(&url);
     Ok(url)
 }
 pub async fn app_ask(app: AppHandle, req_id: String, model: String, instructions: String, input: serde_json::Value, json: bool) -> Result<String, String> {
@@ -587,6 +592,8 @@ pub fn open_external(url: &str) -> Result<(), String> {
     }
     #[cfg(desktop)]
     open_browser(parsed.as_str());
+    #[cfg(target_os = "ios")]
+    crate::ios::open(parsed.as_str());
     Ok(())
 }
 
@@ -612,6 +619,8 @@ pub async fn or_app_begin() -> Result<String, String> {
     let url = or_begin().await?;
     #[cfg(desktop)]
     open_browser(&url);
+    #[cfg(target_os = "ios")]
+    crate::ios::sheet(&url);
     Ok(url)
 }
 

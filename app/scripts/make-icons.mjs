@@ -3,7 +3,7 @@
 // Regenerates web icons, README icon, fastlane icons, and Tauri desktop/Android/iOS icons:
 //   node scripts/make-icons.mjs && npx tauri icon src-tauri/icon-src/icon.json
 import { chromium } from "playwright";
-import { writeFileSync } from "node:fs";
+import { readdirSync, writeFileSync } from "node:fs";
 
 const root = new URL("../", import.meta.url).pathname;
 const repo = root + "../";
@@ -103,5 +103,12 @@ await png(out + "maskable-512.png", 512, tile({ rx: 0, s: 0.78 }));
 await png(repo + "docs/media/icon.png", 512, tile({ rx: 22 }));
 await png(repo + "fastlane/metadata/android/en-US/images/icon.png", 512, tile({ rx: 22 }));
 await png(repo + "fastlane/metadata/android/es-ES/images/icon.png", 512, tile({ rx: 22 }));
+// iOS rounds the corners itself and wants a full-bleed square: the macOS tile, margins and all, drew a frame inside
+// the frame. Every file in the set keeps its name; the size comes from it ("AppIcon-20x20@3x.png" is 60 px).
+const iosDir = root + "src-tauri/icons/ios/";
+for (const f of readdirSync(iosDir).filter(f => f.endsWith(".png"))) {
+  const m = /AppIcon-(\d+(?:\.\d+)?)(?:x[\d.]+)?@(\d)x/.exec(f);
+  if (m) await png(iosDir + f, Math.round(+m[1] * +m[2]), tile({ rx: 0, s: 0.84 }));
+}
 await b.close();
 console.log("futuristic AI 5-dot lattice icons regenerated ok");

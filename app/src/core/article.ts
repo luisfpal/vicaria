@@ -5,6 +5,8 @@ import { parseDocument, DomUtils } from "htmlparser2";
 import type { AnyNode, Element } from "domhandler";
 import { zipSync, strToU8 } from "fflate";
 import { youtubeIdFromUrl } from "./yt-id";
+import { dropAdReads } from "./spoken";
+import { cuesToHtml, isPodcastEpisodeUrl, notesLines, notesSummary, parseTranscript, pickTranscript, resolveEpisode, spreadTimes, type Cue, type Episode } from "./podcast-source";
 export { youtubeIdFromUrl };
 import type { ContentKind } from "./types";
 
@@ -19,6 +21,8 @@ export interface ExtractedArticle {
   bodyHtml: string;
   wordCount: number;
   images?: ArticleImage[];
+  audioUrl?: string;     // a podcast episode's own audio file (the publisher's feed enclosure)
+  audioSec?: number;     // its length from the feed, shown before the file is fetched
 }
 
 const TRACKING_PARAMS = /^(utm_.*|si|sci|fbclid|gclid|igshid|mc_cid|mc_eid|ref|ref_src|feature|t|s)$/i;
@@ -469,7 +473,7 @@ export function buildArticleEpub(article: ExtractedArticle): Uint8Array {
   const kind: ContentKind = article.kind || plat.kind;
   const sourceLabel = article.platform || plat.label;
   const sourceLine = cleanUrl && /^https?:\/\//i.test(cleanUrl)
-    ? `<p class="src"><a href="${esc(cleanUrl)}">${esc(sourceLabel)} · Open original ↗</a></p>`
+    ? `<p class="src"><a href="${esc(cleanUrl)}">${esc(sourceLabel)} · Open original</a></p>`
     : "";
 
   const containerXml = `<?xml version="1.0" encoding="UTF-8"?>
@@ -494,6 +498,8 @@ export function buildArticleEpub(article: ExtractedArticle): Uint8Array {
     <meta property="dcterms:modified">${new Date().toISOString().replace(/\.\d{3}Z$/, "Z")}</meta>
     <meta property="vicaria:kind">${esc(kind)}</meta>
     ${cleanUrl ? `<meta property="vicaria:source">${esc(cleanUrl)}</meta>` : ""}
+    ${article.audioUrl && /^https:\/\//i.test(article.audioUrl) ? `<meta property="vicaria:audio">${esc(article.audioUrl)}</meta>` : ""}
+    ${article.audioUrl && article.audioSec && article.audioSec > 0 ? `<meta property="vicaria:duration">${Math.round(article.audioSec)}</meta>` : ""}
   </metadata>
   <manifest>
     <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
@@ -700,6 +706,7 @@ export function youtubeXmlToArticle(
     // sound cues are not words anyone said: "[Music]", "(Laughter)", "(Applause)" (the voice would read them out)
     .map(c => ({ ...c, text: c.text.replace(CUES, "").replace(/\s+/g, " ").trim() }))
     .filter(c => c.text);
+  cues.splice(0, cues.length, ...(dropAdReads(cues) as typeof cues));
   const chapters = meta.chapters ?? [];
   const withTs = !!meta.timestamps || chapters.length > 0;
   let chapIdx = 0;
@@ -820,81 +827,12 @@ export function pickCaptionTrack(tracks: CaptionTrack[], hint?: CaptionPickHint)
   return forLang("en") || asrTracks[0] || tracks[0] || null;
 }
 
-export function spotifyEpisodeFromUrl(url: string): string | null {
-  try {
-    const u = new URL(url);
-    if (!/spotify\.com$/i.test(u.hostname)) return null;
-    const m = u.pathname.match(/\/episode\/([A-Za-z0-9]+)/);
-    return m ? m[1] : null;
-  } catch { return null; }
-}
-
-// Clean podcast show notes: strip sponsor blocks, newsletter/social promos, "More episodes like this", and parse chapters.
-export function formatPodcastShowNotes(rawDesc: string): { summaryHtml: string; chaptersHtml: string } {
-  let txt = rawDesc
-    .replace(/\r\n/g, "\n")
-    .replace(/More episodes like this[\s\S]*$/i, "")
-    .replace(/HomeSearchYour Library[\s\S]*$/i, "")
-    .replace(/-{3,}\s*(?:Thank you to the sponsors|Sponsors|Follow |Newsletter:|Members get|\*Note:\*)[\s\S]*$/i, "")
-    .replace(/Learn more about your ad choices\.[\s\S]*$/i, "")
-    .trim();
-
-  let chaptersHtml = "";
-  const chapIdx = txt.search(/(?:-{3,}\s*)?Chapters?\s*:/i);
-  if (chapIdx >= 0) {
-    const chapRaw = txt.slice(chapIdx).replace(/^(?:-{3,}\s*)?Chapters?\s*:\s*/i, "").trim();
-    txt = txt.slice(0, chapIdx).replace(/-{3,}\s*$/, "").trim();
-    const items = chapRaw
-      .split(/\(\s*[\d:]*\s*\)|[\n•]+/)
-      .map(s => s.replace(/^[\d:.\s\-]+/, "").trim())
-      .filter(s => s.length >= 3 && !/^https?:\/\//i.test(s));
-    if (items.length) {
-      chaptersHtml = `<h2>Topics Covered</h2><ul>${items.slice(0, 40).map(c => `<li>${esc(c)}</li>`).join("")}</ul>`;
-    }
-  }
-
-  const paras = txt
-    .split(/\n{2,}/)
-    .map(p => p.replace(/\s+/g, " ").trim())
-    .filter(p => p.length > 0);
-  const summaryHtml = paras.length
-    ? `<h2>Episode Overview</h2>${paras.map(p => `<p>${esc(p)}</p>`).join("\n")}`
-    : "";
-  return { summaryHtml, chaptersHtml };
-}
-
-// Parse VTT or SRT podcast transcript into speaker-structured conversation blocks.
-export function parseTranscriptToHtml(raw: string): string {
-  const lines = raw.replace(/\r\n/g, "\n").split("\n");
-  const blocks: { speaker: string; text: string }[] = [];
-  for (const line of lines) {
-    const t = line.trim();
-    if (!t || /^WEBVTT/i.test(t) || /^\d+$/.test(t) || /^\d{1,2}:\d{2}(?::\d{2})?[.,]\d{3}\s*-->/.test(t)) continue;
-    const clean = t.replace(/<[^>]+>/g, "").trim();
-    if (!clean) continue;
-    const spk = clean.match(/^([A-Z][A-Za-z .'-]{1,28}):\s+(.+)$/);
-    if (spk) {
-      const last = blocks[blocks.length - 1];
-      if (last && last.speaker === spk[1] && last.text.length < 420) last.text += " " + spk[2];
-      else blocks.push({ speaker: spk[1], text: spk[2] });
-    } else {
-      const last = blocks[blocks.length - 1];
-      if (last && last.text.length < 420) last.text += " " + clean;
-      else blocks.push({ speaker: "", text: clean });
-    }
-  }
-  if (!blocks.length) return "";
-  return `<h2>Transcript</h2>` + blocks.map(b =>
-    b.speaker ? `<p><strong>${esc(b.speaker)}:</strong> ${esc(b.text)}</p>` : `<p>${esc(b.text)}</p>`,
-  ).join("\n");
-}
-
 // Why a link could not be saved, as a code the screens turn into the reader's language (core holds no strings).
-export type ArticleProblem = "noText" | "empty" | "noCaptions" | "https" | "media" | "video" | "x";
+export type ArticleProblem = "noText" | "empty" | "noCaptions" | "https" | "media" | "video" | "x" | "noEpisode";
 export class ArticleError extends Error { constructor(public problem: ArticleProblem) { super(problem); } }
 // the Android client version YouTube's player API is asked as (src-tauri native_youtube_player)
 export const YOUTUBE_CLIENT = "20.10.38";
-export const isMediaUrl = (url: string) => !!youtubeIdFromUrl(url) || !!spotifyEpisodeFromUrl(url);
+export const isMediaUrl = (url: string) => !!youtubeIdFromUrl(url) || isPodcastEpisodeUrl(url);
 
 export interface AudioStreamPick { url: string; mime: string; bitrate: number }
 
@@ -914,6 +852,52 @@ export function pickAudioStreamUrl(playerJson: {
   return { url: best.url!, mime: best.mimeType || "audio/mp4", bitrate: best.bitrate ?? 0 };
 }
 
+export interface SavedLink { title: string; bytes: Uint8Array; filename: string; sourceKind: "youtube" | "podcast" | "x" | "essay"; watchOnly?: boolean; needsTranscript?: boolean }
+
+const slugOf = (title: string, fallback: string) => title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 48) || fallback;
+
+// A podcast episode as a document: the opening of its notes, then the conversation with a time on every paragraph
+// (the publisher's transcript, or one written from the audio), chapters from the notes as headings. Without a
+// transcript yet, the chapters alone, so the episode can still be played and found by its parts.
+async function podcastEpub(
+  url: string,
+  fetchText: (u: string) => Promise<string>,
+  opts: { fetchFeed?: (u: string) => Promise<string>; transcribePodcast?: (ep: Episode) => Promise<Cue[]>; fetchBytes?: (u: string) => Promise<Uint8Array | null> },
+): Promise<SavedLink> {
+  const ep = await resolveEpisode(url, { text: fetchText, feed: opts.fetchFeed });
+  if (!ep) throw new ArticleError("noEpisode");
+  const chapters = parseDescriptionChapters(notesLines(ep.notesHtml));
+  let cues: Cue[] = [];
+  const link = pickTranscript(ep.transcripts);
+  if (link) cues = spreadTimes(parseTranscript(await fetchText(link.url).catch(() => ""), link.type), ep.durationSec);
+  if (!cues.length && opts.transcribePodcast) cues = await opts.transcribePodcast(ep);
+  const notes = notesSummary(ep.notesHtml).map(p => `<p>${esc(p)}</p>`);
+  const body = cues.length ? cuesToHtml(dropAdReads(cues), chapters) : chapters.map(c => `<h2 id="yt-${c.at}">${esc(c.title)}</h2>`).join("\n");
+  const bodyHtml = [...notes, body].filter(Boolean).join("\n") || `<p>${esc(ep.title)}</p>`;
+  const plain = DomUtils.textContent(parseDocument(bodyHtml)).replace(/\s+/g, " ").trim();
+  const images: ArticleImage[] = [];
+  if (ep.image && opts.fetchBytes) {
+    const img = await opts.fetchBytes(ep.image).catch(() => null);
+    const mime = img && img[0] === 0xff && img[1] === 0xd8 ? "image/jpeg" : img && img[0] === 0x89 && img[1] === 0x50 ? "image/png" : "";
+    if (img && mime && img.length <= 2 * 1024 * 1024) images.push({ id: "podcover", href: mime === "image/png" ? "cover.png" : "cover.jpg", mime, bytes: img, cover: true });
+  }
+  const host = (() => { try { return new URL(url).hostname; } catch { return ""; } })();
+  const art: ExtractedArticle = {
+    title: ep.title,
+    author: ep.show,
+    lang: guessLang(plain),
+    sourceUrl: url,
+    kind: "podcast",
+    platform: /spotify/.test(host) ? "Spotify" : /apple/.test(host) ? "Apple Podcasts" : ep.show,
+    bodyHtml,
+    wordCount: plain.split(/\s+/).filter(Boolean).length,
+    audioUrl: ep.audioUrl,
+    ...(ep.durationSec ? { audioSec: ep.durationSec } : {}),
+    ...(images.length ? { images } : {}),
+  };
+  return { title: art.title, bytes: buildArticleEpub(art), filename: `${slugOf(art.title, "podcast-episode")}.epub`, sourceKind: "podcast", needsTranscript: !cues.length };
+}
+
 // Link ingestion: X post/thread, Substack, or web essay -> clean EPUB bytes. General import is text-first, so
 // YouTube and Spotify links are refused unless a caller opts in with `allowMedia` (a dedicated media flow).
 export async function fetchArticleEpub(
@@ -927,6 +911,10 @@ export async function fetchArticleEpub(
   // allowWatchOnly: save a watch-first distraction-free video card with title/chapters/overview even when no transcript is available yet
   opts: {
     allowMedia?: boolean;
+    // a podcast's feed, read from its start (a long show's feed is megabytes; the episode is usually near the top)
+    fetchFeed?: (url: string) => Promise<string>;
+    // write a transcript from the episode's audio when the publisher offers none
+    transcribePodcast?: (ep: Episode) => Promise<Cue[]>;
     allowWatchOnly?: boolean;
     player?: (videoId: string) => Promise<string>;
     transcribeAudio?: (stream: AudioStreamPick, meta: { title?: string; author?: string; lang?: string }) => Promise<{ title: string; author: string; lang: string; bodyHtml: string; wordCount: number } | null>;
@@ -934,11 +922,14 @@ export async function fetchArticleEpub(
     fetchBytes?: (url: string) => Promise<Uint8Array | null>;
     describeImages?: (imgs: { mime: string; bytes: Uint8Array }[], context: string, lang: string) => Promise<string[]>;
   } = {},
-): Promise<{ title: string; bytes: Uint8Array; filename: string; sourceKind: "youtube" | "podcast" | "x" | "essay"; watchOnly?: boolean }> {
+): Promise<SavedLink> {
   const clean = cleanTrackingUrl(rawUrl);
   if (!/^https:\/\//i.test(clean)) throw new ArticleError("https");
   if (youtubeIdFromUrl(clean) && !opts.player && !opts.transcribeVideo && !opts.allowWatchOnly) throw new ArticleError("video");
-  if (spotifyEpisodeFromUrl(clean) && !opts.allowMedia) throw new ArticleError("media");
+  if (isPodcastEpisodeUrl(clean)) {
+    if (!opts.allowMedia) throw new ArticleError("media");
+    return podcastEpub(clean, fetchText, opts);
+  }
 
   const ytId = youtubeIdFromUrl(clean);
   if (ytId && (opts.player || opts.transcribeVideo || opts.allowWatchOnly)) {
@@ -1050,12 +1041,9 @@ export async function fetchArticleEpub(
       if (chapters.length) {
         for (const ch of chapters) parts.push(`<h2 id="yt-${ch.at}">${esc(ch.title)}</h2>`);
       }
-      const desc = (j.videoDetails.shortDescription || "")
-        .replace(/\r\n/g, "\n")
-        .split(/\n{2,}/)
-        .map(p => p.replace(/https?:\/\/\S+/g, "").replace(/\s+/g, " ").trim())
-        .filter(p => p.length >= 20)
-        .slice(0, 8);
+      // what the video is about, as for a podcast's notes: no sponsors, links, plugs or the list of times
+      const desc = notesSummary((j.videoDetails.shortDescription || "").replace(/\r\n/g, "\n").split(/\n{2,}/).map(p => `<p>${esc(p)}</p>`).join(""))
+        .filter(p => p.length >= 20);
       for (const p of desc) parts.push(`<p>${esc(p)}</p>`);
       if (!parts.length) {
         parts.push(`<p>${esc(named.title)} by ${esc(named.author)}.</p>`);
@@ -1076,83 +1064,6 @@ export async function fetchArticleEpub(
     art.platform = "YouTube";
     const slug = art.title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 48) || "youtube-video";
     return { title: art.title, bytes: buildArticleEpub(art), filename: `${slug}.epub`, sourceKind: "youtube", watchOnly };
-  }
-
-  const spId = spotifyEpisodeFromUrl(clean);
-  if (spId) {
-    const epUrl = `https://open.spotify.com/episode/${spId}`;
-    let title = "Spotify Episode";
-    let showName = "Spotify";
-    let rawDesc = "";
-    try {
-      const oe = JSON.parse(await fetchText(`https://open.spotify.com/oembed?url=${encodeURIComponent(epUrl)}`)) as { title?: string; provider_name?: string };
-      if (oe.title) title = oe.title.trim();
-    } catch { /* continue with page HTML */ }
-    try {
-      const html = await fetchText(epUrl);
-      const doc = parseDocument(html, { decodeEntities: true });
-      const ogTitle = metaContent(doc.children, ["og:title", "twitter:title"]);
-      const ogDesc = metaContent(doc.children, ["og:description", "description"]);
-      if (ogTitle && title === "Spotify Episode") title = ogTitle.replace(/\s*-\s*Spotify.*$/i, "").trim();
-      const showMatch = ogDesc.match(/^Listen to this episode from (.+?) on Spotify\.\s*/i);
-      if (showMatch) {
-        showName = showMatch[1].trim();
-        rawDesc = ogDesc.slice(showMatch[0].length);
-      } else {
-        rawDesc = ogDesc;
-      }
-      // Also check JSON-LD description which often contains the full show notes
-      const ldScripts = DomUtils.findAll(n => isEl(n) && n.name.toLowerCase() === "script" && (n.attribs.type || "").includes("ld+json"), doc.children) as Element[];
-      for (const s of ldScripts) {
-        try {
-          const d = JSON.parse(DomUtils.textContent(s)) as { name?: string; description?: string; partOfSeries?: { name?: string } };
-          if (d?.partOfSeries?.name) showName = d.partOfSeries.name.trim();
-          if (d?.description && d.description.length > rawDesc.length) rawDesc = d.description;
-        } catch { /* ignore */ }
-      }
-    } catch { /* continue with what we have */ }
-
-    const { summaryHtml, chaptersHtml } = formatPodcastShowNotes(rawDesc || title);
-    let transcriptHtml = "";
-    // Try to locate the show's public RSS feed via iTunes Search to pull an official <podcast:transcript> when available
-    if (showName && showName !== "Spotify") {
-      try {
-        const itunes = JSON.parse(await fetchText(`https://itunes.apple.com/search?media=podcast&limit=2&term=${encodeURIComponent(showName)}`)) as { results?: { feedUrl?: string }[] };
-        const feedUrl = itunes.results?.[0]?.feedUrl;
-        if (feedUrl && /^https:\/\//i.test(feedUrl)) {
-          const rss = await fetchText(feedUrl);
-          const normNeedle = title.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim().slice(0, 36);
-          const itemMatches = rss.split(/<item\b/i).slice(1, 30);
-          for (const item of itemMatches) {
-            const itemTitle = (item.match(/<title[^>]*>(?:<!\[CDATA\[)?([\s\S]*?)(?:\]\]>)?<\/title>/i)?.[1] || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
-            if (normNeedle && itemTitle.includes(normNeedle)) {
-              const trUrl = item.match(/<podcast:transcript[^>]+url="([^"]+)"/i)?.[1];
-              if (trUrl && /^https:\/\//i.test(trUrl)) {
-                const trRaw = await fetchText(trUrl);
-                transcriptHtml = parseTranscriptToHtml(trRaw);
-              }
-              break;
-            }
-          }
-        }
-      } catch { /* RSS transcript lookup is best-effort */ }
-    }
-
-    const bodyHtml = [summaryHtml, chaptersHtml, transcriptHtml].filter(Boolean).join("\n") || `<p>${esc(title)}</p>`;
-    const plain = DomUtils.textContent(parseDocument(bodyHtml)).replace(/\s+/g, " ").trim();
-    const art: ExtractedArticle = {
-      title,
-      author: showName,
-      lang: guessLang(plain),
-      sourceUrl: epUrl,
-      kind: "podcast",
-      platform: "Spotify",
-      bodyHtml,
-      wordCount: plain.split(/\s+/).filter(Boolean).length,
-    };
-    const bytes = buildArticleEpub(art);
-    const slug = art.title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 48) || "podcast-episode";
-    return { title: art.title, bytes, filename: `${slug}.epub`, sourceKind: "podcast" };
   }
 
   const xPost = xStatusFromUrl(clean);

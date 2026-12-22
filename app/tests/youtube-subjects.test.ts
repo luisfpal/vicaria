@@ -8,6 +8,7 @@ import { extractVideoQuestions, transcribeYouTubeWithGemini, firstPrinciplesVide
 import { systemPrompt } from "../src/ai/ask";
 import { setKey } from "../src/ai/providers";
 import { computeVideoResume } from "../src/core/listen-state";
+import { unzipSync, strFromU8 } from "fflate";
 
 describe("subject vs. author resolution", () => {
   it("distinguishes the real thinker/subject from biographers, compilers, and YouTube channels", () => {
@@ -177,6 +178,22 @@ describe("YouTube chaptered transcripts, Gemini native video understanding, and 
     expect(epubWatchOnly.sourceKind).toBe("youtube");
     expect(epubWatchOnly.title).toContain("Schopenhauer");
     expect(epubWatchOnly.bytes.length).toBeGreaterThan(300);
+  });
+
+  it("a video saved before its transcript keeps what it is about, not the sponsors, links and plugs of its description", async () => {
+    const shortDescription = [
+      "Why do some empires last for centuries? A walk through Rome, Venice and the Ottomans.",
+      "Thanks to our sponsor NordVPN: go to nordvpn.com/history for 70% off.",
+      "Get my new book, out now: https://example.com/book",
+      "0:00 Intro\n4:12 Rome",
+    ].join("\n\n");
+    const epub = await fetchArticleEpub("https://www.youtube.com/watch?v=U35Ufbup_m0", async () => "", {
+      player: async () => JSON.stringify({ videoDetails: { title: "Why Empires Last", author: "History Channel", shortDescription } }),
+      allowWatchOnly: true,
+    });
+    const text = Object.entries(unzipSync(epub.bytes)).filter(([n]) => /\.x?html$/.test(n)).map(([, b]) => strFromU8(b)).join(" ");
+    expect(text).toContain("Why do some empires last for centuries?");
+    expect(text).not.toMatch(/NordVPN|new book|example\.com/);
   });
 
   it("applies smart 10s video resume rewind and bakes natural audiobook breath silence into WAV buffers", () => {

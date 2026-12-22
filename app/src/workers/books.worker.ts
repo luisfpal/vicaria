@@ -1,6 +1,7 @@
 // Heavy work off the page: import, re-import, search inside a book, backup and restore.
 import { around } from "../core/snippet";
 import { serve, progress } from "./rpc";
+import { sameSource, supersede, mergeSameSource } from "../core/same-source";
 import { importBytes, importUnlessTwin, listBooks, reparseIfStale, section, head, readOriginal } from "../core/library";
 import { allOps, mergeOps, anchorsMap, resolver, clean, compact } from "../core/ops";
 import { foldMarks } from "../core/marks";
@@ -18,9 +19,16 @@ import { writeBackup, readBackup } from "../core/backup";
 import type { Op } from "../core/types";
 import type { LibraryBook } from "../core/read";
 
+// One import at a time: two saves of the same link landing together must not both see it missing.
+let queue: Promise<unknown> = Promise.resolve();
+const one = <T,>(f: () => Promise<T>): Promise<T> => { const r = queue.then(f, f); queue = r.catch(() => {}); return r; };
+
+// A fresh copy of a link already here takes the old copy's place (same-source.ts), so there is only ever one.
 async function added(bytes: Uint8Array, name?: string) {
-  const before = new Set((await listBooks()).map(b => b.id));
-  const b = await importBytes(bytes, { name }); await recordAdded(b, before.has(b.id)); return b;
+  const before = await listBooks();
+  const b = await importBytes(bytes, { name }); await recordAdded(b, before.some(x => x.id === b.id));
+  for (const old of sameSource(b, before)) await supersede(old, b);
+  return b;
 }
 
 const fold = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
@@ -88,22 +96,26 @@ const api = {
     return listBooks();
   },
   async legacyReport() { return (await get<LegacyReport>("kv", "legacy")) || null; },
-  async importFile(bytes: ArrayBuffer, name?: string) { await migrate(); return added(new Uint8Array(bytes), name); },
+  async importFile(bytes: ArrayBuffer, name?: string) { await migrate(); return one(() => added(new Uint8Array(bytes), name)); },
   // a file chosen by the reader: a book whose title and author are already here comes back as a twin, not added
   async importNew(bytes: ArrayBuffer, name?: string) {
     await migrate();
-    const before = new Set((await listBooks()).map(b => b.id));
-    const r = await importUnlessTwin(new Uint8Array(bytes), { name });
-    if (!r.twin) await recordAdded(r.book, before.has(r.book.id));
-    return r;
+    return one(async () => {
+      const before = new Set((await listBooks()).map(b => b.id));
+      const r = await importUnlessTwin(new Uint8Array(bytes), { name });
+      if (!r.twin) await recordAdded(r.book, before.has(r.book.id));
+      return r;
+    });
   },
   async importUrl(url: string) {
     await migrate();
     const r = await fetch(url);
     if (!r.ok) throw new Error(`download failed (${r.status})`);
-    return added(new Uint8Array(await r.arrayBuffer()));
+    const buf = new Uint8Array(await r.arrayBuffer());
+    return one(() => added(buf));
   },
   async refresh() {
+    await one(mergeSameSource).catch(e => console.warn("merging copies of one link", e)); // saved twice before the rule
     const out = [];
     let reread = false;
     for (const b of await listBooks()) { const n = await reparseIfStale(b); reread ||= n !== b; out.push(n); }

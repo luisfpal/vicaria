@@ -23,6 +23,8 @@ export interface BookMeta {
   format?: "pdf";        // absent for EPUB   // block inside it (Gutenberg books start mid-section, after the license header)
   kind?: ContentKind;    // optional content type (absent defaults to pdf if format==="pdf" else book)
   sourceUrl?: string;    // clean original URL for web articles, videos, podcasts, or social posts
+  audioUrl?: string;     // a podcast episode's audio file, played in the reader (the publisher's feed enclosure)
+  audioSec?: number;     // its length in seconds, from the feed
 }
 
 export interface Section {

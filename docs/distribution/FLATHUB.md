@@ -1,6 +1,6 @@
 # Flathub Submission Guide for Vicaria
 
-Vicaria (`io.github.luisfpal.vicaria`, AGPL-3.0) already ships `packaging/flatpak/io.github.luisfpal.vicaria.metainfo.xml` and Linux `.deb`/`.rpm`/AppImage releases. This document records the exact requirements to submit Vicaria to Flathub.
+Vicaria (`io.github.luisfpal.vicaria`, PolyForm Noncommercial 1.0.0) already ships `packaging/flatpak/io.github.luisfpal.vicaria.metainfo.xml` and Linux `.deb`/`.rpm`/AppImage releases. This document records the exact requirements to submit Vicaria to Flathub.
 
 ## Key Flathub Requirements
 

@@ -15,15 +15,9 @@ import {
   setStudioVoice,
   STUDIO_VOICES,
 } from "../models/native-tts";
-import {
-  isNativeStt,
-  initNativeStt,
-  nativeSttProgress,
-  onNativeStt,
-  startNativeStt,
-  pauseNativeStt,
-  removeNativeStt,
-} from "../models/native-stt";
+import { isNativeStt, nativeStt } from "../models/native-stt";
+import { asrModel } from "../models/native-asr";
+import type { NativeModel } from "../models/native-model";
 import { usedBytes } from "../models/opfs";
 import { t, type Key } from "../core/i18n";
 
@@ -33,7 +27,7 @@ const NOTE: Record<CatalogModel["kind"], Key> = {
   speech: "ondevice.speech",
 };
 // what a model does, in the reader's language (the catalog's own labels are English)
-const nameOf = (m: CatalogModel) => m.kind === "voice" ? t("ondevice.labelVoice", { lang: new Intl.DisplayNames([document.documentElement.lang || "en"], { type: "language" }).of(m.lang || "en") ?? m.lang ?? "" })
+const nameOf = (m: CatalogModel) => m.kind === "voice" ? t("listen.studioVoice")
   : m.kind === "search" ? t("ondevice.labelSearch") : t("ondevice.labelSpeech");
 export const sizeOf = (m: CatalogModel) => m.files.reduce((n, f) => n + f.size, 0);
 const mb = (n: number) => n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : `${Math.round(n / 1e6)} MB`;
@@ -42,26 +36,29 @@ function useModels() {
   useEffect(() => {
     void checkModels();
     void initNativeTts();
-    void initNativeStt();
+    void nativeStt.init();
+    void asrModel.init();
     const off1 = onProgress(() => tick(n => n + 1));
     const off2 = onNativeTts(() => tick(n => n + 1));
-    const off3 = onNativeStt(() => tick(n => n + 1));
-    return () => { off1(); off2(); off3(); };
+    const off3 = nativeStt.subscribe(() => tick(n => n + 1));
+    const off4 = asrModel.subscribe(() => tick(n => n + 1));
+    return () => { off1(); off2(); off3(); off4(); };
   }, []);
 }
 
 export function OnDevice() {
   useModels();
   const native = isNativeTts();
-  const nativeStt = isNativeStt();
-  const items = CATALOG.filter(m => !(native && m.kind === "voice") && !(nativeStt && m.kind === "speech"));
+  const sttOn = isNativeStt();
+  const items = CATALOG.filter(m => !(native && m.kind === "voice") && !(sttOn && m.kind === "speech"));
   const [used, setUsed] = useState<number | null>(null);
   const done = items.filter(m => progressOf(m.id)?.status === "done").length;
   const studio = native ? nativeTtsProgress() : null;
-  const stt = nativeStt ? nativeSttProgress() : null;
+  const stt = sttOn ? nativeStt.progress() : null;
+  const asr = asrModel.on() ? asrModel.progress() : null;
   useEffect(() => {
-    usedBytes().then(b => setUsed(b + (studio?.got ?? 0) + (stt?.got ?? 0))).catch(() => {});
-  }, [done, studio?.status, studio?.got, stt?.status, stt?.got, items.map(m => progressOf(m.id)?.status).join()]);
+    usedBytes().then(b => setUsed(b + (studio?.got ?? 0) + (stt?.got ?? 0) + (asr?.got ?? 0))).catch(() => {});
+  }, [done, studio?.status, studio?.got, stt?.status, stt?.got, asr?.status, asr?.got, items.map(m => progressOf(m.id)?.status).join()]);
   return (
     <>
       <h2 id="device">{t("ondevice.heading")}</h2>
@@ -69,7 +66,8 @@ export function OnDevice() {
       {metered() && <p class="muted" role="status">{t("ondevice.metered")}</p>}
       <ul class="models">
         {native && <StudioVoiceRow />}
-        {nativeStt && <NativeSttRow />}
+        {sttOn && <NativeRow model={nativeStt} id="native-speech" title={t("ondevice.nativeSpeechTitle")} note={t("ondevice.nativeSpeechNote")} />}
+        {asrModel.on() && <NativeRow model={asrModel} id="transcripts" title={t("ondevice.transcriptsTitle")} note={t("ondevice.transcriptsNote")} />}
         {items.map(m => <Row key={m.id} m={m} />)}
       </ul>
       <p class="muted small" data-used>{used == null ? "" : used ? t("ondevice.used", { size: mb(used) }) : t("ondevice.none")}</p>
@@ -77,8 +75,8 @@ export function OnDevice() {
   );
 }
 
-function NativeSttRow() {
-  const p = nativeSttProgress();
+function NativeRow({ model, id, title, note }: { model: NativeModel; id: string; title: string; note: string }) {
+  const p = model.progress();
   const [sure, setSure] = useState(false);
   const busy = p.status === "downloading";
   const pct = Math.floor(100 * p.got / Math.max(1, p.total));
@@ -88,21 +86,21 @@ function NativeSttRow() {
   else if (p.status === "error") state = t("ondevice.failed");
   else if (p.status === "paused" && p.got > 0) state = t("ondevice.paused", { pct, size: mb(p.total) });
   return (
-    <li data-model="native-speech">
+    <li data-model={id}>
       <span>
-        <b>{t("ondevice.nativeSpeechTitle")}</b> <span class="muted">{t("ondevice.nativeSpeechNote")}</span>
+        <b>{title}</b> <span class="muted">{note}</span>
         <br />
         <span class="muted small" role="status">{state}</span>
-        {busy && <progress max={100} value={pct} aria-label={t("ondevice.downloadLabel", { name: t("ondevice.nativeSpeechTitle") })} />}
+        {busy && <progress max={100} value={pct} aria-label={t("ondevice.downloadLabel", { name: title })} />}
       </span>
       <span class="row">
         {p.status === "done" ? (sure
-          ? <><button class="btn danger" onClick={() => { setSure(false); void removeNativeStt(); }}>{t("ondevice.remove")}</button><button class="link" onClick={() => setSure(false)}>{t("ondevice.cancel")}</button></>
+          ? <><button class="btn danger" onClick={() => { setSure(false); void model.remove(); }}>{t("ondevice.remove")}</button><button class="link" onClick={() => setSure(false)}>{t("ondevice.cancel")}</button></>
           : <button class="link" onClick={() => setSure(true)}>{t("ondevice.remove")}</button>)
-          : busy ? <button class="link" onClick={() => void pauseNativeStt()}>{t("ondevice.pause")}</button>
+          : busy ? <button class="link" onClick={() => void model.pause()}>{t("ondevice.pause")}</button>
           : <>
-            <button class="btn ghost" onClick={() => void startNativeStt()}>{t(p.got ? "ondevice.resume" : "ondevice.download")}</button>
-            {p.got ? <button class="link" onClick={() => void removeNativeStt()}>{t("ondevice.remove")}</button> : null}
+            <button class="btn ghost" onClick={() => void model.start()}>{t(p.got ? "ondevice.resume" : "ondevice.download")}</button>
+            {p.got ? <button class="link" onClick={() => void model.remove()}>{t("ondevice.remove")}</button> : null}
           </>}
       </span>
     </li>

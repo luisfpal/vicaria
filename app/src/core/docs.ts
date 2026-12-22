@@ -35,6 +35,8 @@ export const DOCS = {
   mymodels: asMap("vic:mymodels:v1"),
   mydisciplines: asMap("vic:mydisciplines:v1"),
   tocfix: asMap("vic:tocfix:v1"),
+  // links the web app asked a paired phone or computer to save (ui/errands.ts)
+  errands: asMap("vic:errands:v1"),
 } satisfies Record<string, Codec>;
 export type DocKey = keyof typeof DOCS;
 const KEYS = Object.keys(DOCS) as DocKey[];
@@ -49,8 +51,8 @@ export const DEVICE_KEYS = [
   "vic:ask:web", "vic:ask:way", "vic:ask:speak", "vic:ai:local", "vic:ai:active", "vic:close:", "vic:aimodels:", "vic:aikey:",
   "vic:wiser:spend", "vic:wiser:notified", "vic:translate:lang", "vic:shell", "vic:sec", "vic:pod:pending", "vic:paint0",
   "vic:or:verifier", "vic:ops", "vic:note", "vic:mf:", "vic:marks", "vic:library", "vic:lib1", "vic:lang", "vic:head",
-  "vic:graph", "vic:gmode", "vic:fold", "vic:libview", "vic:classic-id", "vic:ai:chatgpt", "vicaria.sys.voice",
-  "vic:voice:engine", "vic:voice:openai", "vic:voice:gemini", "vic:libchat:speak", "vic:yt:rate", "vic:yt:pos:", "vic:yt:cc", "vic:review:recall",
+  "vic:graph", "vic:gmode", "vic:fold", "vic:libview", "vic:classic-id", "vic:ai:chatgpt", "vic:chatgpt:welcomed", "vicaria.sys.voice",
+  "vic:voice:engine", "vic:voice:openai", "vic:voice:gemini", "vic:libchat:speak", "vic:yt:rate", "vic:yt:pos:", "vic:yt:cc", "vic:pod:rate", "vic:review:recall",
 ];
 
 // ---- pure: fold the log into documents ----

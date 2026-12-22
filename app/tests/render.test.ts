@@ -107,4 +107,10 @@ describe("rendering answers", () => {
     expect((paras[1].match(/data-cite="1.61"/g) || []).length).toBe(1);
     expect(paras[0]).toContain("Faith. Facts.");
   });
+  it("keeps a repeated chip the sentence uses as a word, so no sentence loses its words", () => {
+    // a model's answer about a podcast: "a follow-up under [0.59], where ... [0.59]." read "a follow-up under, where"
+    const html = renderAnswer("The passage under [0.59], where he ties it back, is the key [0.59].", { sent: new Set(["0.59"]) });
+    expect((html.match(/data-cite="0.59"/g) || []).length).toBe(2);
+    expect(html).not.toMatch(/under,/);
+  });
 });

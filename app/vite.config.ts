@@ -10,6 +10,8 @@ export default defineConfig({
   define: {
     __APP_VERSION__: JSON.stringify(pkg.version),
     __BUILD__: JSON.stringify(build),
+    // the GitHub Pages build for iPad and iPhone (src/web-install.ts)
+    __WEB_INSTALL__: JSON.stringify(process.env.VIC_WEB_INSTALL === "1"),
   },
   worker: { format: "es" },
   // Real browser targets for CSS, so the minifier adds the -webkit- prefixes Safari 16 to 17 and WebKitGTK need. With none

@@ -2,7 +2,7 @@
 // files, and waiting for Wi-Fi where the connection is metered), pause, remove.
 import { client } from "../workers/rpc";
 import { shouldWait, type Progress } from "./downloads";
-import { CATALOG } from "./catalog";
+import { CATALOG, RETIRED_VOICES } from "./catalog";
 
 const w = client(() => new Worker(new URL("../workers/models.worker.ts", import.meta.url), { type: "module" }));
 const state = new Map<string, Progress>();
@@ -33,6 +33,10 @@ export const metered = () => shouldWait(conn());
 let checked: Promise<void> | null = null;
 // what is on the device; models that were downloading when the app closed carry on (unless the connection is metered)
 export function checkModels(): Promise<void> {
+  // only models in the catalog are wanted; a retired voice's wish carries over to the Studio voice
+  const was = wantedIds(), now = new Set([...was].filter(id => CATALOG.some(m => m.id === id)));
+  if (RETIRED_VOICES.some(id => was.has(id))) now.add("voice");
+  if (now.size !== was.size || [...now].some(id => !was.has(id))) setWanted(now);
   return checked ??= w.call<Progress[]>("check", [CATALOG.map(m => m.id)]).then(ps => {
     for (const p of ps) put(p);
     const wanted = wantedIds(); for (const p of ps) if (p.status !== "done" && wanted.has(p.id) && !metered()) void w.call("start", [p.id]);

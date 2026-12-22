@@ -30,6 +30,17 @@ function readAndroidIncomingFile(bridge: AndroidIncomingBridge, name: string): F
   return new File(parts as BlobPart[], name, { type: mimeForIncomingName(name) });
 }
 
+// a link a paired iPad or iPhone could not save itself (ui/errands.ts): saved here, quietly unless it fails
+export async function saveErrand(url: string): Promise<boolean> {
+  const { sourceKey, youtubeIdFromUrl } = await import("../core/article");
+  const key = sourceKey(url);
+  // a video may be here without its words (the web app saved it watch-only): fetched again, the copy with them wins
+  if (!youtubeIdFromUrl(url) && library.get().some(b => b.sourceUrl && sourceKey(b.sourceUrl) === key)) return true;
+  const f = await fetchShared(url);
+  if (f) await importFiles([f], false, false, true);
+  return !!f;
+}
+
 async function importSharedUrl(url: string) {
   // shared again: open the copy we have at once; fetch (and read its pictures) only if the reader asks to replace it
   const { sourceKey } = await import("../core/article");
@@ -47,12 +58,13 @@ async function importSharedUrl(url: string) {
 async function fetchShared(url: string): Promise<File | null> {
   const id = toast(t("importer.adding", { name: url.replace(/^https?:\/\//, "").slice(0, 40) }), { sticky: true });
   try {
-    const [{ fetchArticleEpub, youtubeIdFromUrl }, { invoke }] = await Promise.all([import("../core/article"), import("@tauri-apps/api/core")]);
+    const [{ fetchArticleEpub, youtubeIdFromUrl, isMediaUrl }, { invoke }] = await Promise.all([import("../core/article"), import("@tauri-apps/api/core")]);
     const fetchBytes = async (u: string) => {
       try { return new Uint8Array(await invoke<ArrayBuffer>("native_fetch_bytes", { url: u })); } catch { return null; }
     };
     const { bytes, filename } = youtubeIdFromUrl(url)
       ? await (await import("./video-import")).fetchVideoEpub(url)
+      : isMediaUrl(url) ? await (await import("./podcast-import")).fetchPodcastEpub(url)
       : await fetchArticleEpub(url, u => invoke<string>("native_fetch_text", { url: u }), {
         fetchBytes,
         describeImages: (imgs, ctx, l) => import("./read-slides").then(m => m.readSlidesWithProgress(imgs, ctx, l)),

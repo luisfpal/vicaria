@@ -87,7 +87,7 @@ export function Devices() {
     </div>
     {scanning && Scanner && <Scanner onCode={c => void join(c)} onClose={() => setScanning(false)} />}
     <p class="muted small">{t("sync.haveCode")}</p>
-    <div class="row"><input class="code" value={typed} placeholder={t("sync.codePlaceholder")} aria-label={t("sync.pairingCode")} onInput={e => setTyped((e.target as HTMLInputElement).value)} /><button class="btn ghost" disabled={!typed.trim()} onClick={() => void join(typed)}>{t("sync.joinButton")}</button></div>
+    <div class="row"><input class="code" autocapitalize="off" autocorrect="off" spellcheck={false} value={typed} placeholder={t("sync.codePlaceholder")} aria-label={t("sync.pairingCode")} onInput={e => setTyped((e.target as HTMLInputElement).value)} /><button class="btn ghost" disabled={!typed.trim()} onClick={() => void join(typed)}>{t("sync.joinButton")}</button></div>
   </section>;
 
   const arriving = Object.entries(st?.books ?? {});
@@ -115,7 +115,7 @@ export function Devices() {
         <button class="btn" onClick={() => void openScanner()}>{t("sync.scanButton")}</button>
       </div>
       {scanning && Scanner && <Scanner onCode={c => void join(c)} onClose={() => setScanning(false)} />}
-      <div class="row"><input class="code" value={typed} placeholder={t("sync.codePlaceholder")} aria-label={t("sync.pairingCode")} onInput={e => setTyped((e.target as HTMLInputElement).value)} />
+      <div class="row"><input class="code" autocapitalize="off" autocorrect="off" spellcheck={false} value={typed} placeholder={t("sync.codePlaceholder")} aria-label={t("sync.pairingCode")} onInput={e => setTyped((e.target as HTMLInputElement).value)} />
         <button class="btn ghost" disabled={!typed.trim()} onClick={() => void join(typed)}>{t("sync.joinButton")}</button></div>
     </div>}
     <details><summary>{t("sync.more")}</summary>

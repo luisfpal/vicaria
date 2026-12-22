@@ -83,7 +83,7 @@ if (SHOTS) await p.screenshot({ path: `${SHOTS}/firstrun_after_isolation.png` })
 
 // ---- the list in Settings ----
 await p.goto(BASE + "/settings#models"); await p.locator("#device").waitFor();
-for (const id of ["voice-en", "voice-es", "search", "speech"]) if (!await row(p, id).count()) fail(`no row for ${id}`);
+for (const id of ["voice", "search", "speech"]) if (!await row(p, id).count()) fail(`no row for ${id}`);
 const txt = await row(p, "search").innerText();
 if (!/Search by meaning/.test(txt) || !/\b3(2\d|3\d) MB\b/.test(txt) || !/Download/.test(txt)) fail(`search row: ${txt.replace(/\n/g, " | ")}`);
 await p.waitForFunction(() => /No model files are on this device/.test(document.querySelector("[data-used]")?.innerText ?? ""), null, { timeout: 3000 }).catch(() => fail("space used before any download"));

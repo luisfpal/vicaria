@@ -25,6 +25,6 @@ export const linkOf = (p: Pairing, base: string) => {
 };
 export function parseCode(text: string): Pairing | null {
   const cleaned = String(text).trim().replace(/^.*#pair=/, "").replace(/^vicaria:\/\/pair\//i, "");
-  const m = cleaned.match(/^EXC1\.(cp-[a-z0-9]{1,36})\.([A-Za-z0-9_-]{43})$/);
+  const m = cleaned.match(/(?:^|[^A-Za-z0-9])EXC1\.(cp-[a-z0-9]{1,36})\.([A-Za-z0-9_-]{43})(?![A-Za-z0-9_-])/);
   return m ? { lib: m[1], key: m[2], relays: [] } : null;
 }

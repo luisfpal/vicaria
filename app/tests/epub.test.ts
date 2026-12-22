@@ -162,6 +162,8 @@ describe("author roles", () => {
     const { doc: pgDoc } = await parseEpub(legacyPg);
     expect(pgDoc.meta.kind).toBe("article");
     expect(pgDoc.meta.sourceUrl).toBe("https://paulgraham.com/greatwork.html");
+    // the reader strips this arrow from copies saved before 1.3 (iOS draws it as an emoji): ui/bookcache.ts matches it exactly
+    expect(pgDoc.sections[0].html).toContain(" ↗</a>");
 
     const normalBook = makeEpub(
       { "c1.xhtml": `<h1>Chapter 1</h1><p>Call me Ishmael.</p>`, "c2.xhtml": `<h1>Chapter 2</h1><p>The carpet-bag.</p>` },

@@ -217,13 +217,48 @@ function EssayList(p: { busy: boolean; save: (href: string, title: string, autho
   );
 }
 
+// Essays almost anyone can read and gain from, by people with a record behind them (Bezos's letters, Munger's talks,
+// Jorgenson, Housel, Graham): no programming, machine learning or other specialist pieces (Karpathy, Gwern and Dijkstra
+// were taken out for that). Each one was imported through extractArticle before it went in.
+// the first look shows one essay from each of six writers (in list order, the list put five Bezos letters first)
+export const firstPicks = (picks: [string, string, string][]) => { const seen = new Set<string>(); return picks.filter(([, , a]) => !seen.has(a) && !!seen.add(a)).slice(0, 6); };
 export const ESSAY_PICKS: [string, string, string][] = [
+  ["https://www.aboutamazon.com/news/company-news/amazons-original-1997-letter-to-shareholders", "1997 Letter to Shareholders", "Jeff Bezos"],
+  ["https://www.aboutamazon.com/news/company-news/2016-letter-to-shareholders", "2016 Letter to Shareholders", "Jeff Bezos"],
+  ["https://www.aboutamazon.com/news/company-news/2017-letter-to-shareholders", "2017 Letter to Shareholders", "Jeff Bezos"],
+  ["https://www.aboutamazon.com/news/company-news/2018-letter-to-shareholders", "2018 Letter to Shareholders", "Jeff Bezos"],
+  ["https://www.aboutamazon.com/news/company-news/2020-letter-to-shareholders", "2020 Letter to Shareholders", "Jeff Bezos"],
+  ["https://jamesclear.com/great-speeches/2005-stanford-commencement-address-by-steve-jobs", "Stanford Commencement Address", "Steve Jobs"],
+  ["https://www.codusoperandi.com/posts/increasing-your-luck-surface-area", "Increasing Your Luck Surface Area", "Jason Roberts"],
+  ["https://www.navalmanack.com/almanack-of-naval-ravikant/how-to-get-lucky", "How to Get Lucky", "Naval Ravikant"],
+  ["https://www.ejorgenson.com/blog/who-do-you-have-to-become-to-win", "Who Do You Have to Become to Win?", "Eric Jorgenson"],
+  ["https://www.ejorgenson.com/blog/power-law-mantras", "Three Mantras for a Power Law Life", "Eric Jorgenson"],
+  ["https://www.ejorgenson.com/blog/seven-legends-of-leverage", "Seven Legends of Leverage", "Eric Jorgenson"],
+  ["https://www.ejorgenson.com/blog/preferential-attachment", "Why Winners Keep Winning", "Eric Jorgenson"],
+  ["https://www.ejorgenson.com/blog/average-is-awful", "Average Is Awful", "Eric Jorgenson"],
+  ["https://www.ejorgenson.com/blog/you-are-five-layers", "You Are Five Layers", "Eric Jorgenson"],
+  ["https://www.ejorgenson.com/blog/doing-elegant-work", "Doing Elegant Work", "Eric Jorgenson"],
+  ["https://www.berkshirehathaway.com/letters/1987.html", "1987 Chairman's Letter (Mr. Market)", "Warren Buffett"],
+  ["https://fs.blog/great-talks/a-lesson-on-worldly-wisdom/", "A Lesson on Elementary Worldly Wisdom", "Charlie Munger"],
+  ["https://jamesclear.com/great-speeches/2007-usc-law-school-commencement-address-by-charlie-munger", "2007 USC Law Commencement Address", "Charlie Munger"],
+  ["https://jamesclear.com/great-speeches/this-is-water-by-david-foster-wallace", "This Is Water", "David Foster Wallace"],
+  ["https://en.wikisource.org/wiki/Moral_letters_to_Lucilius/Letter_1", "On Saving Time", "Seneca"],
+  ["https://paulgraham.com/vb.html", "Life is Short", "Paul Graham"],
+  ["https://paulgraham.com/procrastination.html", "Good and Bad Procrastination", "Paul Graham"],
+  ["https://paulgraham.com/top.html", "The Top Idea in Your Mind", "Paul Graham"],
+  ["https://collabfund.com/blog/ideas-that-changed-my-life/", "Ideas That Changed My Life", "Morgan Housel"],
+  ["https://collabfund.com/blog/the-three-sides-of-risk/", "The Three Sides of Risk", "Morgan Housel"],
+  ["https://collabfund.com/blog/little-ways-the-world-works/", "Little Ways the World Works", "Morgan Housel"],
+  ["https://jamesclear.com/continuous-improvement", "Continuous Improvement", "James Clear"],
+  ["https://fs.blog/first-principles/", "First Principles", "Shane Parrish"],
+  ["https://waitbutwhy.com/2018/04/picking-career.html", "How to Pick a Career", "Tim Urban"],
+  ["https://pmarchive.com/guide_to_personal_productivity.html", "Guide to Personal Productivity", "Marc Andreessen"],
+  ["https://sive.rs/obvious", "Obvious to You. Amazing to Others.", "Derek Sivers"],
   ["https://paulgraham.com/greatwork.html", "How to Do Great Work", "Paul Graham"],
   ["https://blog.samaltman.com/how-to-be-successful", "How To Be Successful", "Sam Altman"],
   ["https://fs.blog/mental-models/", "Mental Models", "Shane Parrish"],
   ["https://www.cs.virginia.edu/~robins/YouAndYourResearch.html", "You and Your Research", "Richard Hamming"],
   ["https://nav.al/rich", "How to Get Rich", "Naval Ravikant"],
-  ["https://andymatuschak.org/books/", "Why Books Don't Work", "Andy Matuschak"],
   ["https://en.wikisource.org/wiki/Essays:_First_Series/Self-Reliance", "Self-Reliance", "Ralph Waldo Emerson"],
   ["https://paulgraham.com/love.html", "How to Do What You Love", "Paul Graham"],
   ["https://waitbutwhy.com/2015/12/the-tail-end.html", "The Tail End", "Tim Urban"],
@@ -232,7 +267,6 @@ export const ESSAY_PICKS: [string, string, string][] = [
   ["https://kk.org/thetechnium/1000-true-fans/", "1,000 True Fans", "Kevin Kelly"],
   ["https://calteches.library.caltech.edu/51/2/CargoCult.htm", "Cargo Cult Science", "Richard Feynman"],
   ["https://www.w3.org/History/1945/vbush/vbush-all.shtml", "As We May Think", "Vannevar Bush"],
-  ["https://www.cs.utexas.edu/~EWD/transcriptions/EWD03xx/EWD340.html", "The Humble Programmer", "Edsger Dijkstra"],
   ["https://www.orwellfoundation.com/the-orwell-foundation/orwell/essays-and-other-works/politics-and-the-english-language/", "Politics and the English Language", "George Orwell"],
   ["https://paulgraham.com/ds.html", "Do Things that Don't Scale", "Paul Graham"],
   ["https://paulgraham.com/makersschedule.html", "Maker's Schedule, Manager's Schedule", "Paul Graham"],
@@ -248,16 +282,10 @@ export const ESSAY_PICKS: [string, string, string][] = [
   ["https://paulgraham.com/cities.html", "Cities and Ambition", "Paul Graham"],
   ["https://paulgraham.com/mean.html", "Mean People Fail", "Paul Graham"],
   ["https://paulgraham.com/useful.html", "How to Write Usefully", "Paul Graham"],
-  ["https://paulgraham.com/avg.html", "Beating the Averages", "Paul Graham"],
   ["https://blog.samaltman.com/the-days-are-long-but-the-decades-are-short", "The Days Are Long But The Decades Are Short", "Sam Altman"],
   ["https://blog.samaltman.com/productivity", "Productivity", "Sam Altman"],
   ["https://blog.samaltman.com/idea-generation", "Idea Generation", "Sam Altman"],
   ["https://darioamodei.com/machines-of-loving-grace", "Machines of Loving Grace", "Dario Amodei"],
-  ["https://gwern.net/blog/2026/make-me-care", "Make Me Care", "Gwern Branwen"],
-  ["https://gwern.net/scaling-hypothesis", "The Scaling Hypothesis", "Gwern Branwen"],
-  ["https://gwern.net/tool-ai", "Why Tool AIs Want to Be Agent AIs", "Gwern Branwen"],
-  ["https://gwern.net/spaced-repetition", "Spaced Repetition for Efficient Learning", "Gwern Branwen"],
-  ["https://gwern.net/littlewood", "The Melancholy of Subculture Society", "Gwern Branwen"],
   ["https://nav.al/seek-wealth", "Seek Wealth, Not Money or Status", "Naval Ravikant"],
   ["https://nav.al/specific-knowledge", "Arm Yourself With Specific Knowledge", "Naval Ravikant"],
   ["https://collabfund.com/blog/the-psychology-of-money/", "The Psychology of Money", "Morgan Housel"],
@@ -272,38 +300,12 @@ export const ESSAY_PICKS: [string, string, string][] = [
   ["https://patrickcollison.com/fast", "Fast", "Patrick Collison"],
   ["https://patrickcollison.com/advice", "Advice", "Patrick Collison"],
   ["https://kk.org/thetechnium/scenius-or-comm/", "Scenius, or Communal Genius", "Kevin Kelly"],
-  ["https://worrydream.com/ExplorableExplanations/", "Explorable Explanations", "Bret Victor"],
-  ["https://worrydream.com/LearnableProgramming/", "Learnable Programming", "Bret Victor"],
-  ["https://worrydream.com/ClimateChange/", "What Can a Technologist Do About Climate Change?", "Bret Victor"],
-  ["https://augmentingcognition.com/ltm.html", "Augmenting Long-Term Memory", "Michael Nielsen"],
-  ["https://cognitivemedium.com/tat/index.html", "How Can We Develop Transformative Tools for Thought?", "Andy Matuschak & Michael Nielsen"],
-  ["https://danluu.com/p95-skill/", "Some Reasons to Work on Productivity and Velocity", "Dan Luu"],
-  ["https://danluu.com/simple-architectures/", "Simple Architectures", "Dan Luu"],
-  ["https://www.ribbonfarm.com/2009/10/07/the-gervais-principle-or-the-office-according-to-the-office/", "The Gervais Principle", "Venkatesh Rao"],
-  ["https://www.ribbonfarm.com/2010/07/26/a-big-little-idea-called-legibility/", "A Big Little Idea Called Legibility", "Venkatesh Rao"],
-  ["https://www.ribbonfarm.com/2011/06/08/a-brief-history-of-the-corporation-1600-to-2100/", "A Brief History of the Corporation", "Venkatesh Rao"],
-  ["https://slatestarcodex.com/2014/07/30/meditations-on-moloch/", "Meditations on Moloch", "Scott Alexander"],
-  ["https://slatestarcodex.com/2014/09/30/i-can-tolerate-anything-except-the-outgroup/", "I Can Tolerate Anything Except the Outgroup", "Scott Alexander"],
-  ["https://slatestarcodex.com/2019/06/04/book-review-the-secret-of-our-success/", "Book Review: The Secret of Our Success", "Scott Alexander"],
   ["https://www.notboring.co/p/the-great-online-game", "The Great Online Game", "Packy McCormick"],
-  ["https://stratechery.com/2015/aggregation-theory/", "Aggregation Theory", "Ben Thompson"],
-  ["https://stratechery.com/2017/defining-aggregators/", "Defining Aggregators", "Ben Thompson"],
-  ["https://karpathy.github.io/2015/05/21/rnn-effectiveness/", "The Unreasonable Effectiveness of Recurrent Neural Networks", "Andrej Karpathy"],
-  ["https://karpathy.github.io/2019/04/25/recipe/", "A Recipe for Training Neural Networks", "Andrej Karpathy"],
-  ["https://karpathy.github.io/2022/03/14/lecun1989/", "Deep Neural Nets: 33 Years Ago and 33 Years from Now", "Andrej Karpathy"],
-  ["https://colah.github.io/posts/2015-08-Understanding-LSTMs/", "Understanding LSTM Networks", "Christopher Olah"],
-  ["https://colah.github.io/posts/2015-09-Visual-Information/", "Visual Information Theory", "Christopher Olah"],
   ["https://www.orwellfoundation.com/the-orwell-foundation/orwell/essays-and-other-works/why-i-write/", "Why I Write", "George Orwell"],
   ["https://www.orwellfoundation.com/the-orwell-foundation/orwell/essays-and-other-works/shooting-an-elephant/", "Shooting an Elephant", "George Orwell"],
-  ["https://www.cs.utexas.edu/~EWD/transcriptions/EWD04xx/EWD447.html", "On the Role of Scientific Thought", "Edsger Dijkstra"],
-  ["https://norvig.com/21-days.html", "Teach Yourself Programming in Ten Years", "Peter Norvig"],
-  ["https://www.joelonsoftware.com/2000/04/06/things-you-should-never-do-part-i/", "Things You Should Never Do, Part I", "Joel Spolsky"],
-  ["https://www.joelonsoftware.com/2002/11/11/the-law-of-leaky-abstractions/", "The Law of Leaky Abstractions", "Joel Spolsky"],
-  ["https://www.kalzumeus.com/2011/10/28/dont-call-yourself-a-programmer/", "Don't Call Yourself A Programmer, And Other Career Advice", "Patrick McKenzie"],
   ["https://www.kalzumeus.com/2012/01/23/salary-negotiation/", "Salary Negotiation: Make More Money, Be More Valued", "Patrick McKenzie"],
   ["https://meltingasphalt.com/crony-beliefs/", "Crony Beliefs", "Kevin Simler"],
   ["https://meltingasphalt.com/ads-dont-work-that-way/", "Ads Don't Work That Way", "Kevin Simler"],
-  ["https://idlewords.com/talks/website_obesity.htm", "The Website Obesity Crisis", "Maciej Cegłowski"],
   ["https://www.benkuhn.net/hard/", "Impact, agency, and taste", "Ben Kuhn"],
   ["https://blog.rootsofprogress.org/why-did-we-wait-so-long-for-the-bicycle", "Why Did We Wait So Long for the Bicycle?", "Jason Crawford"],
   ["https://sive.rs/hellyeah", "No Yes. Either HELL YEAH! or No.", "Derek Sivers"],
@@ -312,12 +314,11 @@ export const ESSAY_PICKS: [string, string, string][] = [
   ["https://fs.blog/chestertons-fence/", "Chesterton's Fence: A Lesson in Second-Order Thinking", "Shane Parrish"],
   ["https://fs.blog/inversion/", "Inversion: The Crucial Thinking Skill Nobody Ever Taught You", "Shane Parrish"],
   ["https://www.berkshirehathaway.com/letters/1983.html", "1983 Chairman's Letter (Owner's Manual)", "Warren Buffett"],
-  ["https://terrytao.wordpress.com/career-advice/does-one-have-to-be-a-genius-to-do-maths/", "Does One Have to Be a Genius to Do Maths?", "Terence Tao"],
   ["https://moores.samaltman.com/", "Moore's Law for Everything", "Sam Altman"],
-  ["https://www.aboutamazon.com/news/company-news/2016-letter-to-shareholders", "2016 Letter to Shareholders", "Jeff Bezos"],
   ["https://danwang.co/definite-optimism-as-human-capital/", "Definite Optimism as Human Capital", "Dan Wang"],
   ["https://nabeelqu.co/understanding", "How to Understand Things", "Nabeel Qureshi"],
 ];
+const FIRST_PICKS = firstPicks(ESSAY_PICKS);
 
 function ArticleCard() {
   const [url, setUrl] = useState("");
@@ -334,14 +335,16 @@ function ArticleCard() {
     await importFiles([file], true, false, true);
   }
 
+  async function errandOr(link: string) {
+    if (!(await (await import("./errands")).sendErrand(link))) toast(t("errands.pairFirst"), { ms: 9000 });
+  }
+
   async function fetchText(targetUrl: string): Promise<string> {
     if (isNative()) {
       const { invoke } = await import("@tauri-apps/api/core");
       return await invoke<string>("native_fetch_text", { url: targetUrl });
     }
-    const r = await fetch(targetUrl, { signal: AbortSignal.timeout(15000) });
-    if (!r.ok) throw new Error(`HTTP ${r.status}`);
-    return await r.text();
+    return (await import("../core/web-fetch")).webFetchText(targetUrl);
   }
 
   async function saveUrl(overrideUrl?: string, known?: { title: string; author: string }) {
@@ -357,9 +360,12 @@ function ArticleCard() {
       // 1) YouTube videos: 4-tier zero-API-key pipeline (InnerTube captions -> local Whisper audio -> Gemini -> Watch-first)
       if (mod.isMediaUrl(clean)) {
         const yt = !!mod.youtubeIdFromUrl(clean);
-        if (!yt) { toast(t("article.media"), { ms: 7000 }); return; }
-        const r = await (await import("./video-import")).fetchVideoEpub(clean);
+        // a podcast episode: its audio, notes and transcript come from the show's feed, which only the apps can read
+        // a podcast's feed and audio, and a video's words, are what a paired phone or computer fetches for the web app
+        if (!yt && !isNative()) { await errandOr(clean); if (!overrideUrl) setUrl(""); return; }
+        const r = yt ? await (await import("./video-import")).fetchVideoEpub(clean) : await (await import("./podcast-import")).fetchPodcastEpub(clean);
         await importArticleBytes(r.title, r.bytes);
+        if (r.watchOnly && !isNative()) void (await import("./errands")).sendErrand(clean);
         if (!overrideUrl) setUrl("");
         return;
       }
@@ -386,9 +392,8 @@ function ArticleCard() {
       if (!overrideUrl) setUrl("");
     } catch (e) {
       const msg = articleProblem(e);
-      if (!isNative() && /failed to fetch|cors|network|load failed/i.test(msg)) {
-        setPasteMode(true);
-        toast(t("discover.artCorsHint"), { ms: 7000 });
+      if (!isNative() && /failed to fetch|cors|network|load failed|HTTP 4|HTTP 5/i.test(msg)) {
+        if (!(await (await import("./errands")).sendErrand(clean))) { setPasteMode(true); toast(t("discover.artCorsHint"), { ms: 7000 }); }
       } else {
         toast(t("discover.couldNotAdd", { title: clean, error: msg }), { ms: 7000 });
       }
@@ -420,7 +425,7 @@ function ArticleCard() {
       </form>
       <div class="row essay-picks">
         <span class="muted small">{t("discover.essayPicks")}</span>
-        {!showAllEssays && ESSAY_PICKS.slice(0, 6).map(([href, title, author]) => (
+        {!showAllEssays && FIRST_PICKS.map(([href, title, author]) => (
           <button key={href} type="button" class="chip small" disabled={busy} onClick={() => void saveUrl(href, { title, author })}>{title}</button>
         ))}
         <button type="button" class="link small" aria-expanded={showAllEssays} onClick={() => setShowAllEssays(v => !v)}>

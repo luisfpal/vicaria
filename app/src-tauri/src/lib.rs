@@ -1,11 +1,17 @@
 #[cfg(desktop)]
 mod ai_cli;
 mod siwc;
+#[cfg(target_os = "ios")]
+mod ios;
 mod web_rag;
 #[cfg(not(any(target_os = "ios", all(target_os = "macos", target_arch = "x86_64"))))]
 mod stt;
 #[cfg(not(any(target_os = "ios", all(target_os = "macos", target_arch = "x86_64"))))]
 mod tts;
+#[cfg(not(any(target_os = "ios", all(target_os = "macos", target_arch = "x86_64"))))]
+mod dl;
+#[cfg(not(any(target_os = "ios", all(target_os = "macos", target_arch = "x86_64"))))]
+mod asr;
 
 // Intel Macs and iOS have no prebuilt ORT 1.28 static binary; stub commands return "unsupported"
 // so the UI cleanly falls back to the built-in OS voice/dictation engines.
@@ -35,6 +41,17 @@ mod stt {
     pub fn remove(_: &AppHandle) -> Result<(), String> { Ok(()) }
     pub async fn warm(_: AppHandle) -> Result<(), String> { Err("unsupported".into()) }
     pub async fn transcribe(_: AppHandle, _: Vec<f32>, _: Vec<String>) -> Result<String, String> { Err("unsupported".into()) }
+}
+
+#[cfg(any(target_os = "ios", all(target_os = "macos", target_arch = "x86_64")))]
+mod asr {
+    use tauri::AppHandle;
+    pub async fn download(_: &AppHandle) -> Result<(), String> { Err("unsupported".into()) }
+    pub fn pause() {}
+    pub fn remove(_: &AppHandle) -> Result<(), String> { Ok(()) }
+    pub fn status(_: &AppHandle) -> Result<(), String> { Err("unsupported".into()) }
+    pub async fn transcribe(_: AppHandle, _: String, _: String) -> Result<Vec<(f64, String)>, String> { Err("unsupported".into()) }
+    pub fn stop() {}
 }
 
 use std::collections::HashMap;
@@ -114,8 +131,14 @@ fn build_safe_client() -> Result<reqwest::Client, String> {
 }
 
 fn build_client_from(bind: Option<std::net::IpAddr>) -> Result<reqwest::Client, String> {
-    let policy = reqwest::redirect::Policy::custom(|attempt| {
-        if attempt.previous().len() >= 5 {
+    build_client_with(bind, 5, 30)
+}
+
+// Podcast audio reaches its file through a chain of measurement hops (podtrac, chartable, podscribe, the host's CDN):
+// eight redirects were seen on one episode, all https, each checked like the first address.
+fn build_client_with(bind: Option<std::net::IpAddr>, max_redirects: usize, timeout_secs: u64) -> Result<reqwest::Client, String> {
+    let policy = reqwest::redirect::Policy::custom(move |attempt| {
+        if attempt.previous().len() >= max_redirects {
             return attempt.error("Too many redirects.");
         }
         match validate_public_https_url(attempt.url()) {
@@ -125,7 +148,7 @@ fn build_client_from(bind: Option<std::net::IpAddr>) -> Result<reqwest::Client, 
     });
     reqwest::Client::builder()
         .user_agent("Vicaria/1.1")
-        .timeout(Duration::from_secs(30))
+        .timeout(Duration::from_secs(timeout_secs))
         .connect_timeout(Duration::from_secs(6))
         .local_address(bind)
         .redirect(policy)
@@ -256,6 +279,62 @@ fn native_read_incoming(app: AppHandle, name: String) -> Result<Response, String
         }
     }
     Err("file not found".into())
+}
+
+// A piece of a public file: podcast audio goes to the transcriber about ten minutes at a time, and a long show's feed
+// is read from its start. The answer is the file's whole size (8 bytes, little-endian; 0 when the server does not
+// say) followed by the bytes from `start` to `end` inclusive (fewer at the end of the file).
+const MAX_RANGE_BYTES: u64 = 48 * 1024 * 1024;
+#[tauri::command]
+async fn native_fetch_range(url: String, start: u64, end: u64) -> Result<Response, String> {
+    if end < start || end - start >= MAX_RANGE_BYTES {
+        return Err("Range too large.".into());
+    }
+    let parsed = reqwest::Url::parse(&url).map_err(|_| "Invalid URL.".to_string())?;
+    validate_public_https_url(&parsed)?;
+    let resp = build_client_with(None, 12, 300)?
+        .get(parsed)
+        .header(reqwest::header::RANGE, format!("bytes={start}-{end}"))
+        .send()
+        .await
+        .map_err(|e| format!("download failed: {e}"))?;
+    let status = resp.status().as_u16();
+    if status == 416 {
+        return Ok(Response::new(0u64.to_le_bytes().to_vec()));
+    }
+    if status != 200 && status != 206 {
+        return Err(format!("HTTP {status}"));
+    }
+    let ranged = status == 206;
+    let total = resp
+        .headers()
+        .get(reqwest::header::CONTENT_RANGE)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.rsplit('/').next())
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .or(if ranged { None } else { resp.content_length() })
+        .unwrap_or(0);
+    let want = (end - start + 1) as usize;
+    // a server that ignores Range sends the whole file: skip to `start` and stop once the piece is complete
+    let mut skip = if ranged { 0 } else { start as usize };
+    let mut out = Vec::with_capacity(8 + want.min(16 * 1024 * 1024));
+    out.extend_from_slice(&total.to_le_bytes());
+    let mut stream = resp.bytes_stream();
+    while let Some(chunk) = stream.next().await {
+        let data = chunk.map_err(|e| format!("read response: {e}"))?;
+        let mut d: &[u8] = &data;
+        if skip > 0 {
+            let n = skip.min(d.len());
+            skip -= n;
+            d = &d[n..];
+        }
+        let room = 8 + want - out.len();
+        out.extend_from_slice(&d[..d.len().min(room)]);
+        if out.len() >= 8 + want {
+            break;
+        }
+    }
+    Ok(Response::new(out))
 }
 
 #[tauri::command]
@@ -459,6 +538,37 @@ async fn native_stt_transcribe(app: AppHandle, samples: Vec<f32>, langs: Option<
     stt::transcribe(app, samples, langs.unwrap_or_default()).await
 }
 
+// A podcast episode's transcript written on the device (asr.rs)
+#[tauri::command]
+fn native_asr_status(app: AppHandle) -> Result<impl serde::Serialize, String> {
+    asr::status(&app)
+}
+
+#[tauri::command]
+async fn native_asr_download(app: AppHandle) -> Result<(), String> {
+    asr::download(&app).await
+}
+
+#[tauri::command]
+fn native_asr_pause() {
+    asr::pause();
+}
+
+#[tauri::command]
+fn native_asr_remove(app: AppHandle) -> Result<(), String> {
+    asr::remove(&app)
+}
+
+#[tauri::command]
+async fn native_asr_transcribe(app: AppHandle, key: String, url: String) -> Result<Vec<(f64, String)>, String> {
+    asr::transcribe(app, key, url).await
+}
+
+#[tauri::command]
+fn native_asr_stop() {
+    asr::stop();
+}
+
 // Sign in with ChatGPT (siwc.rs): the reader's ChatGPT plan, on every platform the app runs on
 #[tauri::command]
 async fn chatgpt_begin(app: AppHandle) -> Result<String, String> {
@@ -466,7 +576,10 @@ async fn chatgpt_begin(app: AppHandle) -> Result<String, String> {
 }
 #[tauri::command]
 async fn chatgpt_finish(app: AppHandle) -> Result<siwc::Status, String> {
-    siwc::finish(&siwc::Ctx::of(&app)?).await
+    let r = siwc::finish(&siwc::Ctx::of(&app)?).await;
+    #[cfg(target_os = "ios")]
+    ios::close_sheet();
+    r
 }
 #[tauri::command]
 async fn chatgpt_cancel() {
@@ -500,7 +613,10 @@ async fn openrouter_begin() -> Result<String, String> {
 }
 #[tauri::command]
 async fn openrouter_finish() -> Result<String, String> {
-    siwc::or_finish(None).await
+    let r = siwc::or_finish(None).await;
+    #[cfg(target_os = "ios")]
+    ios::close_sheet();
+    r
 }
 #[tauri::command]
 async fn openrouter_cancel() {
@@ -625,6 +741,7 @@ pub fn run() {
             native_list_incoming,
             native_read_incoming,
             native_fetch_bytes,
+            native_fetch_range,
             native_fetch_text,
             native_youtube_player,
             native_web_search,
@@ -656,6 +773,12 @@ pub fn run() {
             native_stt_remove,
             native_stt_warm,
             native_stt_transcribe,
+            native_asr_status,
+            native_asr_download,
+            native_asr_pause,
+            native_asr_remove,
+            native_asr_transcribe,
+            native_asr_stop,
         ]);
     // Desktop shells use Tauri's signed updater; Android updates in-app via MainActivity's VicariaUpdater bridge.
     #[cfg(desktop)]

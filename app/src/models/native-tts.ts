@@ -1,4 +1,5 @@
 import { normalizeForSpeech } from "../core/tts-normalize";
+import { STUDIO_LANGS, studioLang } from "./supertonic-text";
 // Bridge to the native Rust Supertonic 3 INT8 voice engine in Tauri (macOS, Linux, Android).
 // Zero overhead outside Tauri (isNativeTts() is false, nothing imported until needed).
 
@@ -27,17 +28,9 @@ export interface NativeTtsProgress {
 }
 
 const VOICE_KEY = "vicaria.studio.voice";
-const WANTED_KEY = "vicaria.studio.wanted";
 
-export const NATIVE_TTS_LANGS = new Set([
-  "en", "es", "fr", "de", "pt", "it", "ko", "ja", "ar", "bg", "cs", "da", "el", "et", "fi",
-  "hi", "hr", "hu", "id", "lt", "lv", "nl", "pl", "ro", "ru", "sk", "sl", "sv", "tr", "uk", "vi",
-]);
-
-export function supportsNativeLang(lang: string): boolean {
-  const base = (lang || "en").toLowerCase().split(/[-_]/)[0] || "en";
-  return NATIVE_TTS_LANGS.has(base);
-}
+export const NATIVE_TTS_LANGS = STUDIO_LANGS;
+export const supportsNativeLang = (lang: string): boolean => !!studioLang(lang);
 
 let supported = true;
 export const isNativeTts = () => supported && typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -56,12 +49,6 @@ export function setStudioVoice(id: string) {
   emit();
 }
 
-export const isStudioWanted = () => {
-  try { return localStorage.getItem(WANTED_KEY) === "1"; } catch { return false; }
-};
-const setStudioWanted = (on: boolean) => {
-  try { if (on) localStorage.setItem(WANTED_KEY, "1"); else localStorage.removeItem(WANTED_KEY); } catch { /* ignore */ }
-};
 
 let state: NativeTtsProgress = { status: "idle", got: 0, total: 107_403_896 };
 const subs = new Set<() => void>();
@@ -95,7 +82,6 @@ export function initNativeTts(): Promise<void> {
 export async function startNativeTts(): Promise<void> {
   if (!isNativeTts()) return;
   await initNativeTts();
-  setStudioWanted(true);
   if (state.status === "done" || state.status === "downloading") return;
   state = { ...state, status: "downloading" };
   emit();
@@ -109,13 +95,11 @@ export async function startNativeTts(): Promise<void> {
 
 export async function pauseNativeTts(): Promise<void> {
   if (!isNativeTts()) return;
-  setStudioWanted(false);
   await tauriInvoke("native_tts_pause").catch(() => {});
 }
 
 export async function removeNativeTts(): Promise<void> {
   if (!isNativeTts()) return;
-  setStudioWanted(false);
   await tauriInvoke("native_tts_remove");
   state = { status: "idle", got: 0, total: state.total };
   emit();

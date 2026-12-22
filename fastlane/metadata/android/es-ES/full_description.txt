@@ -16,4 +16,4 @@ Clásicos gratuitos de Project Gutenberg, Open Library y Wikisource a un toque. 
 
 Para preguntar, inicia sesión con el plan de ChatGPT que ya pagas, con OpenRouter o usa una clave de IA propia (OpenRouter, DeepSeek, OpenAI, Anthropic, Google o xAI). Leer, subrayar, clips, repaso diario, guardar artículos y escuchar funcionan sin ella.
 
-Código abierto, AGPL-3.0.
+Código disponible. Gratis para uso personal y sin fines comerciales.

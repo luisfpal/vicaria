@@ -35,7 +35,7 @@ for (const f of docs) {
   }
 }
 // words the operating system shows, not Vicaria
-const OS_TERMS = new Set(["Open Anyway", "Privacy & Security", "System Settings"]);
+const OS_TERMS = new Set(["Open Anyway", "Privacy & Security", "System Settings", "Share", "Add to Home Screen"]);
 // interface terms: short bold phrases in the README are names of buttons, tabs and screens
 const readme = read("README.md");
 for (const m of readme.matchAll(/\*\*([^*]{2,40})\*\*/g)) {

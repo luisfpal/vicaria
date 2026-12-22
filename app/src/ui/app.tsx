@@ -97,6 +97,8 @@ export function App() {
       }
       (window as unknown as { __vicIncomingReady?: () => void }).__vicIncomingReady = () => { void pickupNativeIncoming(); };
       void pickupNativeIncoming();
+      // links a paired iPad or iPhone asked this app to save (errands.ts)
+      void Promise.all([import("./errands"), import("./native-incoming")]).then(([e, n]) => e.followErrands(n.saveErrand)).catch(console.warn);
       import("@tauri-apps/api/event").then(m => m.listen("native-incoming-file", () => void pickupNativeIncoming())).catch(() => {});
     }
     addEventListener("focus", onFocus);

@@ -10,7 +10,7 @@ import { claimSound } from "../core/one-sound";
 import { saveListenMark, loadListenMark, computeSmartRewind, skipBySeconds, type ListenMark } from "../core/listen-state";
 import { client } from "../workers/rpc";
 import { progressOf, startModel, isWanted, onProgress, checkModels, metered } from "../models/client";
-import { VOICES } from "../models/catalog";
+import { studioLang } from "../models/supertonic-text";
 import {
   isNativeTts,
   initNativeTts,
@@ -21,7 +21,6 @@ import {
   speakNativeTts,
   getStudioVoice,
   setStudioVoice,
-  isStudioWanted,
   supportsNativeLang,
 } from "../models/native-tts";
 import { toast } from "./state";
@@ -48,11 +47,22 @@ let failures = 0;
 const noteFailure = () => { if (++failures >= MAX_FAILURES) broken = true; };
 const noteSuccess = () => { failures = 0; broken = false; };
 let waitingForVoice = false; // the device could not speak: reading waits for the neural voice
+let askedForVoice = false;
 // Pressing Listen used to show a pause button and then about 3 s of nothing while the voice loaded. When no sound
 // starts within half a second of being asked for, the bar says the voice is being prepared, until it is heard.
 let waitTimer = 0;
 function expectSound(my: number) { clearTimeout(waitTimer); waitTimer = window.setTimeout(() => { if (my === token && listen.on && !waitingForVoice) { listen.waiting = true; emit(); } }, 500); }
 function settle() { clearTimeout(waitTimer); waitTimer = 0; if (listen.waiting) { listen.waiting = false; emit(); } }
+
+// The Studio voice has just arrived. With nothing being read (a device with no voice of its own) it starts at once,
+// from this sentence. While the device voice reads, it finishes its sentence and the Studio voice writes the next ones
+// meanwhile, taking over at the next sentence: cutting in mid-sentence meant a pause of 1 to 1.8 s while the first
+// sentence was written, and no lead for the long sentences right after (a second pause on a page without threads).
+function takeOver() {
+  if (!listen.on || listen.engine === "neural" || !neuralFor(meta.lang)) return;
+  if (waitingForVoice) { waitingForVoice = false; void play(i); return; }
+  if (listen.playing) for (let n = 1; n <= 3; n++) void neuralChunk(i + n);
+}
 
 if (isNativeTts()) {
   void initNativeTts().then(() => {
@@ -66,21 +76,17 @@ if (isNativeTts()) {
     if (nativeTtsProgress().status === "done" && !warmed.has("studio")) {
       warmed.add("studio");
       void warmNativeTts().catch(noteFailure);
-      if (listen.on && listen.engine !== "neural" && (listen.playing || waitingForVoice)) {
-        waitingForVoice = false;
-        void play(i);
-      }
+      takeOver();
     }
     emit();
   });
 } else {
   void checkModels();
   onProgress(() => {
-    for (const l of Object.keys(VOICES)) if (progressOf(`voice-${l}`)?.status === "done" && !warmed.has(l)) {
-      warmed.add(l);
-      void voiceWorker.call("warm", [l]).catch(noteFailure);
-      // the neural voice is ready: it takes over now, from the start of the sentence being read
-      if (listen.on && base(meta.lang) === l && (listen.engine !== "neural") && (listen.playing || waitingForVoice)) { waitingForVoice = false; void play(i); }
+    if (progressOf("voice")?.status === "done" && !warmed.has("studio")) {
+      warmed.add("studio");
+      void voiceWorker.call("warm", []).catch(noteFailure);
+      takeOver();
     }
     emit();
   });
@@ -169,13 +175,13 @@ function rangeOf(u: Utt): Range | null {
 }
 
 const base = (lang: string) => lang.toLowerCase().slice(0, 2);
-export const neuralFor = (lang: string) => isNativeTts() ? (supportsNativeLang(lang) ? "studio" : null) : (VOICES[base(lang)] ? `voice-${base(lang)}` : null);
-const neuralReady = (lang: string) => {
-  if (broken) return false;
-  if (isNativeTts()) return supportsNativeLang(lang) && nativeTtsProgress().status === "done";
-  const id = neuralFor(lang);
-  return !!id && progressOf(id)?.status === "done";
-};
+// The Studio voice (Supertonic 3): the desktop and Android apps run it natively, a browser in the voice worker
+export const neuralFor = (lang: string) => isNativeTts() ? (supportsNativeLang(lang) ? "studio" : null) : (studioLang(lang) ? "voice" : null);
+export const studioDone = () => isNativeTts() ? nativeTtsProgress().status === "done" : progressOf("voice")?.status === "done";
+const neuralReady = (lang: string) => !broken && !!neuralFor(lang) && studioDone();
+const speakStudio = (text: string, lang: string, rate: number, voice: string) => isNativeTts()
+  ? speakNativeTts(text, lang, rate, voice)
+  : voiceWorker.call<{ pcm: Float32Array; sampleRate: number }>("speak", [lang, normalizeForSpeech(text, lang), rate, voice]);
 const synth = () => (typeof speechSynthesis !== "undefined" ? speechSynthesis : null);
 const SYS_VOICE_KEY = "vicaria.sys.voice";
 let preferredSysVoice = (() => { try { return localStorage.getItem(SYS_VOICE_KEY) || ""; } catch { return ""; } })();
@@ -220,15 +226,15 @@ export function stopPreview() {
 }
 
 // Hear a short sample of any Studio or system voice before selecting it, without losing the current reading position.
-export async function previewVoice(voiceId: string, lang = "en", mode: "studio" | "system" = isNativeTts() ? "studio" : "system"): Promise<void> {
+export async function previewVoice(voiceId: string, lang = "en", mode: "studio" | "system" = studioDone() ? "studio" : "system"): Promise<void> {
   if (listen.playing) pause();
   stopPreview();
   const my = ++previewToken;
   const code = base(lang || "en");
   const sample = PREVIEW_SAMPLE[code] || "The best books stay with you long after the last page.";
-  if (mode === "studio" && isNativeTts() && nativeTtsProgress().status === "done") {
+  if (mode === "studio" && studioDone()) {
     try {
-      const r = await speakNativeTts(sample, code, 1, voiceId);
+      const r = await speakStudio(sample, code, 1, voiceId);
       if (my !== previewToken || !r?.pcm?.length) return;
       const url = typeof URL !== "undefined" && typeof Blob !== "undefined"
         ? URL.createObjectURL(new Blob([encodeWav(r.pcm, r.sampleRate)], { type: "audio/wav" }))
@@ -376,10 +382,12 @@ function show(u: Utt | undefined) {
   if (Date.now() - userScrolled > 4000 && (box.top < 70 || box.bottom > innerHeight - bar - 30)) scrollBy({ top: box.top - innerHeight * 0.35, behavior: "smooth" });
 }
 
-function breathMsFor(k: number, nativeTrimmed: boolean): number {
+// the Studio voice's clips are trimmed to the voice, so the pause the text calls for is added here; a device voice
+// keeps some silence of its own
+function breathMsFor(k: number, trimmed: boolean): number {
   const u = list[k], nxt = list[k + 1];
   if (!u || !nxt) return 0;
-  const raw = nativeTrimmed
+  const raw = trimmed
     ? (u.heading ? 850 : nxt.block !== u.block ? 880 : u.cont ? 120 : 440)
     : (u.heading ? 440 : nxt.block !== u.block ? 320 : 120);
   return raw ? Math.round(raw / Math.max(0.75, Math.min(1.5, listen.rate))) : 0;
@@ -391,10 +399,8 @@ function neuralChunk(k: number): Promise<PcmChunk | null> {
     const u = list[k]; if (!u) return Promise.resolve(null);
     if (!u.speech) return Promise.resolve(null);
     const lang = base(meta.lang), rate = listen.rate, voice = listen.voice;
-    const run = () => isNativeTts()
-      ? speakNativeTts(u.speech, lang, rate, voice)
-      : voiceWorker.call<{ pcm: Float32Array; sampleRate: number }>("speak", [lang, normalizeForSpeech(u.speech, lang), rate]);
-    const tailMs = breathMsFor(k, isNativeTts());
+    const run = () => speakStudio(u.speech, lang, rate, voice);
+    const tailMs = breathMsFor(k, true);
     // a transient error gets one more try before it counts as a failure
     p = run().catch(() => run()).then(r => {
       if (!r.pcm.length) return null;
@@ -477,7 +483,7 @@ async function play(k: number) {
   if (k >= list.length) { show(undefined); if (onEnd) { onEnd(); return; } stop(); return; }
   i = k; sentenceAt = Date.now(); const u = list[k]; show(u); persistMark(); media();
   const useNeural = neuralReady(meta.lang);
-  let neuralTrimmed = useNeural && isNativeTts(); // false again if this sentence falls back to the device voice
+  let neuralTrimmed = useNeural; // false again if this sentence falls back to the device voice
   listen.engine = useNeural ? "neural" : synth() ? "system" : "none"; listen.playing = true; emit();
   claimSound("listen", () => { if (listen.playing) pause(); });
   media();
@@ -497,7 +503,7 @@ async function play(k: number) {
   if (!u.speech) { next(); return; }
   if (useNeural) {
     const chunk = await neuralChunk(k);
-    const prefetch = isNativeTts() ? 3 : 2;
+    const prefetch = 3;
     for (let n = 1; n <= prefetch; n++) void neuralChunk(k + n);
     if (my !== token) return;
     if (!chunk) {
@@ -512,11 +518,15 @@ async function play(k: number) {
     const prev = ahead.get(k - 1);
     if (prev) { ahead.delete(k - 1); void prev.then(release); }
   } else {
-    // the neural voice downloads in the background after the first listen, and takes over when it is ready
+    // the neural voice downloads in the background after the first listen, and takes over when it is ready. It is
+    // asked for once per Listen: a download the reader paused, or one that failed, is not restarted at every sentence
     const fetchNeural = () => {
+      if (askedForVoice) return;
+      askedForVoice = true;
       if (isNativeTts()) {
-        // on mobile data the 82 MB voice is not fetched unasked: the bar shows its size and a Download button
-        if (!isStudioWanted() && nativeTtsProgress().status !== "done" && !metered()) void startNativeTts();
+        // also a download cut off earlier (the app killed, the connection lost): the phone has no other voice. On
+        // mobile data the 107 MB voice is not fetched unasked: the bar shows its size and a Download button
+        if (nativeTtsProgress().status !== "done" && !metered()) void startNativeTts();
         return;
       }
       const id = neuralFor(meta.lang); if (id && !isWanted(id) && progressOf(id)?.status !== "done") void startModel(id);
@@ -592,7 +602,7 @@ export function resolveResumeIndex(
 // m.lang is the language of the text on screen: the target language while a chapter is translated.
 export async function start(el: HTMLElement, block: number, m: Meta, onSectionEnd: (() => void) | null): Promise<void> {
   meta = m; onEnd = onSectionEnd; clearAhead();
-  failures = 0; broken = false;
+  failures = 0; broken = false; askedForVoice = false;
   const my = ++token; stopSound(); expectSound(my);
   const full = utterances(el, 0, m.lang, m.author);
   const y = typeof window !== "undefined" ? window.scrollY : 0;
@@ -613,7 +623,7 @@ export async function start(el: HTMLElement, block: number, m: Meta, onSectionEn
   if (rewound) toast(t("listen.rewound"));
   if (neuralReady(m.lang)) {
     if (isNativeTts()) void warmNativeTts().catch(noteFailure);
-    else void voiceWorker.call("warm", [base(m.lang)]).catch(noteFailure);
+    else void voiceWorker.call("warm", []).catch(noteFailure);
   }
   void play(startIdx);
 }

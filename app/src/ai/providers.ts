@@ -71,7 +71,7 @@ export const ROUTES: Route[] = [
   // straight from the provider, for readers who already hold a key there (names checked against OpenRouter's public list, 2026-11-23)
   { id: "openai", name: "OpenAI", kind: "openai", base: "https://api.openai.com/v1", model: "gpt-5-nano", vision: true, keyUrl: "https://platform.openai.com/api-keys", tokenKey: "max_completion_tokens", cheap: /nano|mini/ },
   { id: "anthropic", name: "Anthropic", kind: "anthropic", base: "https://api.anthropic.com", model: "claude-haiku-5-5", vision: true, keyUrl: "https://console.anthropic.com/settings/keys", cheap: /haiku/ },
-  { id: "gemini", name: "Google Gemini", kind: "openai", base: "https://generativelanguage.googleapis.com/v1beta/openai", model: "gemini-2.5-flash-lite", vision: true, keyUrl: "https://aistudio.google.com/apikey", cheap: /flash-lite|flash/ },
+  { id: "gemini", name: "Google Gemini", kind: "openai", base: "https://generativelanguage.googleapis.com/v1beta/openai", model: "gemini-flash-lite-latest", vision: true, keyUrl: "https://aistudio.google.com/apikey", cheap: /flash-lite|flash/ },
   { id: "xai", name: "xAI", kind: "openai", base: "https://api.x.ai/v1", model: "grok-4.3", vision: true, keyUrl: "https://console.x.ai", cheap: /fast|mini|4\.3/ },
 ];
 

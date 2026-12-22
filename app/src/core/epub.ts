@@ -868,6 +868,12 @@ export function parseEpubSync(bytes: Uint8Array, hash: string, addedAt: number):
   const dcSource = dc("source")[0] || "";
   const sourceVal = (rawSource ? text(rawSource).trim() : "") || dcSource.trim();
   let sourceUrl = /^https?:\/\//i.test(sourceVal) ? sourceVal.slice(0, 500) : undefined;
+  const rawAudio = metaTags.find(m => m.attribs.property === "vicaria:audio");
+  const audioVal = rawAudio ? text(rawAudio).trim() : "";
+  const audioUrl = /^https:\/\//i.test(audioVal) && audioVal.length <= 2000 ? audioVal : undefined;
+  const rawDur = metaTags.find(m => m.attribs.property === "vicaria:duration");
+  const durVal = rawDur ? Number(text(rawDur).trim()) : 0;
+  const audioSec = audioUrl && Number.isInteger(durVal) && durVal > 0 && durVal < 360000 ? durVal : undefined;
 
   // Recover sourceUrl and content kind for older imported articles (pre-v1.3.0) and external web-article EPUBs.
   const identifiers = dc("identifier").map(x => x.toLowerCase());
@@ -909,6 +915,8 @@ export function parseEpubSync(bytes: Uint8Array, hash: string, addedAt: number):
     ...(startBlock ? { startBlock } : {}),
     ...(kind ? { kind } : {}),
     ...(sourceUrl ? { sourceUrl } : {}),
+    ...(audioUrl ? { audioUrl } : {}),
+    ...(audioSec ? { audioSec } : {}),
   };
   const images: Record<string, Uint8Array> = {};
   const maybeCleanImg = (p: string, raw: Uint8Array) => (/svg/i.test(ctx.images[p] || "") || /\.svg$/i.test(p)) ? sanitizeSvgBytes(raw) : raw;

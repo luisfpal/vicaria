@@ -7,11 +7,12 @@ the draft and publishes it.
 
 | Channel | How it updates | Where it comes from |
 | --- | --- | --- |
-| iPad and iPhone (experimental) | Reinstall the new `.ipa` with SideStore or AltStore | The unsigned `.ipa` on the GitHub release |
+| iPad and iPhone (Home Screen) | Automatic: each push to main publishes it (`pages.yml`) and installed copies update themselves | https://luisfpal.github.io/vicaria/ |
+| iPad and iPhone (full app) | Reinstall the new `.ipa` with AltStore or SideStore | The unsigned `.ipa` on the GitHub release |
 | Mac, Windows, and Linux | The Tauri updater checks at launch and every six hours, verifies a signature, and offers a restart | `latest.json` and signed bundles on the GitHub release |
 | Android | The APK is signed with the release keystore; the app checks GitHub releases and installs the update when the reader agrees (Obtainium works too) | The release APK; a signed `.aab` is built for a future Play listing |
 
-Linux releases carry an AppImage (self-updating), a `.deb` and an `.rpm`. Windows releases carry an NSIS `.exe` installer. There is no browser-tab version of the app.
+Linux releases carry an AppImage (self-updating), a `.deb` and an `.rpm`. Windows releases carry an NSIS `.exe` installer. The GitHub Pages build (`VIC_WEB_INSTALL=1`) runs only from an iPad or iPhone Home Screen; in a browser tab it shows how to install, or the download for the device.
 
 ## Making a release
 

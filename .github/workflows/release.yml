@@ -153,6 +153,8 @@ jobs:
         working-directory: app
         run: |
           npx tauri ios init --ci --skip-targets-install
+          # init fills the project with Tauri's own icon; ours have the same names
+          cp src-tauri/icons/ios/*.png src-tauri/gen/apple/Assets.xcassets/AppIcon.appiconset/
           npx tauri ios build --ci --target aarch64 --no-sign --archive-only
       - name: Package IPA
         shell: bash
