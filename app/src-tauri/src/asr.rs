@@ -9,7 +9,6 @@
 // killed app or a lost connection carries on where it stopped. Memory stays flat for a three-hour episode.
 
 use crate::dl::{Model, Progress};
-use futures_util::StreamExt;
 use ort::session::Session;
 use ort::value::Tensor;
 use serde::Serialize;
@@ -19,7 +18,6 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 use tauri::{AppHandle, Emitter, Manager};
-use tokio::io::AsyncWriteExt;
 
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 static CANCEL: AtomicBool = AtomicBool::new(false);
@@ -89,11 +87,19 @@ fn threads() -> usize {
 }
 
 fn session_file(path: &Path) -> Result<Session, String> {
-    Session::builder()
+    let lean = std::env::var("VIC_ASR_FAT").is_err();
+    let mut b = Session::builder()
         .map_err(|e| format!("session builder: {e}"))?
         .with_intra_threads(threads())
-        .map_err(|e| format!("threads: {e}"))?
-        .commit_from_file(path)
+        .map_err(|e| format!("threads: {e}"))?;
+    if lean {
+        b = b
+            .with_memory_pattern(false)
+            .map_err(|e| format!("memory pattern: {e}"))?
+            .with_execution_providers([ort::ep::CPU::default().with_arena_allocator(false).build()])
+            .map_err(|e| format!("cpu: {e}"))?;
+    }
+    b.commit_from_file(path)
         .map_err(|e| format!("load {}: {e}", path.display()))
 }
 
@@ -266,7 +272,7 @@ fn cut_at(x: &[f32]) -> usize {
 #[derive(Serialize, Clone)]
 struct JobProgress {
     key: String,
-    phase: &'static str, // "audio" | "words"
+    phase: &'static str, // "audio" | "waiting" | "words"
     done: f64,
     total: f64,
 }
@@ -417,7 +423,8 @@ fn job_dir(app: &AppHandle, key: &str) -> Result<PathBuf, String> {
     Ok(app.path().app_cache_dir().map_err(|e| format!("cache dir: {e}"))?.join("transcripts").join(safe))
 }
 
-// The episode's file, fetched once into the cache; a partial file resumes with a Range request.
+// The episode's file, fetched once into the cache; a lost connection is waited out and resumed (dl.rs), and the
+// web view hears that it is waiting.
 async fn fetch_audio(app: &AppHandle, key: &str, url: &str, dir: &Path) -> Result<PathBuf, String> {
     let done = dir.join("audio");
     if done.exists() {
@@ -428,48 +435,20 @@ async fn fetch_audio(app: &AppHandle, key: &str, url: &str, dir: &Path) -> Resul
     let parsed = reqwest::Url::parse(url).map_err(|_| "Invalid URL.".to_string())?;
     crate::validate_public_https_url(&parsed)?;
     let client = crate::build_client_with(None, 12, 6 * 3600)?;
-    let mut have = tokio::fs::metadata(&part).await.map(|m| m.len()).unwrap_or(0);
-    let mut req = client.get(parsed);
-    if have > 0 {
-        req = req.header("Range", format!("bytes={have}-"));
-    }
-    let resp = req.send().await.map_err(|e| format!("audio: {e}"))?;
-    if !resp.status().is_success() {
-        return Err(format!("HTTP {}", resp.status().as_u16()));
-    }
-    let append = resp.status().as_u16() == 206 && have > 0;
-    if !append {
-        have = 0;
-    }
-    let total = resp.content_length().map(|n| n + have).unwrap_or(0);
-    if total > 2_000_000_000 {
-        return Err("File is too large.".into());
-    }
-    let mut file = if append {
-        tokio::fs::OpenOptions::new().append(true).open(&part).await
-    } else {
-        tokio::fs::File::create(&part).await
-    }
-    .map_err(|e| format!("open: {e}"))?;
-    let mut stream = resp.bytes_stream();
     let mut last = std::time::Instant::now() - std::time::Duration::from_secs(1);
-    while let Some(chunk) = stream.next().await {
-        if STOP_JOB.load(Ordering::SeqCst) {
-            let _ = file.flush().await;
-            return Err("stopped".into());
-        }
-        let bytes = chunk.map_err(|e| format!("audio: {e}"))?;
-        file.write_all(&bytes).await.map_err(|e| format!("write: {e}"))?;
-        have += bytes.len() as u64;
-        if last.elapsed().as_millis() >= 250 {
+    let stop = || STOP_JOB.load(Ordering::SeqCst);
+    let have = crate::dl::fetch_resumable(&client, parsed.as_str(), &part, None, &stop, |have, total, waiting| {
+        if waiting.is_some() || last.elapsed().as_millis() >= 250 {
             last = std::time::Instant::now();
-            let _ = app.emit("native-asr-job", JobProgress { key: key.into(), phase: "audio", done: have as f64, total: total as f64 });
+            let phase = if waiting.is_some() { "waiting" } else { "audio" };
+            let _ = app.emit("native-asr-job", JobProgress { key: key.into(), phase, done: have as f64, total: total as f64 });
         }
-    }
-    file.flush().await.map_err(|e| format!("flush: {e}"))?;
-    drop(file);
-    if total > 0 && have != total {
-        return Err("The download stopped early.".into());
+    })
+    .await
+    .map_err(|e| if e == "paused" { "stopped".to_string() } else { format!("audio: {e}") })?;
+    if have > 2_000_000_000 {
+        let _ = tokio::fs::remove_file(&part).await;
+        return Err("File is too large.".into());
     }
     tokio::fs::rename(&part, &done).await.map_err(|e| format!("rename: {e}"))?;
     Ok(done)

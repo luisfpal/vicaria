@@ -1,7 +1,7 @@
 // End to end: read a book aloud. Listening starts at once with the device voice (a stand-in that records what it is
 // asked to say), highlights the sentence and keeps it on screen; the clearer voice downloads in the background,
 // survives a reload in the middle of the download (resumes from where it stopped), then takes over and keeps working
-// offline. At the end of a section reading carries on into the next. Lock screen controls are set. Desktop and phone.
+// offline. At the end of a section reading carries on into the next; leaving the book it reads on, and the bar brings it back. Lock screen controls are set. Desktop and phone.
 // The Studio voice's files are served from VIC_STUDIO (default: where the Mac app keeps them) through a local route.
 // Usage: node e2e/listen.e2e.mjs [baseUrl] [shotsDir]
 import { chromium } from "playwright";
@@ -76,10 +76,36 @@ for (const [label, viewport] of [["desktop", { width: 1280, height: 860 }], ["ph
   // controls: pause stops the voice, play goes on from the same sentence, speed changes the rate
   await p.getByRole("button", { name: "Pause", exact: true }).click(); const n0 = await p.evaluate(() => window.__said.length);
   await p.waitForTimeout(500); if (await p.evaluate(() => window.__said.length) !== n0) fail(`${label}: pause did not stop reading`);
-  await p.getByRole("button", { name: "Speed" }).click(); await p.getByRole("button", { name: "Play", exact: true }).click();
+  // any speed: the chip opens a picker (a preset here, then two nudges), not a fixed cycle
+  await p.getByRole("button", { name: /^Speed / }).click();
+  await p.locator(".speed-pop").getByRole("button", { name: "1.25×" }).click();
+  await p.locator(".speed-pop").getByRole("button", { name: "+0.05" }).click();
+  await p.locator(".speed-pop").getByRole("button", { name: "+0.05" }).click();
+  await p.keyboard.press("Escape");
+  await p.getByRole("button", { name: "Play", exact: true }).click();
+  await p.waitForTimeout(400);
   await p.waitForFunction(n => window.__said.length > n, n0, { timeout: 3000 }).catch(() => fail(`${label}: play did not go on`));
-  const resumed = await p.evaluate(n => window.__said[n], n0);
-  if (resumed?.rate !== 1.25) fail(`${label}: speed not applied (${resumed?.rate})`);
+  const resumed = await p.evaluate(() => window.__said.at(-1));
+  if (Math.abs((resumed?.rate ?? 0) - 1.35) > 0.001) fail(`${label}: speed not applied (${resumed?.rate})`);
+
+  // leaving the book keeps reading aloud, as an audiobook app does: into the library and back by the bar
+  const bookUrl = p.url().split("?")[0];
+  await p.locator(`a.icon[href$="/"]`).first().click();
+  await p.waitForSelector(".library");
+  const nAway = await p.evaluate(() => window.__said.length);
+  await p.waitForFunction(n => window.__said.length > n + 2, nAway, { timeout: 5000 }).catch(() => fail(`${label}: reading aloud stopped when the reader left the book`));
+  const nb = p.locator(".now-bar");
+  await nb.waitFor({ timeout: 3000 }).catch(() => fail(`${label}: no now-playing bar in the library while reading aloud`));
+  if (!/Meditations/i.test(await nb.locator(".now-title").textContent().catch(() => ""))) fail(`${label}: the bar does not name the book`);
+  if (SHOTS) await p.screenshot({ path: `${SHOTS}/listen_${label}_away.png` });
+  await nb.locator(".now-title").click();
+  await p.waitForURL(u => String(u).startsWith(bookUrl), { timeout: 5000 }).catch(() => fail(`${label}: the bar did not bring the reader back`));
+  await p.locator(".listenbar").waitFor({ timeout: 5000 }).catch(() => fail(`${label}: back in the book, the reading-aloud bar is gone`));
+  // the page takes the voice over: the sentence being heard is highlighted on it, and reading goes on
+  await p.waitForFunction(() => { const h = [...(CSS.highlights?.get("vic-speaking") || [])][0]?.toString().replace(/\s+/g, " ").trim().slice(0, 15); return h && window.__said.slice(-2).some(s => s.text.replace(/\s+/g, " ").trim().startsWith(h)); }, null, { timeout: 3000 })
+    .catch(() => fail(`${label}: back in the book, the sentence read is not the one highlighted`));
+  const nBack = await p.evaluate(() => window.__said.length);
+  await p.waitForFunction(n => window.__said.length > n, nBack, { timeout: 3000 }).catch(() => fail(`${label}: back in the book, reading aloud did not go on`));
   const ms = await p.evaluate(() => navigator.mediaSession.metadata && { title: navigator.mediaSession.metadata.title, album: navigator.mediaSession.metadata.album });
   if (!ms || !/Meditations/i.test(ms.album)) fail(`${label}: lock screen controls not set (${JSON.stringify(ms)})`);
 
@@ -137,6 +163,23 @@ for (const [label, viewport] of [["desktop", { width: 1280, height: 860 }], ["ph
   if (!lastSaid || !secText.includes(lastSaid.replace(/\s+/g, " "))) fail(`${label}: after the section ended, the next section is not what is read ("${lastSaid}")`);
   await p.getByRole("button", { name: "Stop reading aloud" }).click();
   void last;
+
+  // the same, away from the book: the chapter ends while the reader is in the library, the next one is read on, the
+  // place follows the voice, and the bar opens the book where the voice is
+  const sec4 = secText;
+  await p.goto(`${BASE}/book/${id}?s=3&b=0`); await p.locator(".prose [data-b]").first().waitFor();
+  await p.evaluate(() => { const bs = [...document.querySelectorAll(".prose [data-b]")].filter(x => x.textContent.trim()); const pad = document.createElement("div"); pad.style.height = "200vh"; document.body.append(pad); bs.at(-1).scrollIntoView({ block: "start" }); scrollBy(0, -60); });
+  await p.getByRole("button", { name: "Listen", exact: true }).click();
+  await p.waitForFunction(() => window.__said.length > 0, null, { timeout: 5000 }).catch(() => {});
+  await p.locator(`a.icon[href$="/"]`).first().click(); await p.waitForSelector(".library");
+  await p.waitForFunction(t => window.__said.slice(-3).some(s => s.text.trim().length > 20 && t.includes(s.text.replace(/\s+/g, " ").trim().slice(0, 25))), sec4, { timeout: 30000 })
+    .catch(async () => fail(`${label}: away from the book, the next chapter was not read on ("${await p.evaluate(() => window.__said.at(-1)?.text.slice(0, 40))}")`));
+  const posAway = await p.evaluate(i => JSON.parse(localStorage.getItem("vic:pos:" + i) || "null"), id);
+  if (posAway?.section !== 4) fail(`${label}: away, the place did not follow the voice into the next chapter (${JSON.stringify(posAway)})`);
+  await p.locator(".now-bar .now-title").click();
+  await p.waitForURL(/[?&]s=4/, { timeout: 5000 }).catch(() => fail(`${label}: the bar did not open the book at the chapter being read`));
+  await p.locator(".listenbar").waitFor({ timeout: 5000 }).catch(() => fail(`${label}: back in the book after a chapter change, the reading-aloud bar is gone`));
+  await p.getByRole("button", { name: "Stop reading aloud" }).click().catch(() => {});
   if (errors.length) fail(`${label}: page errors: ${errors.join(" | ").slice(0, 300)}`);
   await ctx.close();
 }

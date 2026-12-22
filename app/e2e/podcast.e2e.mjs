@@ -65,6 +65,8 @@ async function openImported(p, f, title) {
 const b = await chromium.launch({ args: ["--autoplay-policy=no-user-gesture-required"] });
 for (const [w, h] of [[390, 844], [1280, 860]]) {
   const ctx = await b.newContext({ viewport: { width: w, height: h } });
+  // the episode's audio element lives outside the page's tree: keep a handle on it to check what it really does
+  await ctx.addInitScript(() => { const A = window.Audio; window.Audio = function (...x) { const a = new A(...x); window.__vicAudio = a; return a; }; window.Audio.prototype = A.prototype; });
   const p = await ctx.newPage();
   const errors = []; p.on("pageerror", e => errors.push(String(e)));
   let audioAsked = 0;
@@ -116,6 +118,38 @@ for (const [w, h] of [[390, 844], [1280, 860]]) {
     const [play, seek] = await Promise.all([p.locator(".pod-play").boundingBox(), p.locator(".pod-seek").boundingBox()]);
     if (seek.y < play.y + play.height - 4) fail(`${w}px: on a phone the position bar should have its own row`);
   }
+
+  // any speed, not a fixed cycle: 1.35x from the picker, applied to the audio itself
+  await p.locator(".pod-rate").click();
+  await p.locator(".speed-pop").waitFor({ timeout: 3000 }).catch(() => fail(`${w}px: the speed picker did not open`));
+  for (let k = 0; k < 7; k++) await p.locator(".speed-pop").getByRole("button", { name: "+0.05" }).click();
+  const rateNow = await p.evaluate(() => window.__vicAudio?.playbackRate);
+  if (Math.abs(rateNow - 1.35) > 0.001) fail(`${w}px: the picked speed is not the audio's (${rateNow})`);
+  if (!/1\.35×/.test(await p.locator(".pod-rate").textContent())) fail(`${w}px: the chip does not show 1.35×`);
+  await p.keyboard.press("Escape");
+  if (await p.locator(".speed-pop").count()) fail(`${w}px: Escape did not close the speed picker`);
+
+  // leaving the episode keeps it playing, as a podcast app does; the bar pauses it and brings the reader back
+  const bookUrl = p.url();
+  await p.locator(`a.icon[href$="/"]`).first().click();
+  await p.waitForURL(u => !/\/book\//.test(String(u)), { timeout: 5000 }).catch(() => fail(`${w}px: back did not leave the episode`));
+  const t0 = await p.evaluate(() => window.__vicAudio.currentTime);
+  await p.waitForTimeout(2500);
+  const [t1, paused] = await p.evaluate(() => [window.__vicAudio.currentTime, window.__vicAudio.paused]);
+  if (paused || t1 - t0 < 1.5) fail(`${w}px: the episode stopped when the reader left it (paused ${paused}, ${t0} -> ${t1})`);
+  const nb = p.locator(".now-bar");
+  await nb.waitFor({ timeout: 3000 }).catch(() => fail(`${w}px: no now-playing bar outside the episode`));
+  if (!/Bread, Ports and Power/.test(await nb.locator(".now-title").textContent())) fail(`${w}px: the bar does not name the episode`);
+  if (SHOTS) await p.screenshot({ path: join(SHOTS, `podcast-${w}-away.png`) });
+  await nb.getByRole("button", { name: "Pause" }).click();
+  if (!(await p.evaluate(() => window.__vicAudio.paused))) fail(`${w}px: the bar's pause did not pause`);
+  await nb.getByRole("button", { name: "Play" }).click();
+  await p.waitForTimeout(300);
+  if (await p.evaluate(() => window.__vicAudio.paused)) fail(`${w}px: the bar's play did not play`);
+  await nb.locator(".now-title").click();
+  await p.waitForURL(bookUrl, { timeout: 5000 }).catch(() => fail(`${w}px: the bar did not bring the reader back to the episode (${bookUrl} vs ${p.url()})`));
+  await p.waitForFunction(() => /Pause/.test(document.querySelector(".pod-play")?.getAttribute("aria-label") || ""), null, { timeout: 4000 }).catch(() => fail(`${w}px: back on the episode, its bar does not show it playing`));
+  if (await p.locator(".now-bar").count()) fail(`${w}px: the now-playing bar shows over its own episode`);
 
   // Listen in the header plays and pauses the episode itself
   await p.getByRole("button", { name: "Listen", exact: true }).first().click();

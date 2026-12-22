@@ -53,11 +53,11 @@ export async function fetchPodcastEpub(url: string, transcribePodcast?: (ep: Epi
 // The apps write it with the transcript model (asr.rs); the first time, one tap fetches the model. On mobile data an
 // episode's audio is not fetched unasked.
 export type JobState =
-  | { kind: "writing"; pct: number }
-  | { kind: "model"; pct: number }
+  | { kind: "writing"; pct: number; waiting?: boolean }
+  | { kind: "model"; pct: number; waiting?: boolean }
   | { kind: "needsModel"; size: number }
   | { kind: "waitsWifi" }
-  | { kind: "failed" }
+  | { kind: "failed"; why?: string }
   | { kind: "noEngine" }
   | { kind: "idle" };
 interface Job { state: JobState; running?: Promise<void> }
@@ -79,7 +79,9 @@ export async function jobState(sourceUrl: string): Promise<JobState> {
   await asrModel.init();
   if (!asrModel.on()) return { kind: "noEngine" };
   const p = asrModel.progress();
-  if (p.status !== "done") return p.status === "downloading" ? { kind: "model", pct: pctOf(p.got, p.total) } : { kind: "needsModel", size: p.total - p.got };
+  if (p.status === "downloading") return { kind: "model", pct: pctOf(p.got, p.total), waiting: !!p.error };
+  // a download the reader started and the app stopped (closed, killed) carries on by itself, as the writing does
+  if (p.status !== "done" && !(p.got > 0)) return { kind: "needsModel", size: p.total - p.got };
   return (await import("../models/client")).metered() ? { kind: "waitsWifi" } : { kind: "idle" };
 }
 
@@ -96,18 +98,22 @@ export function writeTranscript(sourceUrl: string, oldId: string): void {
     if (!asrModel.on()) { set({ kind: "noEngine" }); return; }
     await asrModel.init();
     if (asrModel.progress().status !== "done") {
-      const show = () => { const p = asrModel.progress(); set({ kind: "model", pct: pctOf(p.got, p.total) }); };
+      // a lost connection is waited out by the app (dl.rs) and shown as waiting, never as a failure
+      const show = () => { const p = asrModel.progress(); set({ kind: "model", pct: pctOf(p.got, p.total), waiting: p.status === "downloading" && !!p.error }); };
       const off = asrModel.subscribe(show);
       show();
       await asrModel.start();
       off();
-      if (asrModel.progress().status !== "done") { set({ kind: "failed" }); return; }
+      const p = asrModel.progress();
+      if (p.status !== "done") { set({ kind: "failed", why: p.error ?? undefined }); return; }
     }
     set({ kind: "writing", pct: 0 });
     let key = "";
     // the file comes first (a tenth of the bar), then the words, then the connected AI's reading (the last twentieth)
     const offJob = await onAsrJob(p => {
-      if (p.key === key) set({ kind: "writing", pct: p.phase === "audio" ? pctOf(p.done, p.total * 10) : 10 + Math.floor(0.85 * pctOf(p.done, p.total)) });
+      if (p.key !== key) return;
+      if (p.phase === "waiting") set({ kind: "writing", pct: pctOf(p.done, p.total * 10), waiting: true });
+      else set({ kind: "writing", pct: p.phase === "audio" ? pctOf(p.done, p.total * 10) : 10 + Math.floor(0.85 * pctOf(p.done, p.total)) });
     });
     try {
       const [{ wordsToCues }, { readThrough }] = await Promise.all([import("../core/spoken"), import("../ai/read-through")]);
@@ -118,12 +124,13 @@ export function writeTranscript(sourceUrl: string, oldId: string): void {
       });
       const fresh = await books.call("importFile", [new Uint8Array(r.bytes).buffer as ArrayBuffer, r.filename]);
       setLibrary(await listBooks()); void persist();
+      void import("./podcast-player").then(m => m.retarget(oldId, fresh.id)).catch(() => {});
       jobs.delete(sourceUrl); emit();
       toast(t("video.transcriptAdded"));
       if (location.pathname.endsWith(`/book/${oldId}`)) go(`/book/${fresh.id}`, true);
     } catch (e) {
       console.warn("transcript", e);
-      set({ kind: "failed" });
+      set({ kind: "failed", why: String((e as Error)?.message ?? e).slice(0, 160) });
     } finally { offJob(); j.running = undefined; }
   })();
 }

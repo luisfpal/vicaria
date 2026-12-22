@@ -4,7 +4,7 @@ import { invokeNative, nativeModel } from "./native-model";
 
 export const asrModel = nativeModel("asr", 660_162_990);
 
-export interface AsrJob { key: string; phase: "audio" | "words"; done: number; total: number }
+export interface AsrJob { key: string; phase: "audio" | "waiting" | "words"; done: number; total: number }
 
 export async function onAsrJob(f: (j: AsrJob) => void): Promise<() => void> {
   const { listen } = await import("@tauri-apps/api/event");

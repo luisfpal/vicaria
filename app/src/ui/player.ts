@@ -216,13 +216,14 @@ let previewToken = 0;
 let previewEl: HTMLAudioElement | null = null;
 let previewUrl: string | null = null;
 let previewSource: AudioBufferSourceNode | null = null;
+let previewSpeaking = false; // a system voice sample: only then may stopping the preview silence the speech engine
 
 export function stopPreview() {
   previewToken++;
   if (previewEl) { try { previewEl.pause(); previewEl.src = ""; } catch { /* ignore */ } }
   if (previewUrl) { try { URL.revokeObjectURL(previewUrl); } catch { /* ignore */ } previewUrl = null; }
   if (previewSource) { try { previewSource.stop(); } catch { /* ignore */ } previewSource = null; }
-  try { synth()?.cancel(); } catch { /* ignore */ }
+  if (previewSpeaking) { previewSpeaking = false; try { synth()?.cancel(); } catch { /* ignore */ } }
 }
 
 // Hear a short sample of any Studio or system voice before selecting it, without losing the current reading position.
@@ -277,8 +278,10 @@ export async function previewVoice(voiceId: string, lang = "en", mode: "studio" 
     ut.lang = v?.lang || speechLang(lang || "en");
     ut.onend = () => resolve();
     ut.onerror = () => resolve();
+    previewSpeaking = true;
     try { s.speak(ut); } catch { resolve(); }
   });
+  previewSpeaking = false;
 }
 
 let list: Utt[] = [], i = 0, meta: Meta = { title: "", author: "", chapter: "", lang: "en" };
@@ -375,8 +378,10 @@ function show(u: Utt | undefined) {
   const H = (globalThis as unknown as { Highlight?: new (...r: Range[]) => unknown }).Highlight, reg = (CSS as unknown as { highlights?: Map<string, unknown> }).highlights;
   if (!u) { reg?.delete("vic-speaking"); return; }
   const r = rangeOf(u); if (!r) return;
-  if (H && reg) reg.set("vic-speaking", new H(r));
   listen.block = u.block;
+  // read on after the reader left the book: there is no page to mark or scroll, and the screen shown is another
+  if (r.startContainer?.isConnected === false) return;
+  if (H && reg) reg.set("vic-speaking", new H(r));
   const box = r.getBoundingClientRect();
   const bar = document.querySelector(".listenbar")?.getBoundingClientRect().height ?? 60;
   if (Date.now() - userScrolled > 4000 && (box.top < 70 || box.bottom > innerHeight - bar - 30)) scrollBy({ top: box.top - innerHeight * 0.35, behavior: "smooth" });
@@ -636,6 +641,17 @@ export function continueIn(el: HTMLElement, m: Meta, onSectionEnd: (() => void) 
   void play(0);
 }
 
+// The book reading aloud while the reader is elsewhere (listen-away.ts): what to do at the end of the chapter
+export function setSectionEnd(f: (() => void) | null) { onEnd = f; }
+export const reading = () => (listen.on ? { bookId: meta.bookId, section: meta.section ?? 0 } : null);
+// The reader back on the book being read: the same sentences, now on the page it shows, marked where the voice is
+export function adoptIn(el: HTMLElement, m: Meta, onSectionEnd: (() => void) | null) {
+  if (!listen.on) return;
+  meta = m; onEnd = onSectionEnd;
+  list = utterances(el, 0, m.lang, m.author);
+  show(list[Math.min(i, list.length - 1)]);
+}
+
 export function pause() {
   token++;
   stopSound();
@@ -661,6 +677,14 @@ export function resume() {
 
 // A tap on the text while the voice reads moves the voice there (Kindle and Speechify do this): the sentence that holds
 // the tapped point, found through the text nodes each sentence already maps to. False when the tap is not in it.
+// a tap on the page while the voice reads: the sentence under the finger
+export function seekToXY(x: number, y: number): boolean {
+  const doc = document as Document & { caretRangeFromPoint?: (x: number, y: number) => Range | null; caretPositionFromPoint?: (x: number, y: number) => { offsetNode: Node; offset: number } | null };
+  const r = doc.caretRangeFromPoint?.(x, y), cp = r ? null : doc.caretPositionFromPoint?.(x, y);
+  const node = r?.startContainer ?? cp?.offsetNode;
+  return !!node && seekToPoint(node, r?.startOffset ?? cp?.offset ?? 0);
+}
+
 export function seekToPoint(node: Node, off: number): boolean {
   if (!listen.on || node.nodeType !== 3) return false;
   for (let k = 0; k < list.length; k++) {

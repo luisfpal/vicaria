@@ -517,4 +517,19 @@ describe("YouTube caption track selection", () => {
     ];
     expect(pickCaptionTrack(tracks, { title: "اسمح لي أن أبدأ بسؤال مزعج عن المال" })?.languageCode).toBe("ar");
   });
+
+  it("reads an English video in English when one line of its description is Russian (3Blue1Brown, dubbed)", () => {
+    const codes = ["ar", "zh", "de", "en", "en:asr", "fr", "ru", "es", "uk"];
+    const tracks = codes.map(c => { const [l, k] = c.split(":"); return { baseUrl: `https://yt/${c}`, languageCode: l, ...(k ? { kind: k } : {}) }; });
+    const description = "What are the neurons, why are there layers, and what is the math underlying it?\n\n" +
+      "Звуковая дорожка на русском языке: Влад Бурмистров.\n\nThanks to these viewers for their contributions to translations";
+    const hint = { title: "But what is a neural network? | Deep learning chapter 1", description };
+    expect(pickCaptionTrack(tracks, hint)?.baseUrl).toBe("https://yt/en");
+    expect(pickCaptionTrack(tracks.filter(t => t.kind !== "asr"), hint)?.languageCode).toBe("en");
+  });
+
+  it("follows the spoken language of the auto captions over a misleading title", () => {
+    const tracks = [{ baseUrl: "https://yt/es", languageCode: "es" }, { baseUrl: "https://yt/en-asr", languageCode: "en", kind: "asr" }, { baseUrl: "https://yt/en", languageCode: "en" }];
+    expect(pickCaptionTrack(tracks, { title: "¿Por qué? El trabajo duro te condena" })?.baseUrl).toBe("https://yt/en");
+  });
 });

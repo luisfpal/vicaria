@@ -2,6 +2,22 @@
 
 Notable changes for readers and contributors. Newest first. Versions follow `app/package.json`.
 
+## 1.3.1 (2026-12-22)
+
+- **Keep every sound playing across the app, with screen off.** Podcasts, Listen, and YouTube videos now keep playing
+  when you browse other screens or lock your phone, controlled from a slim Now-Playing bar at the bottom. Starting a
+  new sound cleanly hands off and stops the previous one.
+- **Any playback speed, everywhere.** Replaced fixed speed cycles with a 0.05x speed slider and preset picker across
+  YouTube videos, podcasts, Listen, and spoken AI replies, centered cleanly on phones and usable in Focus mode.
+- **Spoken-language video transcripts and pinned video player.** Auto-caption language now takes priority over
+  translation credits in video descriptions (so an English video with a Russian dub credit stays English). Playing
+  videos stay pinned whole beneath the header while you scroll the transcript (without covering Ask, Contents, or
+  Text drawers) and scroll away when paused, with a cleaner single-row control bar.
+- **Resilient on-device transcript downloads.** Dropped connections, stalls, or low-memory kills now resume cleanly
+  with Range requests and clearly report what went wrong if a download fails.
+- **Plain-language Ask answers.** Every answer now explains technical terms and references in passing the first time
+  they appear, removing the separate Explain the jargon card.
+
 ## 1.3.0 (2026-12-22)
 
 - **Podcasts you can ask.** Share a Spotify or Apple Podcasts episode to Vicaria and it plays the show's own audio

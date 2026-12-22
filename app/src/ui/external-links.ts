@@ -15,6 +15,8 @@ export function keepLinksOutside(doc: Document = document) {
     const url = a && externalHref(a);
     if (!url) return;
     e.preventDefault();
+    // the tap gave it focus; back from the browser it would wear the keyboard's focus ring
+    if (e.detail) a.blur();
     if (!isNative()) { window.open(url, "_blank", "noopener,noreferrer"); return; }
     void import("../ai/openrouter").then(m => m.openExternal(url.replace(/^http:/i, "https:"))).catch(console.warn);
   });

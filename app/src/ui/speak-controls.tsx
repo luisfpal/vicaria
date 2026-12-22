@@ -5,6 +5,7 @@
 import "../core/i18n-more";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { t } from "../core/i18n";
+import { SpeedPicker } from "./speed-picker";
 import type { SpeakPlaybackState } from "../ai/speak";
 
 type SpeakMod = typeof import("../ai/speak");
@@ -62,13 +63,10 @@ export function SpeakControls({
     }
   }
 
-  async function cycleRate() {
+  async function pickRate(r: number) {
     const sp = modRef.current ?? await import("../ai/speak");
     modRef.current = sp;
-    const rates = sp.SPEAK_RATES;
-    const idx = rates.findIndex(r => r > st.rate + 0.01);
-    const next = idx >= 0 ? rates[idx] : rates[0];
-    sp.setSpeakRate(next);
+    sp.setSpeakRate(r);
   }
 
   if (!isThis) {
@@ -96,9 +94,7 @@ export function SpeakControls({
           ? <><svg width="11" height="11" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.2 2.7a.8.8 0 0 1 1.2-.7l8.2 5.3a.8.8 0 0 1 0 1.4L5.4 14a.8.8 0 0 1-1.2-.7V2.7z" fill="currentColor" /></svg><span>{t("listen.play")}</span></>
           : <><svg width="11" height="11" viewBox="0 0 16 16" aria-hidden="true"><rect x="3.2" y="2.5" width="3.4" height="11" rx="1.2" fill="currentColor" /><rect x="9.4" y="2.5" width="3.4" height="11" rx="1.2" fill="currentColor" /></svg><span>{t("listen.pause")}</span></>}
       </button>
-      <button type="button" class="chip small" aria-label={t("listen.speed")} onClick={() => void cycleRate()}>
-        {st.rate}×
-      </button>
+      <SpeedPicker rate={st.rate} onRate={r => void pickRate(r)} max={2.5} />
       <button type="button" class="link small" onClick={() => modRef.current?.stopSpeaking()}>
         {t("voice.stop")}
       </button>

@@ -762,12 +762,14 @@ export function youtubeXmlToArticle(
 function detectVideoLang(title?: string, description?: string): string {
   const sample = `${title || ""} ${description || ""}`.trim();
   if (!sample) return "";
-  if (/[\u0600-\u06FF]{4,}/.test(sample)) return "ar";
-  if (/[\u0590-\u05FF]{4,}/.test(sample)) return "he";
-  if (/[\u3040-\u30FF]{3,}/.test(sample)) return "ja";
-  if (/[\uAC00-\uD7AF]{3,}/.test(sample)) return "ko";
-  if (/[\u4E00-\u9FFF]{4,}/.test(sample)) return "zh";
-  if (/[\u0400-\u04FF]{4,}/.test(sample)) return "ru";
+  // A script names the language only when it carries a real share of the letters: one credit line in another
+  // script ("Russian dub by …") must not turn an English video Russian.
+  const letters = (sample.match(/\p{L}/gu) || []).length || 1;
+  const share = (re: RegExp) => (sample.match(re) || []).length / letters;
+  for (const [re, l] of [[/[\u3040-\u30FF]/g, "ja"], [/[\uAC00-\uD7AF]/g, "ko"], [/[\u0600-\u06FF]/g, "ar"],
+    [/[\u0590-\u05FF]/g, "he"], [/[\u4E00-\u9FFF]/g, "zh"], [/[\u0400-\u04FF]/g, "ru"]] as const) {
+    if (share(re) >= (l === "zh" ? 0.3 : 0.4) && (l !== "zh" || share(/[\u3040-\u30FF]/g) < 0.05)) return l;
+  }
   const longGuess = guessLang(sample, "");
   if (longGuess) return longGuess;
   const words = sample.toLowerCase().split(/[^a-záéíóúñüàèìòùçâêîôûäöß]+/).slice(0, 400);
@@ -779,9 +781,9 @@ function detectVideoLang(title?: string, description?: string): string {
   return a[1] >= 2 && a[1] > b[1] ? a[0] : "";
 }
 
-// The caption track to read: match the video's spoken/title language first (preferring a human-written track over
-// auto-generated captions), then YouTube's default audio caption track, then the reader's language, then English,
-// then any ASR track, and only as a last resort the first track.
+// The caption track to read: the spoken language (the auto-caption track's), preferring a human-written track in it;
+// else the title's language, then YouTube's default caption track, then the reader's language, then English, then
+// the first track.
 export interface CaptionTrack { baseUrl: string; languageCode: string; kind?: string }
 export interface CaptionPickHint {
   title?: string;
@@ -800,6 +802,10 @@ export function pickCaptionTrack(tracks: CaptionTrack[], hint?: CaptionPickHint)
     return written.find(t => base(t.languageCode) === l) || asrTracks.find(t => base(t.languageCode) === l);
   };
 
+  // Auto captions are made from the audio itself, so their language is the spoken one.
+  const spoken = base(asrTracks[0]?.languageCode);
+  if (spoken) return forLang(spoken) || asrTracks[0];
+
   const textLang = detectVideoLang(hint?.title, hint?.description);
   if (textLang) {
     const hit = forLang(textLang);
@@ -811,12 +817,6 @@ export function pickCaptionTrack(tracks: CaptionTrack[], hint?: CaptionPickHint)
     const defTrack = tracks[defIdx];
     const defLang = base(defTrack.languageCode);
     if (!textLang || defLang === textLang) return forLang(defLang) || defTrack;
-  }
-
-  const spoken = base(asrTracks[0]?.languageCode);
-  if (spoken) {
-    const hit = forLang(spoken);
-    if (hit) return hit;
   }
 
   if (hint?.preferredLang) {

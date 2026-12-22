@@ -90,14 +90,7 @@ export function videoKeyModelsPrompt(lang: string): string {
   return "Extract the core lessons and mental models from this video, with concrete examples from the video and the blind spots or failure modes of each idea.";
 }
 
-export function videoJargonPrompt(lang: string): string {
-  if ((lang || "").toLowerCase().startsWith("es")) {
-    return "Identifica toda la jerga, referencias filosóficas o conceptos técnicos mencionados en este video y explícalos desde cero en español claro con ejemplos concretos.";
-  }
-  return "Identify every piece of jargon, technical term, or reference mentioned in this video and explain each from scratch in plain language with concrete examples.";
-}
-
-/** Generate 3 video-specific suggested questions from the video's title, chapters, and opening text. */
+/** Generate 2 video-specific suggested questions from the video's title, chapters, and opening text. */
 export function extractVideoQuestions(
   title: string,
   tocTitles: string[],
@@ -112,10 +105,6 @@ export function extractVideoQuestions(
     {
       label: es ? "Lecciones y modelos mentales" : "Key lessons & mental models",
       prompt: videoKeyModelsPrompt(lang),
-    },
-    {
-      label: es ? "Explicar jerga y conceptos" : "Explain the jargon",
-      prompt: videoJargonPrompt(lang),
     },
   ];
   // Add up to 2 chapter-specific quick questions if real video chapters were extracted

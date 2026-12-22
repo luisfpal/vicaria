@@ -581,7 +581,7 @@ export function getSpeakRate(): number {
 }
 
 export function setSpeakRate(rate: number): number {
-  const clamped = Math.max(0.7, Math.min(2, Math.round(rate * 100) / 100));
+  const clamped = Math.max(0.5, Math.min(2.5, Math.round(rate * 100) / 100));
   try { localStorage.setItem("vicaria.rate", String(clamped)); } catch { /* ignore */ }
   notify();
   return clamped;

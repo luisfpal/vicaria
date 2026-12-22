@@ -126,60 +126,206 @@ impl Model {
         let total = self.total();
         let mut last_emit = std::time::Instant::now() - std::time::Duration::from_secs(1);
         for (remote, local, expected) in self.files {
-            if self.cancel.load(Ordering::SeqCst) {
-                return Err("paused".into());
-            }
             let final_path = dir.join(local);
             if tokio::fs::metadata(&final_path).await.map(|m| m.len() == *expected).unwrap_or(false) {
                 continue;
             }
             let part_path = dir.join(format!("{local}.part"));
-            let mut have = tokio::fs::metadata(&part_path).await.map(|m| m.len()).unwrap_or(0);
-            if have > *expected {
-                let _ = tokio::fs::remove_file(&part_path).await;
-                have = 0;
-            }
-            if have < *expected {
-                let mut req = client.get(format!("{}/{remote}", self.base));
-                if have > 0 {
-                    req = req.header("Range", format!("bytes={have}-"));
+            let before: u64 = self.files.iter().take_while(|f| f.1 != *local).map(|f| f.2).sum();
+            let cancel = || self.cancel.load(Ordering::SeqCst);
+            fetch_resumable(&client, &format!("{}/{remote}", self.base), &part_path, Some(*expected), &cancel, |have, _, waiting| {
+                if waiting.is_some() || last_emit.elapsed().as_millis() >= 200 {
+                    last_emit = std::time::Instant::now();
+                    let got = (before + have).min(total);
+                    let _ = app.emit(self.event, Progress { status: "downloading".into(), got, total, error: waiting.map(|w| w.to_string()) });
                 }
-                let resp = req.send().await.map_err(|e| format!("fetch {local}: {e}"))?;
-                let status = resp.status();
-                if !status.is_success() {
-                    return Err(format!("HTTP {} for {local}", status.as_u16()));
-                }
-                let append = status.as_u16() == 206 && have > 0;
-                let mut file = if append {
-                    tokio::fs::OpenOptions::new().append(true).open(&part_path).await
-                } else {
-                    have = 0;
-                    tokio::fs::File::create(&part_path).await
-                }
-                .map_err(|e| format!("open {local}: {e}"))?;
-                let mut stream = resp.bytes_stream();
-                while let Some(chunk) = stream.next().await {
-                    if self.cancel.load(Ordering::SeqCst) {
-                        let _ = file.flush().await;
-                        return Err("paused".into());
-                    }
-                    let bytes = chunk.map_err(|e| format!("read {local}: {e}"))?;
-                    file.write_all(&bytes).await.map_err(|e| format!("write {local}: {e}"))?;
-                    have += bytes.len() as u64;
-                    if last_emit.elapsed().as_millis() >= 200 {
-                        last_emit = std::time::Instant::now();
-                        let (got, _) = self.got(dir);
-                        let _ = app.emit(self.event, Progress { status: "downloading".into(), got, total, error: None });
-                    }
-                }
-                file.flush().await.map_err(|e| format!("flush {local}: {e}"))?;
-            }
-            if have != *expected {
-                let _ = tokio::fs::remove_file(&part_path).await;
-                return Err(format!("size mismatch for {local}: got {have}, want {expected}"));
-            }
+            })
+            .await
+            .map_err(|e| format!("{local}: {e}"))?;
             tokio::fs::rename(&part_path, &final_path).await.map_err(|e| format!("rename {local}: {e}"))?;
         }
         Ok(())
+    }
+}
+
+// One file into `part`, resuming with a Range request from what is already there. A dropped connection, a stall of
+// 30 s, a server error or a body that ends early is waited out and resumed (1 s, doubling to 30 s, for as long as
+// the app runs and `cancel` says go on); what is on disk is never thrown away for it. Only a refusal (a 4xx other
+// than 408 and 429) or a file larger than `expected` ends it. `progress` gets the bytes held, the size when known,
+// and the reason it is waiting while it waits.
+pub async fn fetch_resumable(
+    client: &reqwest::Client,
+    url: &str,
+    part: &Path,
+    expected: Option<u64>,
+    cancel: &(dyn Fn() -> bool + Sync),
+    mut progress: impl FnMut(u64, u64, Option<&str>) + Send,
+) -> Result<u64, String> {
+    use std::time::Duration;
+    const STALL: Duration = Duration::from_secs(30);
+    let mut have = tokio::fs::metadata(part).await.map(|m| m.len()).unwrap_or(0);
+    if expected.is_some_and(|e| have > e) {
+        let _ = tokio::fs::remove_file(part).await;
+        have = 0;
+    }
+    let mut total = expected.unwrap_or(0);
+    let mut backoff = Duration::from_secs(1);
+    loop {
+        if cancel() {
+            return Err("paused".into());
+        }
+        if expected.is_some_and(|e| have == e) {
+            return Ok(have);
+        }
+        let mut req = client.get(url);
+        if have > 0 {
+            req = req.header("Range", format!("bytes={have}-"));
+        }
+        let why: String = match req.send().await {
+            Err(e) => format!("connection: {e}"),
+            Ok(resp) => {
+                let status = resp.status();
+                let code = status.as_u16();
+                if code == 416 && have > 0 {
+                    // nothing left past what we hold: the file is whole, or ours is not a prefix of it
+                    if expected.is_none_or(|e| have == e) {
+                        return Ok(have);
+                    }
+                    let _ = tokio::fs::remove_file(part).await;
+                    have = 0;
+                    continue;
+                }
+                if status.is_server_error() || code == 408 || code == 429 {
+                    format!("HTTP {code}")
+                } else if !status.is_success() {
+                    return Err(format!("HTTP {code}"));
+                } else {
+                    // a server that ignores Range sends the whole file again: start it over
+                    let append = code == 206 && have > 0;
+                    if !append {
+                        have = 0;
+                    }
+                    total = expected.or(resp.content_length().map(|n| n + have)).unwrap_or(0);
+                    let file = if append {
+                        tokio::fs::OpenOptions::new().append(true).open(part).await
+                    } else {
+                        tokio::fs::File::create(part).await
+                    };
+                    let mut file = file.map_err(|e| format!("open: {e}"))?;
+                    let mut stream = resp.bytes_stream();
+                    let mut why = String::new();
+                    loop {
+                        if cancel() {
+                            let _ = file.flush().await;
+                            return Err("paused".into());
+                        }
+                        match tokio::time::timeout(STALL, stream.next()).await {
+                            Err(_) => { why = "stalled".into(); break; }
+                            Ok(None) => break,
+                            Ok(Some(Err(e))) => { why = format!("read: {e}"); break; }
+                            Ok(Some(Ok(bytes))) => {
+                                file.write_all(&bytes).await.map_err(|e| format!("write: {e}"))?;
+                                have += bytes.len() as u64;
+                                backoff = Duration::from_secs(1);
+                                progress(have, total, None);
+                            }
+                        }
+                    }
+                    file.flush().await.map_err(|e| format!("flush: {e}"))?;
+                    drop(file);
+                    if why.is_empty() {
+                        match expected {
+                            Some(e) if have == e => return Ok(have),
+                            Some(e) if have > e => {
+                                let _ = tokio::fs::remove_file(part).await;
+                                return Err(format!("larger than expected: got {have}, want {e}"));
+                            }
+                            None if total == 0 || have >= total => return Ok(have),
+                            _ => why = "ended early".into(),
+                        }
+                    }
+                    why
+                }
+            }
+        };
+        progress(have, total, Some(&why));
+        let until = tokio::time::Instant::now() + backoff;
+        while tokio::time::Instant::now() < until {
+            if cancel() {
+                return Err("paused".into());
+            }
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+        backoff = (backoff * 2).min(Duration::from_secs(30));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::AtomicUsize;
+    use std::sync::Arc;
+    use tokio::io::AsyncReadExt;
+
+    // A server for `body` that honours Range (or not) and cuts the first `drops` replies after 100 KB.
+    async fn serve(body: Arc<Vec<u8>>, ranges: bool, drops: usize) -> (String, Arc<AtomicUsize>) {
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/f", l.local_addr().unwrap());
+        let n = Arc::new(AtomicUsize::new(0));
+        let n2 = n.clone();
+        tokio::spawn(async move {
+            loop {
+                let (mut s, _) = l.accept().await.unwrap();
+                let (body, n) = (body.clone(), n2.clone());
+                tokio::spawn(async move {
+                    let mut buf = vec![0u8; 4096];
+                    let k = s.read(&mut buf).await.unwrap_or(0);
+                    let req = String::from_utf8_lossy(&buf[..k]).to_lowercase();
+                    let from = req.split("range: bytes=").nth(1).and_then(|r| r.split('-').next()).and_then(|v| v.trim().parse::<usize>().ok()).filter(|_| ranges).unwrap_or(0);
+                    let head = if from > 0 {
+                        format!("HTTP/1.1 206 Partial Content\r\ncontent-length: {}\r\ncontent-range: bytes {}-{}/{}\r\n\r\n", body.len() - from, from, body.len() - 1, body.len())
+                    } else {
+                        format!("HTTP/1.1 200 OK\r\ncontent-length: {}\r\n\r\n", body.len())
+                    };
+                    s.write_all(head.as_bytes()).await.unwrap();
+                    let rest = &body[from..];
+                    if n.fetch_add(1, Ordering::SeqCst) < drops {
+                        let _ = s.write_all(&rest[..rest.len().min(100_000)]).await;
+                        return; // the connection drops mid-body
+                    }
+                    let _ = s.write_all(rest).await;
+                });
+            }
+        });
+        (url, n)
+    }
+
+    async fn run(ranges: bool, drops: usize, expected: Option<u64>) -> (Vec<u8>, Vec<u8>, usize, usize) {
+        let body: Arc<Vec<u8>> = Arc::new((0..1_000_000u32).map(|i| (i * 7 % 251) as u8).collect());
+        let (url, hits) = serve(body.clone(), ranges, drops).await;
+        let dir = std::env::temp_dir().join(format!("vic-dl-{}-{ranges}-{drops}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let part = dir.join("f.part");
+        let mut waits = 0;
+        let got = fetch_resumable(&reqwest::Client::new(), &url, &part, expected, &|| false, |_, _, w| { if w.is_some() { waits += 1; } }).await.unwrap();
+        assert_eq!(got as usize, body.len());
+        let on_disk = std::fs::read(&part).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        (on_disk, body.to_vec(), waits, hits.load(Ordering::SeqCst))
+    }
+
+    #[tokio::test]
+    async fn resumes_after_dropped_connections() {
+        let (disk, body, waits, hits) = run(true, 2, Some(1_000_000)).await;
+        assert!(disk == body, "bytes differ");
+        assert_eq!((waits, hits), (2, 3));
+    }
+
+    #[tokio::test]
+    async fn starts_over_when_the_server_ignores_range() {
+        let (disk, body, waits, hits) = run(false, 1, None).await;
+        assert!(disk == body, "bytes differ");
+        assert_eq!((waits, hits), (1, 2));
     }
 }

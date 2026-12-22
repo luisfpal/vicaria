@@ -72,7 +72,6 @@ export function Reader({ id }: { id: string }) {
   const [askPic, setAskPic] = useState<Blob | null>(null);
   const [Ask, setAsk] = useState<typeof import("./chat").AskPanel | null>(null);
   const [Video, setVideo] = useState<typeof import("./video-player").VideoPlayer | null>(null);
-  const [videoOpen, setVideoOpen] = useState(true);
   const [showTranscript, setShowTranscript] = useState(false);
   const [videoSeek, setVideoSeek] = useState<{ sec: number; seq: number } | null>(null);
   const [Pod, setPod] = useState<typeof import("./podcast-player") | null>(null);
@@ -180,20 +179,10 @@ export function Reader({ id }: { id: string }) {
     shown.current = { sec, mode: pdfMode };
     el.innerHTML = "";
     if (sec.fixed) {
-      const fr = document.createElement("iframe");
-      fr.setAttribute("sandbox", "allow-same-origin");
-      fr.title = h.meta.title; fr.className = "fixed-page";
-      const paths = [...new Set([...sec.html.matchAll(/vic-res:([^"')\s]+)/g)].map(m => m[1]))];
-      Promise.all(paths.map(p => imageUrl(id, p).then(u => [p, u] as const))).then(pairs => {
-        let html = sec.html; for (const [p, u] of pairs) if (u) html = html.split(`vic-res:${p}`).join(u);
-        fr.srcdoc = html;
-      });
-      const wrap = document.createElement("div"); wrap.className = "fixed-wrap"; wrap.append(fr); el.append(wrap);
-      const { w: W, h: H } = sec.fixed;
-      const fit = () => { const s = Math.min(el.clientWidth / W, (innerHeight - 120) / H); fr.style.width = W + "px"; fr.style.height = H + "px"; fr.style.transform = `scale(${s})`; wrap.style.height = H * s + "px"; wrap.style.width = W * s + "px"; };
-      fit(); addEventListener("resize", fit);
+      let off = () => {}, live = true;
+      void import("./fixed-page").then(m => { if (live) off = m.drawFixed(el, sec, h.meta.title, id); }).catch(() => {});
       mark("vic:book");
-      return () => removeEventListener("resize", fit);
+      return () => { live = false; off(); };
     }
     draw(el);
     mark("vic:book");
@@ -213,7 +202,17 @@ export function Reader({ id }: { id: string }) {
     const el = prose.current; if (!listenNext.current || !Listen || !el || !sec || !h) return;
     listenNext.current = false; Listen.player.continueIn(el, listenMeta(), listenEnd());
   }, [sec, html]);
-  useEffect(() => () => { Listen?.player.stop(); }, [Listen]);
+  // leaving the book while it is read aloud: the voice reads on (listen-away.ts); coming back to it, the page takes it over
+  const away = useRef<{ rest: number[]; meta: ReturnType<typeof listenMeta> } | null>(null);
+  const awayHere = () => sessionStorage.getItem("vic:away") === id, awayMod = (f: (m: typeof import("./listen-away")) => void) => void import("./listen-away").then(f).catch(() => {});
+  useEffect(() => () => { const a = away.current; if (Listen?.player.listen.on && a) awayMod(m => m.away(id, a.rest, a.meta)); }, [Listen]);
+  useEffect(() => { if (awayHere()) void import("./listen").then(m => setListen(() => m)).catch(() => {}); }, []);
+  useEffect(() => {
+    const el = prose.current;
+    if (!Listen || !el || !sec || !awayHere() || Listen.player.reading()?.section !== sec.idx) return;
+    Listen.player.adoptIn(el, listenMeta(), listenEnd());
+    awayMod(m => m.back());
+  }, [Listen, sec, html]);
   // with search by meaning on this device, the open book is prepared for it in the background, this section first
   useEffect(() => { if (sec && localStorage.getItem("vicaria.models.wanted")?.includes('"search"')) import("../models/search").then(m => m.embedInBackground(id, sec.idx)).catch(() => {}); }, [id, sec?.idx]);
 
@@ -236,6 +235,7 @@ export function Reader({ id }: { id: string }) {
     const el = prose.current; if (!el || !sec) return;
     let timer = 0, lastSaved = "";
     const save = () => {
+      if (!el.isConnected) return;
       const blocks = el.querySelectorAll<HTMLElement>("[data-b]");
       let b = 0;
       for (const x of blocks) { if (x.getBoundingClientRect().bottom > 80) { b = +x.dataset.b!; break; } }
@@ -250,7 +250,7 @@ export function Reader({ id }: { id: string }) {
     let raf = 0;
     addEventListener("scroll", onScroll, { passive: true });
     save();
-    return () => { removeEventListener("scroll", onScroll); clearTimeout(timer); };
+    return () => { removeEventListener("scroll", onScroll); cancelAnimationFrame(raf); clearTimeout(timer); };
   }, [sec]);
 
   const spotUrl = (s: Spot) => `${BASE}/book/${id}?s=${s.section}&b=${s.block}`;
@@ -318,12 +318,7 @@ export function Reader({ id }: { id: string }) {
       if (id && r) { setEdit({ id, x: r.left + r.width / 2, y: r.bottom + 8 }); return; }
     }
     // while the voice reads, a tap on a sentence moves the voice there
-    if (Listen?.player.listen.on && !getSelection()?.toString() && el.closest("[data-b]")) {
-      const doc = document as Document & { caretRangeFromPoint?: (x: number, y: number) => Range | null; caretPositionFromPoint?: (x: number, y: number) => { offsetNode: Node; offset: number } | null };
-      const r = doc.caretRangeFromPoint?.(e.clientX, e.clientY), cp = r ? null : doc.caretPositionFromPoint?.(e.clientX, e.clientY);
-      const node = r?.startContainer ?? cp?.offsetNode, off = r?.startOffset ?? cp?.offset ?? 0;
-      if (node && Listen.player.seekToPoint(node, off)) return;
-    }
+    if (Listen?.player.listen.on && !getSelection()?.toString() && el.closest("[data-b]") && Listen.player.seekToXY(e.clientX, e.clientY)) return;
     if (!el.closest(".popover")) { setNote(null); setEdit(null); }
   };
   // highlights drawn as CSS highlights have no element to style, so the pointer hand is set from a hit test
@@ -575,6 +570,7 @@ export function Reader({ id }: { id: string }) {
   useEffect(() => { if (wantsClose && !Close) import("./chapter-close").then(m => setClose(() => m.ChapterClose)).catch(() => {}); }, [wantsClose]);
   const listenMeta = () => ({ bookId: id, section: sec?.idx ?? 0, title: h?.meta.title || "", author: h?.meta.author || "", chapter: sec ? chapterAt(sec.idx, curBlock) : "", lang: listenLang() });
   const listenEnd = () => { const nx = next; if (!nx) return null; return () => { listenNext.current = true; open({ section: nx.idx, block: 0 }, false); }; };
+  away.current = { rest: linear.slice(pos + 1).map(s => s.idx), meta: listenMeta() };
   const startListen = async () => {
     if (audioUrl && Pod?.togglePodcast()) return;
     if (ytId && !showTranscript) setShowTranscript(true);
@@ -616,11 +612,9 @@ export function Reader({ id }: { id: string }) {
   useEffect(() => { if (ytId && !Video) import("./video-player").then(m => setVideo(() => m.VideoPlayer)).catch(() => {}); }, [ytId, Video]);
   useEffect(() => { if (audioUrl && !Pod) import("./podcast-player").then(m => setPod(() => m)).catch(() => {}); }, [audioUrl, Pod]);
   const seekVideo = useCallback((sec: number) => {
-    setVideoOpen(true);
+    // the reader keeps its place: a playing video stays pinned under the header, an episode's bar is there too
     setVideoSeek(prev => ({ sec: Math.max(0, Math.floor(sec)), seq: (prev?.seq ?? 0) + 1 }));
-    // the episode's bar stays under the header; a video is at the top of the page
-    if (!audioUrl) window.scrollTo({ top: 0, behavior: "smooth" });
-  }, [audioUrl]);
+  }, []);
   // an episode with no transcript yet: the device writes one from the audio
   const podNeedsWords = !!audioUrl && !!sec && !/<p[^>]*\bid="[^"]*yt-\d+/.test(sec.html) && (h?.sectionInfo.length ?? 0) <= 1;
   // Tag YouTube transcript paragraphs (id="s0-yt-125") with a subtle non-text data-ts label (never read aloud by TTS)
@@ -657,11 +651,10 @@ export function Reader({ id }: { id: string }) {
       </header>
       {ytId && Video && h && (
         <Video
+          bookId={id}
           videoId={ytId}
           title={h.meta.title}
           author={h.meta.author}
-          open={videoOpen}
-          onToggle={() => setVideoOpen(v => !v)}
           seekTo={videoSeek}
           onAsk={() => { setAskSel(null); setAskPic(null); setPanel("ask"); }}
           showTranscript={showTranscript}

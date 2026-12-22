@@ -121,9 +121,11 @@ describe("YouTube chaptered transcripts, Gemini native video understanding, and 
     expect(html).toContain("▶ 1:02:15");
 
     const qs = extractVideoQuestions("Schopenhauer", ["Intro", "Porcupine distance rule", "The 11th lesson"], "en");
-    expect(qs.length).toBe(5);
+    // no "Explain the jargon" card: every answer explains its terms already (ask.ts)
+    expect(qs.length).toBe(4);
+    expect(qs.some(q => /jargon/i.test(q.label))).toBe(false);
     expect(qs[0].prompt).toBe(firstPrinciplesVideoPrompt("en"));
-    expect(qs[3].label).toContain("Porcupine distance rule");
+    expect(qs[2].label).toContain("Porcupine distance rule");
 
     const sys = systemPrompt(
       { id: "v1", title: "El arte de ver lo que otros no ven | Schopenhauer", author: "La Mente y el Mundo", kind: "video" },
@@ -131,6 +133,7 @@ describe("YouTube chaptered transcripts, Gemini native video understanding, and 
     );
     expect(sys).toContain("this video");
     expect(sys).toContain("about Arthur Schopenhauer");
+    expect(sys).toContain("every technical term, name or reference is explained in passing the first time it appears");
   });
 
   it("extracts compact InnerTube audio stream for zero-API-key Whisper fallback and supports watch-first save without captions", async () => {

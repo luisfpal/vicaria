@@ -1,7 +1,7 @@
 // The bar shown while a book is read aloud, one row on a phone: play and pause, back 10 s and forward 15 s, speed,
 // on-the-spot voice picker with sample preview, read along, Save the sentence just heard, minutes left, and download.
 import "../core/i18n-more";
-import { useEffect, useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import {
   listen, onListen, toggle, skipSeconds, setRate, setVoice, stop, neuralFor, listenProgress,
   previewVoice, stopPreview, listSystemVoices, getSystemVoiceName, setSystemVoiceName,
@@ -9,8 +9,8 @@ import {
 import { progressOf, pauseModel, startModel, metered, retrying } from "../models/client";
 import { isNativeTts, nativeTtsProgress, startNativeTts, pauseNativeTts, STUDIO_VOICES } from "../models/native-tts";
 import { t } from "../core/i18n";
+import { SpeedPicker } from "./speed-picker";
 
-const RATES = [0.8, 1, 1.25, 1.5, 1.75, 2];
 const I = (d: string) => <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d={d} fill="currentColor" /></svg>;
 const PLAY = "M5 2.5v13L15.5 9z", PAUSE = "M4.5 3h3.2v12H4.5zM10.3 3h3.2v12h-3.2z";
 // a ring open at the top with the seconds inside, the arrow pointing back or forward
@@ -31,6 +31,14 @@ export function ListenBar({ lang, onSave, onReadAlong }: { lang: string; onSave?
     return () => speechSynthesis.removeEventListener?.("voiceschanged", on);
   }, []);
   useEffect(() => () => stopPreview(), []);
+  // a new speed restarts the sentence being read, so a slider being dragged is applied once it rests
+  const [shownRate, setShownRate] = useState<number | null>(null);
+  const rateTimer = useRef(0);
+  const pickRate = (r: number) => {
+    setShownRate(r);
+    clearTimeout(rateTimer.current);
+    rateTimer.current = window.setTimeout(() => { setRate(r); setShownRate(null); }, 300);
+  };
   if (!listen.on) return null;
   const native = isNativeTts();
   const id = neuralFor(lang);
@@ -113,7 +121,7 @@ export function ListenBar({ lang, onSave, onReadAlong }: { lang: string; onSave?
       <button class="icon play" aria-label={listen.playing ? t("listen.pause") : t("listen.play")} onClick={() => { stopPreview(); setTesting(null); toggle(); }}>{I(listen.playing ? PAUSE : PLAY)}</button>
       <button class="icon" aria-label={t("listen.rewind10")} title={t("listen.rewind10")} onClick={() => skipSeconds(-10)}>{SKIP(true, 10)}</button>
       <button class="icon" aria-label={t("listen.forward15")} title={t("listen.forward15")} onClick={() => skipSeconds(15)}>{SKIP(false, 15)}</button>
-      <button class="chip rate" aria-label={t("listen.speed")} onClick={() => setRate(RATES[(RATES.indexOf(listen.rate) + 1) % RATES.length] ?? 1)}>{listen.rate}×</button>
+      <SpeedPicker rate={shownRate ?? listen.rate} onRate={pickRate} max={2.5} class="chip rate" />
       {canPickVoice && <button class={`chip vbtn ${voiceOpen ? "on" : ""}`} aria-label={t("listen.chooseVoice")} aria-expanded={voiceOpen} title={`${t("listen.chooseVoice")}: ${voiceLabel}`} onClick={() => { if (voiceOpen) { stopPreview(); setTesting(null); } setVoiceOpen(!voiceOpen); }}>{VOICE_IC}<span class="vlabel">{voiceLabel}</span></button>}
       {onReadAlong && <button class="icon" aria-label={t("readAlong.startHint")} title={t("readAlong.startHint")} onClick={onReadAlong}>{MIC}</button>}
       {onSave && <button class="chip" aria-label={t("listen.saveHint")} title={t("listen.saveHint")} onClick={onSave}>{t("listen.save")}</button>}

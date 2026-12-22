@@ -4,7 +4,7 @@
 // - Brave-style background playback continuity (Android MediaPlaybackService + visibility override + OS MediaSession)
 // - Persisted playback position per video with automatic 10-second smart rewind after a break
 // - Calm single-bar controls: -10s, Play/Pause, +15s, 1-tap Speed pill, CC captions, Focus, Transcript, Ask
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { t, lang as uiLang } from "../core/i18n";
 import "../core/i18n-reader";
 import "../core/i18n-more";
@@ -14,15 +14,16 @@ import { updateBackgroundMedia } from "../ai/speak";
 import { toast } from "./state";
 import { isAndroidNative, isNative } from "./platform";
 import { claimSound } from "../core/one-sound";
+import { SpeedPicker, clampRate } from "./speed-picker";
+import { frameFor, release, hide } from "./video-host";
 
-const RATES = [0.75, 1, 1.25, 1.5, 1.75, 2] as const;
 const RATE_KEY = "vic:yt:rate";
 const CC_KEY = "vic:yt:cc";
 
 function savedRate(): number {
   try {
     const v = Number(localStorage.getItem(RATE_KEY));
-    if (RATES.includes(v as typeof RATES[number])) return v;
+    if (v > 0) return clampRate(v, 0.25, 2);
   } catch { /* ignore */ }
   return 1;
 }
@@ -90,19 +91,17 @@ export function VideoPlayer({
   videoId,
   title,
   author = "YouTube",
-  open,
-  onToggle,
   seekTo,
   onAsk,
   showTranscript,
   onToggleTranscript,
   noTranscript,
+  bookId = "",
 }: {
+  bookId?: string;
   videoId: string;
   title: string;
   author?: string;
-  open: boolean;
-  onToggle: () => void;
   seekTo: { sec: number; seq: number } | null;
   onAsk: () => void;
   showTranscript?: boolean;
@@ -110,7 +109,11 @@ export function VideoPlayer({
   // saved without its words: say so, with one tap to try again
   noTranscript?: { busy: boolean; retry: () => void };
 }) {
-  const frameRef = useRef<HTMLIFrameElement>(null);
+  const frameRef = useRef<HTMLIFrameElement | null>(null);
+  const slotRef = useRef<HTMLDivElement>(null);
+  // set by the first cleanup to run when the reader leaves, so the player knows leaving from a change of video
+  const leaving = useRef(false);
+  useLayoutEffect(() => () => { leaving.current = true; }, []);
   const [rate, setRate] = useState<number>(savedRate);
   const [cc, setCc] = useState<boolean>(savedCc);
   const [cinema, setCinema] = useState(false);
@@ -137,14 +140,6 @@ export function VideoPlayer({
     setEmbedStart(nextRes.sec > 2 ? Math.floor(nextRes.sec) : 0);
     setBlocked(null);
   }
-  // Hide then Watch mounts a fresh player: it starts where the last one stopped, not where the video first opened.
-  const wasOpen = useRef<boolean>(open);
-  if (open && !wasOpen.current) {
-    const at = curSecRef.current > 2 ? Math.floor(curSecRef.current) : 0;
-    if (at !== embedStart) setEmbedStart(at);
-    if (ready) setReady(false);
-  }
-  wasOpen.current = open;
   const playingRef = useRef<boolean>(playing);
   playingRef.current = playing;
   const lastSavedAt = useRef<number>(0);
@@ -165,7 +160,8 @@ export function VideoPlayer({
       flush();
       removeEventListener("pagehide", flush);
       document.removeEventListener("visibilitychange", onVis);
-      updateBackgroundMedia(null);
+      // a video that plays on after the reader leaves keeps the lock screen (video-host.ts takes it over)
+      if (!(leaving.current && playingRef.current)) updateBackgroundMedia(null);
     };
   }, [videoId]);
 
@@ -176,7 +172,6 @@ export function VideoPlayer({
   };
 
   useEffect(() => {
-    if (!open) return;
     const onMsg = (e: MessageEvent) => {
       if (!isYouTubeOrigin(e.origin)) return;
       let data: unknown = e.data;
@@ -210,7 +205,7 @@ export function VideoPlayer({
     };
     window.addEventListener("message", onMsg);
     return () => window.removeEventListener("message", onMsg);
-  }, [open, rate, videoId]);
+  }, [rate, videoId]);
 
   const nudge = (delta: number) => {
     const next = Math.max(0, Math.floor(curSecRef.current + delta));
@@ -252,7 +247,7 @@ export function VideoPlayer({
   }, [playing, title, author, videoId, rate]);
 
   useEffect(() => {
-    if (!seekTo || !open) return;
+    if (!seekTo) return;
     setCurSec(seekTo.sec);
     saveVideoPos(videoId, seekTo.sec);
     const goSeek = () => {
@@ -266,7 +261,7 @@ export function VideoPlayer({
       const id = window.setTimeout(goSeek, 900);
       return () => clearTimeout(id);
     }
-  }, [seekTo?.seq, open, ready]);
+  }, [seekTo?.seq, ready]);
 
   useEffect(() => {
     if (!cinema) return;
@@ -275,9 +270,7 @@ export function VideoPlayer({
     return () => window.removeEventListener("keydown", onKey);
   }, [cinema]);
 
-  const cycleRate = () => {
-    const idx = RATES.indexOf(rate as typeof RATES[number]);
-    const next = RATES[(idx + 1) % RATES.length];
+  const pickRate = (next: number) => {
     setRate(next);
     try { localStorage.setItem(RATE_KEY, String(next)); } catch { /* ignore */ }
     cmd("setPlaybackRate", [next]);
@@ -292,21 +285,52 @@ export function VideoPlayer({
   };
 
   const PlaySvg = () => (
-    <svg width="12" height="12" viewBox="0 0 16 16" aria-hidden="true" style="display:block;flex:0 0 auto">
+    <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" style="display:block;flex:0 0 auto">
       <path d="M4.2 2.7a.8.8 0 0 1 1.2-.7l8.2 5.3a.8.8 0 0 1 0 1.4L5.4 14a.8.8 0 0 1-1.2-.7V2.7z" fill="currentColor" />
     </svg>
   );
   const PauseSvg = () => (
-    <svg width="12" height="12" viewBox="0 0 16 16" aria-hidden="true" style="display:block;flex:0 0 auto">
+    <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" style="display:block;flex:0 0 auto">
       <rect x="3.2" y="2.5" width="3.4" height="11" rx="1.2" fill="currentColor" />
       <rect x="9.4" y="2.5" width="3.4" height="11" rx="1.2" fill="currentColor" />
     </svg>
   );
+  const SkipSvg = ({ back }: { back?: boolean }) => (
+    <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+      <g style={back ? "" : "transform:scaleX(-1);transform-origin:center"}><path d="M4.5 12a7.5 7.5 0 1 0 2.4-5.5" /><path d="M4.5 3.5v3.6h3.6" /></g>
+      <text x="12.4" y="15.6" text-anchor="middle" font-size="8.5" font-weight="600" fill="currentColor" stroke="none">{back ? 10 : 15}</text>
+    </svg>
+  );
+  const LinesSvg = () => (
+    <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M5 7h14M5 12h14M5 17h9" /></svg>
+  );
   const ExpandSvg = () => (
-    <svg width="12" height="12" viewBox="0 0 16 16" aria-hidden="true" style="display:block;flex:0 0 auto">
+    <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" style="display:block;flex:0 0 auto">
       <path d="M9.5 2.5h4v4M13.5 2.5L9 7M6.5 13.5h-4v-4M2.5 13.5L7 9" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
     </svg>
   );
+
+  // the one player (video-host.ts) laid over this slot; leaving the reader while it plays keeps it going unseen
+  useLayoutEffect(() => {
+    const el = slotRef.current;
+    if (!el) return;
+    const canSendOrigin = location.protocol === "https:" || location.hostname === "localhost" || location.hostname === "127.0.0.1";
+    const src = buildYouTubeEmbedUrl({ videoId, startSec: embedStart, cc, uiLang, origin: canSendOrigin ? location.origin : undefined });
+    const p = frameFor(el, videoId, cc, src, title, () => {
+      p.frame.contentWindow?.postMessage(JSON.stringify({ event: "listening" }), "*");
+      window.setTimeout(() => { setReady(true); cmd("setPlaybackRate", [rate]); }, 350);
+    });
+    frameRef.current = p.frame;
+    if (!p.fresh) {
+      setReady(true);
+      setPlaying(p.playing);
+      if (p.curSec > 0) setCurSec(p.curSec);
+      if (initialResume.current) initialResume.current = { sec: p.curSec || initialResume.current.sec, rewound: false };
+      p.frame.contentWindow?.postMessage(JSON.stringify({ event: "listening" }), "*");
+    }
+    return () => release(el, leaving.current && playingRef.current ? { videoId, bookId, title, author } : null);
+  }, [videoId, cc]);
+  useEffect(() => hide(blocked !== null), [blocked]);
 
   const missing = noTranscript && (
     <div class="yt-notranscript" role="status">
@@ -315,43 +339,10 @@ export function VideoPlayer({
     </div>
   );
 
-  if (!open) {
-    return (
-      <>
-      <div class="yt-collapsed" dir="ltr">
-        <button type="button" class="chip on ico-inline" onClick={onToggle}>
-          <PlaySvg />
-          <span>{t("video.watchIsolated")}</span>
-        </button>
-        <button type="button" class="chip" onClick={onAsk}>
-          {t("video.askVideo")}
-        </button>
-        {onToggleTranscript && (
-          <button type="button" class={`chip ${showTranscript ? "on" : ""}`} onClick={onToggleTranscript}>
-            {showTranscript ? t("video.hideTranscript") : t("video.showTranscript")}
-          </button>
-        )}
-      </div>
-      {missing}
-      </>
-    );
-  }
-
-  // Only send origin= for real https/localhost origins; Android Tauri runs on http://tauri.localhost which YouTube rejects.
-  const canSendOrigin = typeof location !== "undefined"
-    && (location.protocol === "https:" || location.hostname === "localhost" || location.hostname === "127.0.0.1");
-  const src = buildYouTubeEmbedUrl({
-    videoId,
-    startSec: embedStart,
-    cc,
-    uiLang,
-    origin: canSendOrigin ? location.origin : undefined,
-  });
-
   return (
     <>
-    <section class={`yt-dock ${cinema ? "cinema" : ""}`} dir="ltr" aria-label={t("video.playerLabel")}>
-      <div class="yt-frame" key="yt-frame">
+    <section class={`yt-dock${cinema ? " cinema" : ""}${playing ? " playing" : ""}`} dir="ltr" aria-label={t("video.playerLabel")}>
+      <div class="yt-frame" key="yt-frame" ref={slotRef}>
         {blocked !== null && (
           // YouTube's own page plays what the embed refuses: where Vicaria can open it, the card is just the picture and
           // a play button; words only when the video is gone or can play only in the browser
@@ -370,19 +361,6 @@ export function VideoPlayer({
             </>}
           </div>
         )}
-        <iframe
-          ref={frameRef}
-          key={`${videoId}-${cc ? "cc" : "nocc"}`}
-          src={src}
-          title={title}
-          referrerPolicy="strict-origin-when-cross-origin"
-          allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-          allowFullScreen
-          onLoad={() => {
-            frameRef.current?.contentWindow?.postMessage(JSON.stringify({ event: "listening" }), "*");
-            window.setTimeout(() => { setReady(true); cmd("setPlaybackRate", [rate]); }, 350);
-          }}
-        />
       </div>
       {cinema && (
         <div class="yt-cinema-bar">
@@ -391,38 +369,27 @@ export function VideoPlayer({
           </button>
           <span class="grow" />
           <button type="button" class={`yt-cbtn ${cc ? "on" : ""}`} onClick={toggleCc} aria-pressed={cc}>CC</button>
-          <button type="button" class="yt-cbtn" onClick={cycleRate} data-rate={rate} aria-label={t("listen.speed")}>{rate}×</button>
+          <SpeedPicker rate={rate} onRate={pickRate} min={0.25} max={2} class="yt-cbtn" />
           <button type="button" class="yt-cbtn" onClick={() => { setCinema(false); onAsk(); }}>{t("video.askVideo")}</button>
         </div>
       )}
       {!cinema && (
         <div class="yt-controls">
           {blocked === null && <>
-          <button type="button" class="chip small" onClick={() => nudge(-10)} aria-label={t("listen.rewind10")}>-10s</button>
-          <button type="button" class="btn small yt-play ico-inline" onClick={togglePlay} aria-label={playing ? t("listen.pause") : t("listen.play")}>
-            {playing ? <><PauseSvg /><span>{t("listen.pause")}</span></> : <><PlaySvg /><span>{t("listen.play")}</span></>}
+          <button type="button" class="yt-ico yt-play" onClick={togglePlay} aria-label={playing ? t("listen.pause") : t("listen.play")}>
+            {playing ? <PauseSvg /> : <PlaySvg />}
           </button>
-          <button type="button" class="chip small" onClick={() => nudge(15)} aria-label={t("listen.forward15")}>+15s</button>
-          {curSec > 0 && <span class="muted small yt-time">{formatTimestamp(curSec)}</span>}
+          <button type="button" class="yt-ico" onClick={() => nudge(-10)} aria-label={t("listen.rewind10")}><SkipSvg back /></button>
+          <button type="button" class="yt-ico" onClick={() => nudge(15)} aria-label={t("listen.forward15")}><SkipSvg /></button>
+          {curSec > 0 && <span class="yt-time">{formatTimestamp(curSec)}</span>}
           <span class="grow" />
-          <button type="button" class="chip small yt-rate" data-rate={rate} title={t("listen.speed")} aria-label={`${t("listen.speed")} ${rate}×`} onClick={cycleRate}>
-            {rate}×
-          </button>
-          <button type="button" class={`chip small ${cc ? "on" : ""}`} aria-pressed={cc} title={t("video.captions")} onClick={toggleCc}>
-            CC
-          </button>
-          <button type="button" class="chip small ico-inline" onClick={() => setCinema(true)} aria-label={t("video.cinema")}>
-            <ExpandSvg />
-            <span>{t("video.cinema")}</span>
-          </button>
+          <SpeedPicker rate={rate} onRate={pickRate} min={0.25} max={2} class="yt-ico yt-rate" />
+          <button type="button" class={`yt-ico${cc ? " on" : ""}`} aria-pressed={cc} aria-label={t("video.captions")} onClick={toggleCc}>CC</button>
+          <button type="button" class="yt-ico" onClick={() => setCinema(true)} aria-label={t("video.cinema")}><ExpandSvg /></button>
           </>}
           {onToggleTranscript && (
-            <button type="button" class={`chip small ${showTranscript ? "on" : ""}`} aria-pressed={showTranscript} onClick={onToggleTranscript}>
-              {t("video.showTranscript")}
-            </button>
+            <button type="button" class={`yt-ico${showTranscript ? " on" : ""}`} aria-pressed={showTranscript} aria-label={t("video.showTranscript")} onClick={onToggleTranscript}><LinesSvg /></button>
           )}
-          <button type="button" class="chip small on" onClick={onAsk}>{t("video.askVideo")}</button>
-          <button type="button" class="link small" onClick={onToggle}>{t("video.hide")}</button>
         </div>
       )}
     </section>

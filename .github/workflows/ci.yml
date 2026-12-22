@@ -51,6 +51,7 @@ jobs:
           node e2e/iteration3.e2e.mjs http://127.0.0.1:47812/vicaria/next
           node e2e/iteration4.e2e.mjs http://127.0.0.1:47812/vicaria/next
           node e2e/podcast.e2e.mjs http://127.0.0.1:47812/vicaria/next
+          node e2e/video.e2e.mjs http://127.0.0.1:47812/vicaria/next
           node e2e/library400.e2e.mjs http://127.0.0.1:47812/vicaria/next
           node e2e/wikisource.e2e.mjs http://127.0.0.1:47812/vicaria/next
           node e2e/tree.e2e.mjs http://127.0.0.1:47812/vicaria/next
