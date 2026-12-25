@@ -1,6 +1,7 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { parsePdf, isPdf, blocksOf, pageTitle, metaTitle } from "../src/core/pdf";
+import { line, pdfOf } from "./pdf-of";
 
 const fx = (n: string) => new Uint8Array(readFileSync(new URL(`./fixtures/${n}`, import.meta.url)));
 const lib = () => import("pdfjs-dist/legacy/build/pdf.mjs") as unknown as Promise<typeof import("pdfjs-dist")>;
@@ -43,6 +44,20 @@ describe("PDF import", () => {
     expect((doc.sections[0].html.match(/class="pdfpage"/g) || []).length).toBe(2);
     expect(doc.passages).toEqual([]);
   }, 30000);
+  it("a Japanese PDF that names its fonts and its character map without carrying them has its words", async () => {
+    const asked: string[] = [];
+    vi.stubGlobal("fetch", async (u: string) => { asked.push(u); return new Response(readFileSync(new URL(`..${u}`, import.meta.url))); });
+    const text = "吾輩は猫である。名前はまだ無い。どこで生れたかとんと見当がつかぬ。", hex = [...text].map(c => c.charCodeAt(0).toString(16).padStart(4, "0")).join(""), body = `BT /F1 14 Tf 40 700 Td <${hex}> Tj ET`;
+    const objs = ["<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Count 1 /Kids [3 0 R] >>", "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>",
+      `<< /Length ${body.length} >>\nstream\n${body}\nendstream`, "<< /Type /Font /Subtype /Type0 /BaseFont /HeiseiMin-W3 /Encoding /UniJIS-UTF16-H /DescendantFonts [6 0 R] >>",
+      "<< /Type /Font /Subtype /CIDFontType0 /BaseFont /HeiseiMin-W3 /CIDSystemInfo << /Registry (Adobe) /Ordering (Japan1) /Supplement 5 >> /DW 1000 /FontDescriptor 7 0 R >>",
+      "<< /Type /FontDescriptor /FontName /HeiseiMin-W3 /Flags 6 /FontBBox [0 -200 1000 900] /ItalicAngle 0 /Ascent 709 /Descent -241 /CapHeight 709 /StemV 80 >>"];
+    let pdf = "%PDF-1.4\n"; const at = objs.map((o, i) => { const n = pdf.length; pdf += `${i + 1} 0 obj\n${o}\nendobj\n`; return n; }), xref = pdf.length;
+    pdf += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n${at.map(n => `${String(n).padStart(10, "0")} 00000 n \n`).join("")}trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF`;
+    const { doc } = await parsePdf(new TextEncoder().encode(pdf), "12".repeat(32), 1, "neko.pdf", await lib());
+    expect(doc.sections[0].blocks.join("").replace(/\s/g, "")).toBe(text);
+    expect(asked.some(u => u.endsWith("/cmaps/UniJIS-UTF16-H.bcmap"))).toBe(true); vi.unstubAllGlobals();
+  }, 30000);
   it("a broken file is reported plainly", async () => {
     await expect(parsePdf(new TextEncoder().encode("%PDF-1.4 nothing here"), "ef".repeat(32), 1, "x.pdf", await lib())).rejects.toThrow("this PDF could not be read");
   });
@@ -84,7 +99,17 @@ it("takes a paper's title from its first page when the metadata has none or a to
   ] };
   expect(pageTitle(page)).toBe("Attention Is All You Need");
   expect(pageTitle({ w: 612, h: 792, blocks: body })).toBe("");
+  expect(pageTitle({ w: 612, h: 792, blocks: [blk("Discrete Logarithms on a Quantum Computer \u2217", 17.2, 200, 140, 420, 158), ...body] })).toBe("Discrete Logarithms on a Quantum Computer");
   expect(metaTitle("Microsoft Word - draft3.docx")).toBe("");
   expect(metaTitle("1706.03762v7")).toBe("");
+  expect(metaTitle("arXiv:hep-th/9711200v3  22 Jan 1998")).toBe(""); // arXiv writes its own stamp there for papers of the nineties
   expect(metaTitle("  The Ledger  ")).toBe("The Ledger");
+});
+
+it("the stamp in a paper's margin is not one of its chapters", async () => {
+  const text = Array.from({ length: 6 }, (_, i) => line(100, 560 - i * 14, [10, "The text of the paper runs on for a while in ten point type, line after line."]));
+  const page = (title: string) => [line(100, 640, [18, title]), ...text], stamp = { ...line(30, 200, [20, "arXiv:hep-th/9711200v3 22 Jan 1998"]), up: true };
+  const { doc } = await parsePdf(pdfOf([[stamp, ...page("The Large N Limit")], page("Black Holes")]), "ad".repeat(32), 1, "", await lib());
+  expect(doc.meta.title).toBe("The Large N Limit");
+  expect(doc.toc.map(t => t.title)).toEqual(["The Large N Limit", "Black Holes"]);
 });

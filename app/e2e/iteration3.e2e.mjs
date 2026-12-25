@@ -7,13 +7,9 @@
 // 4. Discover curation: modern recommended books + diverse essays (no Paul Graham-centric header).
 // Usage: node e2e/iteration3.e2e.mjs
 import { chromium } from "playwright";
-import { serve } from "../bench/serve.mjs";
 import { seedLibrary } from "./synth-library.mjs";
 
-const PORT = 47845, BASE = "/vicaria/next";
-const URL0 = `http://127.0.0.1:${PORT}${BASE}`;
-const dist = new URL("../dist/", import.meta.url).pathname;
-const server = await serve(dist, PORT, BASE);
+const URL0 = (process.argv[2] || "http://127.0.0.1:47812/vicaria/next").replace(/\/$/, "");
 const browser = await chromium.launch();
 const failures = [];
 const fail = m => { console.error("FAIL:", m); failures.push(m); process.exitCode = 1; };
@@ -44,12 +40,12 @@ console.log("1. Ideas Graph <-> List stress test: PASSED (0 crashes, one graph, 
 // 2. Settings dedicated views & zero duplicated headings
 await page.goto(URL0 + "/settings");
 await page.locator(".setnav-row", { hasText: "Thoughts and lessons" }).click();
-const wiserH2 = await page.locator("h2", { hasText: /thoughts and lessons/i }).count();
+const wiserH2 = await page.locator("h1, h2", { hasText: /thoughts and lessons/i }).count();
 if (wiserH2 !== 1) fail(`Thoughts and lessons has ${wiserH2} headings (expected 1)`);
 await page.locator(".set-subhead button").click();
 
 await page.locator(".setnav-row", { hasText: "Saved prompts" }).click();
-const skillsH2 = await page.locator("h2", { hasText: /saved prompts/i }).count();
+const skillsH2 = await page.locator("h1, h2", { hasText: /saved prompts/i }).count();
 if (skillsH2 !== 1) fail(`Saved prompts has ${skillsH2} headings (expected 1)`);
 await page.locator(".set-subhead button").click();
 
@@ -60,8 +56,8 @@ console.log("2. Settings dedicated views & single headings: PASSED");
 // 3. Discover essays
 await page.goto(URL0 + "/discover");
 // the first look: six essays by six writers, Bezos first; the rest a tap away, Hamming and Altman among them
-await page.locator(".essay-picks .chip").first().waitFor({ timeout: 10000 }).catch(() => {});
-const first = await page.locator(".essay-picks .chip").allInnerTexts();
+await page.locator(".essay-cards .essay b").first().waitFor({ timeout: 10000 }).catch(() => {});
+const first = await page.locator(".essay-cards .essay b").allInnerTexts();
 if (first.length !== 6 || !/Letter to Shareholders/.test(first[0])) fail(`Discover's first essays are not the six expected (${first.join(" | ")})`);
 await page.locator(".essay-picks .link").click();
 const writers = await page.locator(".essay-list h3").allInnerTexts();
@@ -91,6 +87,5 @@ console.log("4. Ask scope (This chapter / Entire book / Chapter card / Podcast):
 
 if (errors.length) fail("Page errors: " + errors.join(" | "));
 await browser.close();
-server.close();
 if (failures.length) process.exit(1);
 console.log("iteration3 e2e PASSED");

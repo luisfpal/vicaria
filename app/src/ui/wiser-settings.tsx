@@ -1,5 +1,6 @@
 // Settings > Thoughts and lessons: the card, the reminder, and what shapes a lesson (people, tone, length, topics, and
 // for advanced readers the prompt template). Saved as one "wiser" op, so it follows the reader to every device.
+import { Icon, ICON } from "./icons";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { library, use, toast } from "./state";
 import { readAll, putPrefs, DEFAULT_PREFS, TONES, LENGTHS, type Prefs } from "../wiser/data";
@@ -98,7 +99,6 @@ export function WiserSettings() {
   }
   return (
     <>
-      <h2 id="wiser">{t("wiser.set.heading")}</h2>
       <p class="muted">{t("wiser.set.body")}</p>
       <label class="row check"><input type="checkbox" checked={!off} onChange={e => { const v = !(e.target as HTMLInputElement).checked; setOff(v); if (v) localStorage.setItem("vic:wiser:off", "1"); else localStorage.removeItem("vic:wiser:off"); }} /> {t("wiser.set.daily")}</label>
       {notify.supported()
@@ -116,13 +116,13 @@ export function WiserSettings() {
           )}
         </div>
         <div class="row chips" style={showAllPeople ? "max-height:220px;overflow-y:auto;padding-right:4px" : undefined}>
-          {visiblePeople.map(x => <span class="chip on" key={x}>{x}<button type="button" class="icon" aria-label={t("wiser.set.remove", { name: x })} onClick={() => save({ people: p.people.filter(y => y !== x) })}>×</button></span>)}
+          {visiblePeople.map(x => <span class="chip on" key={x}>{x}<button type="button" class="icon" aria-label={t("wiser.set.remove", { name: x })} onClick={() => save({ people: p.people.filter(y => y !== x) })}><Icon d={ICON.close} size={20} /></button></span>)}
         </div>
         <form class="row" onSubmit={e => { e.preventDefault(); add(name); }}>
           <input type="text" value={name} maxLength={80} placeholder={t("wiser.set.addPerson")} aria-label={t("wiser.set.addPerson")} onInput={e => setName((e.target as HTMLInputElement).value)} />
           <button class="btn ghost" disabled={!name.trim()}>{t("wiser.set.add")}</button>
         </form>
-        {suggest.length > 0 && <div class="row chips"><span class="muted small">{t("wiser.set.suggest")}</span>{suggest.map(a => <button type="button" class="chip" key={a} onClick={() => add(a)}>+ {a}</button>)}</div>}
+        {suggest.length > 0 && <><p class="muted small" style="margin:8px 0 0">{t("wiser.set.suggest")}</p><div class="strip" role="group" aria-label={t("wiser.set.suggest")}>{suggest.map(a => <button type="button" class="chip" key={a} onClick={() => add(a)}>+ {a}</button>)}</div></>}
         <label class="row check"><input type="checkbox" checked={p.outside} onChange={e => save({ outside: (e.target as HTMLInputElement).checked })} /> {t("wiser.set.outside")}</label>
         <div class="row">
           <label class="row">{t("wiser.set.tone")} <select value={p.tone} onChange={e => save({ tone: (e.target as HTMLSelectElement).value as Prefs["tone"] })}>{TONES.map(x => <option key={x} value={x}>{toneLabel[x]}</option>)}</select></label>

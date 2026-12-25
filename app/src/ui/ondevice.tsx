@@ -61,7 +61,6 @@ export function OnDevice() {
   }, [done, studio?.status, studio?.got, stt?.status, stt?.got, asr?.status, asr?.got, items.map(m => progressOf(m.id)?.status).join()]);
   return (
     <>
-      <h2 id="device">{t("ondevice.heading")}</h2>
       <p class="muted">{t("ondevice.body")}</p>
       {metered() && <p class="muted" role="status">{t("ondevice.metered")}</p>}
       <ul class="models">

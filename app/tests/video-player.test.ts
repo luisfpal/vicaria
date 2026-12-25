@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 vi.mock("../src/ui/state", () => ({ toast: vi.fn() }));
 vi.mock("../src/ai/speak", () => ({ updateBackgroundMedia: vi.fn() }));
-import { buildYouTubeEmbedUrl } from "../src/ui/video-player";
+import { buildYouTubeEmbedUrl } from "../src/ui/video-host";
 
 describe("YouTube embed URL stability", () => {
   it("keeps the embed URL identical when startSec is 0..2 and omits invalid local origins", () => {

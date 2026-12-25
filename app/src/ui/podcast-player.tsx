@@ -1,182 +1,121 @@
-// A podcast episode's own audio, played in the reader: one bar with play, back 15 s, forward 30 s, the position and
-// the speed, held under the header while the transcript scrolls (Ask is the header's). One audio element lives for the
-// whole session and keeps sounding when the reader leaves the episode, as a podcast app does: its place is saved by the
-// element itself, and the now-playing bar (now-playing.tsx) pauses it or brings the reader back.
-import { useCallback, useEffect, useRef, useState } from "preact/hooks";
-import type { RefObject } from "preact";
+// A podcast episode's own audio. One audio element lives for the whole session and keeps sounding when the reader
+// leaves the episode, as a podcast app does; what is on screen and on the lock screen comes from core/sound.ts. The
+// open episode is only offered to the player: nothing is fetched, and nothing that sounds is stopped, before play.
+import { useEffect, useRef, useState } from "preact/hooks";
 import type { JobState } from "./podcast-import";
 import { t } from "../core/i18n";
 import "../core/i18n-reader";
 import "../core/i18n-more";
-import { formatTimestamp } from "../core/article";
-import { computeVideoResume, loadVideoPos, saveVideoPos, clearVideoPos } from "../core/listen-state";
-import { updateBackgroundMedia } from "../ai/speak";
-import { claimSound } from "../core/one-sound";
-import { toast } from "./state";
-import { SpeedPicker, clampRate } from "./speed-picker";
+import { computeVideoResume, loadVideoPos, podKey, saveVideoPos, clearVideoPos, rewindOnResume } from "../core/listen-state";
+import { change, clampRate, report, ready, silence, sound, tick, type Sound } from "../core/sound";
 
-const RATE_KEY = "vic:pod:rate";
+const RATE_KEY = "vic:pod:rate", MIN = 0.5, MAX = 3;
 
-// the place in an episode is kept by its file (without the query, which ad trackers change on every request)
-export const posKey = (url: string) => {
-  let h = 5381;
-  for (const c of url.split("?")[0]) h = ((h * 33) ^ c.charCodeAt(0)) >>> 0;
-  return `pod:${h.toString(36)}`;
-};
-
+interface Ep { url: string; book: string; title: string; author: string; len: number }
 let el: HTMLAudioElement | null = null;
-let elUrl = "";
-// what the element is playing, for the now-playing bar and its saved place, wherever the reader is
-let meta = { bookId: "", title: "" };
+let ep: Ep | null = null;  // the episode the element holds
+let want = -1;             // where it must start, until the file is open and can be told
+let rested = false;        // paused since it was last heard: playing again goes back a few seconds
 let savedAt = 0;
-const np = (f: (m: typeof import("./now-playing")) => void) => void import("./now-playing").then(f).catch(() => {});
-function audioFor(url: string): HTMLAudioElement {
-  // nothing is fetched before play: an imported file names its own audio address, and opening it must not call out
-  if (!el) {
-    const a = el = new Audio();
-    a.preload = "none";
-    const save = () => { if (a.currentTime > 1) saveVideoPos(posKey(elUrl), a.currentTime); };
-    a.addEventListener("timeupdate", () => { if (Date.now() - savedAt > 5000) { savedAt = Date.now(); save(); } });
-    a.addEventListener("pause", save);
-    addEventListener("pagehide", save);
-    a.addEventListener("play", () => np(m => m.setNowPlaying({
-      kind: "podcast", ...meta, playing: true, toggle: togglePodcast,
-      stop: () => { a.pause(); updateBackgroundMedia(null); },
-    })));
-    a.addEventListener("pause", () => np(m => m.updateNowPlaying("podcast", { playing: false })));
-    a.addEventListener("ended", () => { clearVideoPos(posKey(elUrl)); np(m => m.clearNowPlaying("podcast")); });
-  }
-  if (elUrl !== url) { el.pause(); el.src = url; elUrl = url; }
-  return el;
+const STALLED = 2000;
+
+const savedRate = () => { try { const v = Number(localStorage.getItem(RATE_KEY)); if (v > 0) return clampRate(v, MIN, MAX); } catch { /* ignore */ } return 1; };
+const length = () => el && Number.isFinite(el.duration) && el.duration > 0 ? el.duration : ep?.len ?? 0;
+const idNow = () => (ep ? podKey(ep.url) : "");
+const at = () => (want >= 0 ? want : el?.currentTime ?? 0);
+
+function element(): HTMLAudioElement {
+  if (el) return el;
+  const a = el = new Audio();
+  a.preload = "none";
+  const keep = () => { if (at() > 1) saveVideoPos(idNow(), at()); };
+  const busy = (on: boolean) => () => { if (sound.get()?.busy !== on) change(idNow(), { busy: on }); };
+  a.addEventListener("loadedmetadata", () => { if (want >= 0 && Math.abs(a.currentTime - want) > 1) a.currentTime = want; want = -1; tick(idNow(), a.currentTime, length()); });
+  // time moving on is the only proof that it sounds: WebKitGTK says "playing" over a host that has sent nothing, and
+  // after a jump never says it
+  let was = 0, moved = 0;
+  setInterval(() => { if (!a.paused && Date.now() - moved > STALLED) busy(true)(); }, 1000);
+  a.addEventListener("timeupdate", () => {
+    if (a.readyState < 1 || want >= 0) return;
+    if (!a.paused && !a.seeking && a.currentTime > was && a.currentTime - was < 8) { moved = Date.now(); busy(false)(); }
+    was = a.currentTime;
+    tick(idNow(), a.currentTime, length());
+    if (Date.now() - savedAt > 5000) { savedAt = Date.now(); keep(); }
+  });
+  a.addEventListener("waiting", busy(true));
+  a.addEventListener("play", () => {
+    moved = Date.now();
+    if (rested) { rested = false; a.currentTime = rewindOnResume(a.currentTime).sec; } // given back by the system after a call
+    change(idNow(), { playing: true, note: null });
+  });
+  a.addEventListener("pause", () => { if (!a.paused) return; rested = true; keep(); change(idNow(), { playing: false, busy: false }); again(); });
+  a.addEventListener("ended", () => { const id = idNow(); clearVideoPos(id); a.currentTime = 0; rested = false; again(); silence(id, true); });
+  a.addEventListener("error", () => { if (ep) change(idNow(), { playing: false, busy: false, note: failed(ep) }); });
+  addEventListener("pagehide", keep);
+  return a;
 }
+const failed = (e: Ep) => ({ text: t("episode.audioFailed"), label: t("episode.tryAgain"), run: () => play(e) });
+
+function about(e: Ep, playing: boolean): Sound {
+  return {
+    kind: "podcast", id: podKey(e.url), to: `/book/${e.book}`, title: e.title, author: e.author, book: e.book, playing, rate: savedRate(), min: MIN, max: MAX,
+    act: { play: () => play(e), pause: () => el?.pause(), stop: () => { el?.pause(); again(); silence(podKey(e.url)); }, seek: s => seek(e, s), rate: r => setRate(e, r) },
+  };
+}
+
+// play from a place, or from where it was left, a few seconds back so the listener finds the thread
+function play(e: Ep, from?: number) {
+  const a = element(), id = podKey(e.url);
+  let start = from;
+  if (ep?.url !== e.url) {
+    if (ep && at() > 1) saveVideoPos(idNow(), at());
+    a.pause(); a.src = e.url; want = -1; rested = false;
+    start ??= resumeAt(id);
+  } else {
+    if (a.error) { start ??= a.currentTime || loadVideoPos(id)?.sec; a.src = e.url; }
+    start ??= rested ? rewindOnResume(at()).sec : a.currentTime < 1 && want < 0 ? resumeAt(id) : undefined;
+  }
+  ep = e; rested = false; explicit.delete(id);
+  if (start !== undefined) { if (a.readyState >= 1) a.currentTime = start; else { want = start; try { a.currentTime = start; } catch { /* told once the file is open */ } } }
+  a.defaultPlaybackRate = a.playbackRate = savedRate();
+  report({ ...about(e, true), busy: a.readyState < 3 }, { at: at(), len: length() });
+  void a.play().catch(err => { if ((err as Error).name !== "AbortError") change(id, { playing: false, busy: false, note: failed(e) }); });
+}
+
+// a place chosen by hand before play is where it starts, to the second; one left by listening starts a little earlier
+const explicit = new Set<string>();
+const resumeAt = (id: string) => { const s = loadVideoPos(id); return explicit.has(id) ? s?.sec ?? 0 : computeVideoResume(s).sec; };
+function seek(e: Ep, sec: number) {
+  const id = podKey(e.url);
+  if (sound.get()?.id === id && el && ep?.url === e.url) {
+    const s = Math.max(0, Math.min((length() || Infinity) - 1, sec));
+    if (el.readyState >= 1) el.currentTime = s; else want = s;
+    rested = false; tick(id, s, length()); saveVideoPos(id, s);
+  } else {
+    explicit.add(id); if (sec > 1) saveVideoPos(id, sec); else clearVideoPos(id);
+    const r = ready.get(); if (r?.id === id) ready.set({ ...r, at: sec });
+  }
+}
+function setRate(e: Ep, r: number) {
+  try { localStorage.setItem(RATE_KEY, String(r)); } catch { /* ignore */ }
+  if (el) el.defaultPlaybackRate = el.playbackRate = r;
+  change(podKey(e.url), { rate: r });
+  const o = ready.get(); if (o?.id === podKey(e.url)) ready.set({ ...o, rate: r });
+}
+// the open page offers it again from where it is now
+function again() { if (ep && ready.get()?.id === idNow()) offer(ep); }
+function offer(e: Ep) { ready.set({ ...about(e, false), at: resumeAt(podKey(e.url)), len: e.len }); }
 
 // the episode's copy with a transcript takes the old one's place, also while the reader is elsewhere
 export function retarget(oldId: string, newId: string) {
-  if (meta.bookId !== oldId) return;
-  meta = { ...meta, bookId: newId };
-  np(m => m.updateNowPlaying("podcast", { bookId: newId }));
+  if (ep?.book !== oldId) return;
+  ep = { ...ep, book: newId };
+  change(idNow(), { to: `/book/${newId}`, book: newId, act: about(ep, false).act });
 }
 
-// The header's Listen button on an episode: the episode itself, not a voice reading its transcript
-export function togglePodcast(): boolean {
-  if (!el || !elUrl) return false;
-  if (el.paused) void el.play().catch(() => toast(t("episode.audioFailed")));
-  else el.pause();
-  return true;
-}
-
-function savedRate(): number {
-  try { const v = Number(localStorage.getItem(RATE_KEY)); if (v > 0) return clampRate(v, 0.5, 3); } catch { /* ignore */ }
-  return 1;
-}
-
-export function PodcastPlayer({ audioUrl, lengthSec, title, author, seekTo, onTime, bookId }: {
-  audioUrl: string;
-  bookId: string;
-  lengthSec?: number;
-  title: string;
-  author: string;
-  seekTo: { sec: number; seq: number } | null;
-  onTime?: (sec: number) => void;
-}) {
-  const key = posKey(audioUrl);
-  const a = audioFor(audioUrl);
-  meta = { bookId, title };
-  useEffect(() => { np(m => m.updateNowPlaying("podcast", { bookId, title })); }, [bookId]);
-  const [playing, setPlaying] = useState(!a.paused);
-  const [cur, setCur] = useState(a.currentTime || 0);
-  const [dur, setDur] = useState(Number.isFinite(a.duration) ? a.duration : lengthSec || 0);
-  const [rate, setRate] = useState(savedRate);
-  const [failed, setFailed] = useState(false);
-  const resumed = useRef(false);
-
-  useEffect(() => {
-    setDur(Number.isFinite(a.duration) ? a.duration : lengthSec || 0);
-    // the saved place shows at once, not 0:00 while the file is still being fetched
-    setCur(a.currentTime > 1 ? a.currentTime : computeVideoResume(loadVideoPos(key)).sec);
-    resumed.current = false;
-    a.playbackRate = rate;
-    const resume = () => {
-      if (resumed.current || a.currentTime > 1) return;
-      resumed.current = true;
-      const r = computeVideoResume(loadVideoPos(key));
-      if (r.sec > 2) { a.currentTime = r.sec; setCur(r.sec); if (r.rewound) toast(t("video.resumed")); }
-    };
-    const onMeta = () => { if (Number.isFinite(a.duration)) setDur(a.duration); resume(); };
-    const onTimeUp = () => { if (a.readyState < 1) return; setCur(a.currentTime); onTime?.(a.currentTime); };
-    const onPlay = () => { setPlaying(true); setFailed(false); claimSound("podcast", () => a.pause()); };
-    const onPause = () => setPlaying(false);
-    const onEnd = () => setPlaying(false);
-    const onErr = () => { setFailed(true); setPlaying(false); };
-    a.addEventListener("loadedmetadata", onMeta);
-    a.addEventListener("timeupdate", onTimeUp);
-    a.addEventListener("play", onPlay);
-    a.addEventListener("pause", onPause);
-    a.addEventListener("ended", onEnd);
-    a.addEventListener("error", onErr);
-    if (a.readyState >= 1) onMeta();
-    return () => {
-      a.removeEventListener("loadedmetadata", onMeta);
-      a.removeEventListener("timeupdate", onTimeUp);
-      a.removeEventListener("play", onPlay);
-      a.removeEventListener("pause", onPause);
-      a.removeEventListener("ended", onEnd);
-      a.removeEventListener("error", onErr);
-    };
-  }, [audioUrl]);
-
-  const play = () => {
-    // the first press resumes where the reader left off, before the file has said how long it is
-    if (!resumed.current && a.currentTime < 1) {
-      const r = computeVideoResume(loadVideoPos(key));
-      resumed.current = true;
-      if (r.sec > 2) a.currentTime = r.sec;
-    }
-    a.playbackRate = rate;
-    void a.play().catch(() => { setFailed(true); toast(t("episode.audioFailed")); });
-  };
-  const pause = () => a.pause();
-  const nudge = (d: number) => { a.currentTime = Math.max(0, Math.min((dur || Infinity) - 1, a.currentTime + d)); setCur(a.currentTime); };
-
-  useEffect(() => {
-    if (!seekTo) return;
-    resumed.current = true;
-    a.currentTime = Math.max(0, seekTo.sec);
-    setCur(seekTo.sec);
-    play();
-  }, [seekTo?.seq]);
-
-  useEffect(() => {
-    if (!playing && cur < 1) return;
-    updateBackgroundMedia({ title, subtitle: author, playing }, { onPlay: play, onPause: pause, onStop: pause, onBack: () => nudge(-15), onFwd: () => nudge(30) });
-  }, [playing, title, author]);
-
-  const pickRate = (next: number) => {
-    setRate(next);
-    a.playbackRate = next;
-    try { localStorage.setItem(RATE_KEY, String(next)); } catch { /* ignore */ }
-  };
-
-  return (
-    <section class="pod-bar" dir="ltr" aria-label={t("episode.player")}>
-      <button type="button" class="pod-play" onClick={playing ? pause : play} aria-label={playing ? t("listen.pause") : t("listen.play")}>
-        {playing
-          ? <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><rect x="3.4" y="2.5" width="3.3" height="11" rx="1.1" fill="currentColor" /><rect x="9.3" y="2.5" width="3.3" height="11" rx="1.1" fill="currentColor" /></svg>
-          : <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 2.6a.8.8 0 0 1 1.2-.7l8 5.4a.8.8 0 0 1 0 1.4l-8 5.4a.8.8 0 0 1-1.2-.7z" fill="currentColor" /></svg>}
-      </button>
-      <button type="button" class="pod-skip" onClick={() => nudge(-15)} aria-label={t("episode.back15")}>−15</button>
-      <button type="button" class="pod-skip" onClick={() => nudge(30)} aria-label={t("episode.fwd30")}>+30</button>
-      <input class="pod-seek" type="range" min={0} max={Math.max(1, Math.floor(dur))} step={1} value={Math.floor(cur)} aria-label={t("episode.seek")} aria-valuetext={formatTimestamp(cur)}
-        onInput={e => { const v = Number((e.currentTarget as HTMLInputElement).value); a.currentTime = v; setCur(v); }} />
-      <span class="pod-time">{failed ? t("episode.audioFailed") : `${formatTimestamp(cur)}${dur ? ` / ${formatTimestamp(dur)}` : ""}`}</span>
-      <SpeedPicker rate={rate} onRate={pickRate} class="pod-rate" />
-    </section>
-  );
-}
-
-// The episode in the reader: its bar, the paragraph being heard marked quietly so a reader can follow the
-// conversation, and, while it has no transcript yet, the device writing one (on its own once the model is there)
-export function Episode({ audioUrl, lengthSec, title, author, seekTo, sourceUrl, bookId, needsWords, prose }: {
+// The episode in the reader: offered to the player, and, while it has no transcript yet, the device writing one (on
+// its own once the model is there)
+export function Episode({ audioUrl, lengthSec, title, author, seekTo, sourceUrl, bookId, needsWords }: {
   audioUrl: string;
   lengthSec?: number;
   title: string;
@@ -185,8 +124,11 @@ export function Episode({ audioUrl, lengthSec, title, author, seekTo, sourceUrl,
   sourceUrl?: string;
   bookId: string;
   needsWords: boolean;
-  prose: RefObject<HTMLElement | null>;
 }) {
+  const me = useRef<Ep>(null!);
+  me.current = { url: audioUrl, book: bookId, title, author, len: lengthSec || 0 };
+  useEffect(() => { offer(me.current); return () => ready.set(null); }, [audioUrl, bookId, title, author]);
+  useEffect(() => { if (seekTo) play(me.current, Math.max(0, seekTo.sec)); }, [seekTo?.seq]);
   const [job, setJob] = useState<JobState | null>(null);
   useEffect(() => {
     if (!needsWords || !sourceUrl) { setJob(null); return; }
@@ -202,28 +144,13 @@ export function Episode({ audioUrl, lengthSec, title, author, seekTo, sourceUrl,
     }).catch(() => {});
     return () => { live = false; off(); };
   }, [needsWords, sourceUrl, bookId]);
-  const nowEl = useRef<HTMLElement | null>(null);
-  const markNow = useCallback((t: number) => {
-    const root = prose.current; if (!root) return;
-    let pick: HTMLElement | null = null;
-    for (const b of root.querySelectorAll<HTMLElement>("p[data-yt-sec]")) { if (Number(b.dataset.ytSec) <= t + 0.5) pick = b; else break; }
-    if (pick === nowEl.current) return;
-    nowEl.current?.classList.remove("pod-now");
-    pick?.classList.add("pod-now");
-    nowEl.current = pick;
-  }, [prose]);
   const write = () => { if (sourceUrl) void import("./podcast-import").then(m => m.writeTranscript(sourceUrl, bookId)).catch(() => {}); };
-  return (
-    <>
-      <PodcastPlayer audioUrl={audioUrl} lengthSec={lengthSec} title={title} author={author} seekTo={seekTo} onTime={markNow} bookId={bookId} />
-      {needsWords && job && job.kind !== "idle" && <TranscriptStatus state={job} onWrite={write} />}
-    </>
-  );
+  return needsWords && job && job.kind !== "idle" ? <TranscriptStatus state={job} onWrite={write} /> : null;
 }
 
 const mbOf = (n: number) => `${Math.round(n / 1e6)} MB`;
 
-// Under the bar while the episode has no transcript yet: what is happening, in one line
+// While the episode has no transcript yet: what is happening, in one line
 function TranscriptStatus({ state, onWrite }: { state: JobState; onWrite: () => void }) {
   if (state.kind === "writing" || state.kind === "model") {
     const label = state.waiting ? t("episode.waiting", { pct: state.pct }) : state.kind === "writing" ? t("episode.writing", { pct: state.pct }) : t("episode.model", { pct: state.pct });

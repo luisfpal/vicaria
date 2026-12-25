@@ -69,7 +69,7 @@ await p.reload(); await p.locator(".shelf").waitFor();
 if (await p.locator(".setupcard").count()) fail("a download card is on the shelf");
 if (SHOTS) await p.screenshot({ path: `${SHOTS}/firstrun_shelf.png` });
 if (fetched.some(u => /huggingface|ort-wasm|embed\.worker|whisper\.worker/.test(u))) fail("model code or files were fetched before anything was asked for");
-await p.goto(BASE + "/settings#models"); await p.locator("#device").waitFor();
+await p.goto(BASE + "/settings#models"); await p.locator(".page.settings h1").waitFor();
 await p.goto(BASE + "/"); await p.locator(".shelf").waitFor();
 
 // ---- threads: the page is isolated from the second load on, and other sites' pictures still load ----
@@ -82,7 +82,7 @@ if (covered !== 2) fail(`a cover from another site did not load under isolation 
 if (SHOTS) await p.screenshot({ path: `${SHOTS}/firstrun_after_isolation.png` });
 
 // ---- the list in Settings ----
-await p.goto(BASE + "/settings#models"); await p.locator("#device").waitFor();
+await p.goto(BASE + "/settings#models"); await p.locator(".page.settings h1").waitFor();
 for (const id of ["voice", "search", "speech"]) if (!await row(p, id).count()) fail(`no row for ${id}`);
 const txt = await row(p, "search").innerText();
 if (!/Search by meaning/.test(txt) || !/\b3(2\d|3\d) MB\b/.test(txt) || !/Download/.test(txt)) fail(`search row: ${txt.replace(/\n/g, " | ")}`);

@@ -1,21 +1,16 @@
 // Scalability benchmark + visual inspection across 5, 25, 50, and 100 books
 // on both Desktop (1280x860) and Mobile (390x844).
-// Uses real IndexedDB seeding (seedLibrary) + SPA server (serve).
-// Usage: node e2e/scalability.e2e.mjs [screenshotDir]
+// Usage: node e2e/scalability.e2e.mjs [baseUrl] [shotsDir]
 import { chromium } from "playwright";
 import { mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { serve } from "../bench/serve.mjs";
 import { seedLibrary } from "./synth-library.mjs";
 
-const SHOTS = process.argv[2] || join(tmpdir(), "vicaria-scale-shots");
+const SHOTS = process.argv[3] || join(tmpdir(), "vicaria-scale-shots");
 mkdirSync(SHOTS, { recursive: true });
 
-const PORT = 47840, BASE = "/vicaria/next";
-const URL0 = `http://127.0.0.1:${PORT}${BASE}`;
-const dist = new URL("../dist/", import.meta.url).pathname;
-const server = await serve(dist, PORT, BASE);
+const URL0 = (process.argv[2] || "http://127.0.0.1:47812/vicaria/next").replace(/\/$/, "");
 const browser = await chromium.launch();
 const results = [];
 
@@ -67,7 +62,7 @@ for (const count of [5, 25, 50, 100]) {
     }
 
     // Expanded full-screen graph check
-    await page.locator("button", { hasText: "Full screen" }).click();
+    await page.getByRole("button", { name: "Full screen" }).click();
     await page.locator(".graphbox.expanded").waitFor({ timeout: 5000 });
     await page.waitForTimeout(250);
     const fsBox = await page.locator(".graphbox.expanded").boundingBox();
@@ -96,7 +91,6 @@ for (const count of [5, 25, 50, 100]) {
 }
 
 await browser.close();
-server.close();
 console.table(results);
 const bad = results.filter(r => r.errors > 0 || !r.fsOk || r.overflowLib || r.cardsRendered !== r.books);
 if (bad.length) {

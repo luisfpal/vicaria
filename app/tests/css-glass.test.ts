@@ -25,4 +25,27 @@ describe("glass survives the build", () => {
       if (!/backdrop-filter:none/.test(block)) expect(block.indexOf("-webkit-backdrop-filter"), block).toBeGreaterThanOrEqual(0);
     }
   });
+  // Android's WebView only (no browser on a computer shows it): books arriving left the sort arrow over the header and the
+  // page's edges unpainted, until the grid whose items skip painting had a layer of its own
+  it("the library's grid has its own layer, and nothing fixed lives inside it", () => {
+    expect(src).toMatch(/\n\.shelf \{[^}]*will-change: transform/);
+    const lib = readFileSync("src/ui/library.tsx", "utf8");
+    expect(lib.indexOf('class="rail"')).toBeLessThan(lib.indexOf("class={`shelf"));
+  });
+  it("the Android window has the page's own colour behind it", () => {
+    const res = "src-tauri/gen/android/app/src/main/res/", html = readFileSync("index.html", "utf8");
+    const paper = (sel: string) => html.slice(html.indexOf(sel)).match(/--paper:#([0-9a-f]{6})/)![1].toUpperCase();
+    expect(readFileSync(res + "values/colors.xml", "utf8")).toContain("#FF" + paper(":root{"));
+    expect(readFileSync(res + "values-night/colors.xml", "utf8")).toContain("#FF" + paper("[data-theme=dark]"));
+  });
+  it("Android's own selection menu stays away only where the page has its tools: the book's text", () => {
+    const kt = readFileSync("src-tauri/gen/android/app/src/main/java/io/github/luisfpal/vicaria/MainActivity.kt", "utf8");
+    expect(kt).toContain("VicariaSelection.own(!!e.target.closest?.('.prose'))");
+    const reader = readFileSync("src/ui/reader.tsx", "utf8");
+    expect(reader).toContain('<article class="prose" ref={prose}'); expect(reader).toContain("prose.current?.contains(s.anchorNode)");
+  });
+  it("on Linux and Windows a second Vicaria hands its files to the first, before anything else starts", () => {
+    const rs = readFileSync("src-tauri/src/lib.rs", "utf8"), one = rs.indexOf("tauri_plugin_single_instance::init");
+    expect(one).toBeGreaterThan(0); expect(one).toBeLessThan(rs.indexOf("tauri_plugin_process::init"));
+  });
 });

@@ -12,7 +12,7 @@ export default async ({ page, ctx, base, shot, note }) => {
   const book = seededBook("Meditations");
   const openAsk = async () => { await page.goto(`${base}/book/${book}`); await page.locator("[data-b]").first().waitFor(); await page.waitForTimeout(500); await page.locator("button.icon.ask").click(); await page.waitForTimeout(700); };
   await timed("chapterCard", async () => {
-    await openAsk(); await page.getByRole("button", { name: "More", exact: true }).click(); await page.getByRole("radio", { name: "Chapter card" }).click();
+    await openAsk(); await page.locator(".panel").getByRole("button", { name: "Options", exact: true }).click(); await page.getByRole("radio", { name: "Chapter card" }).click();
     await page.getByRole("button", { name: "Make the card" }).click();
     await page.locator(".panel .card, .panel .chcard, .panel article").first().waitFor({ timeout: 180000 }).catch(() => {});
     await idle(page); await shot("card");
@@ -43,7 +43,7 @@ export default async ({ page, ctx, base, shot, note }) => {
     return { text: (await page.locator("main").innerText()).slice(0, 2500) };
   });
   await timed("podcast", async () => {
-    await openAsk(); await page.getByRole("button", { name: "More", exact: true }).click(); await page.getByRole("radio", { name: "Book podcast" }).click();
+    await openAsk(); await page.locator(".panel").getByRole("button", { name: "Options", exact: true }).click(); await page.getByRole("radio", { name: "Book podcast" }).click();
     await page.getByRole("button", { name: /Up to 3 min/ }).click().catch(() => {});
     await page.getByRole("button", { name: /Make book podcast/ }).click();
     for (let i = 0; i < 360; i++) { await page.waitForTimeout(1000); if (/Play|Reproducir|measured|min est/.test(await page.locator(".panel").innerText())) break; }

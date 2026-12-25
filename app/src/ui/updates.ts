@@ -74,11 +74,13 @@ function setupNative() {
     setInterval(() => void checkAndroid(true), NATIVE_CHECK_EVERY);
     return;
   }
+  const asksPassword = /Linux/.test(navigator.userAgent);
   native = nativeUpdater({
+    asksPassword,
     check: async () => { const { check } = await import("@tauri-apps/plugin-updater"); return check(); },
     relaunch: async () => { const { relaunch } = await import("@tauri-apps/plugin-process"); return relaunch(); },
     isBusy, whenIdle,
-    offer: (version, install) => toast(t("updates.nativeReady", { version }), { sticky: true, action: { label: t("updates.restart"), run: install } }),
+    offer: (version, install) => toast(t("updates.nativeReady", { version }), { sticky: true, action: { label: t(asksPassword ? "updates.updateNow" : "updates.restart"), run: install } }),
     progress: (version, pct) => setProgressToast(t("updates.downloading", { version, pct }), true),
     installing: (version) => setProgressToast(t("updates.installing", { version }), true),
     failed: (version) => {
@@ -97,7 +99,7 @@ export const CHECK_EVERY = 6 * 3600_000;
 
 let reg: ServiceWorkerRegistration | null = null;
 let pending: ServiceWorker | null = null;
-let lastCheck = 0, offered = false, touched = false;
+let lastCheck = 0, offered = false, touched = false, wanted = false;
 const started = performance.now();
 
 function ask<T>(msg: unknown, to = navigator.serviceWorker?.controller): Promise<T | null> {
@@ -109,10 +111,20 @@ function ask<T>(msg: unknown, to = navigator.serviceWorker?.controller): Promise
   });
 }
 interface Info { version: string; serving: string; previous: string | null; bad: string[]; clients: number }
-const apply = () => { pending?.postMessage({ t: "skip" }); };
+// Chromium sometimes holds the switch when the page needs a file in the moment the old worker goes to sleep ("Reload" then
+// did nothing for ten seconds and more); asking again does not help, a reload does. Once a minute at most, never in a loop.
+let late: ReturnType<typeof setTimeout> | undefined;
+function apply() {
+  pending?.postMessage({ t: "skip" });
+  late ??= setTimeout(() => whenIdle(() => {
+    if (!late || Date.now() - Number(sessionStorage.getItem("vic:switch") || 0) < 60_000) return;
+    sessionStorage.setItem("vic:switch", String(Date.now())); location.reload();
+  }), 1500);
+}
 
 async function decide() {
   if (!pending) return;
+  if (wanted) { whenIdle(apply); return; } // the reader asked for it in Settings
   const info = await ask<Info>({ t: "info" });
   const alone = !info || info.clients <= 1;
   const quiet = (!touched && performance.now() - started < 10_000) || document.hidden;
@@ -131,16 +143,17 @@ async function rollback(why: string): Promise<boolean> {
   if (r?.ok) { whenIdle(() => location.reload()); return true; }
   return false;
 }
-async function check() {
+async function check(): Promise<boolean> {
   lastCheck = Date.now();
-  if (!reg) return;
-  await reg.update().catch(() => {});
+  if (!reg) return true;
+  const reached = await reg.update().then(() => true, () => false);
   try {
     const u = await (await fetch(`${BASE}/update.json`, { cache: "no-store" })).json() as { bad?: string[] };
     const me = await running();
     if (me && u.bad?.includes(me) && !(await rollback("marked bad in update.json")))
       toast(t("updates.knownProblem"), { sticky: true });
   } catch { /* no update.json, or offline */ }
+  return reached;
 }
 
 export async function afterOpen() {
@@ -174,10 +187,11 @@ export function setupUpdates() {
     if (!document.hidden && Date.now() - lastCheck >= CHECK_EVERY) check();
     if (document.hidden && pending) whenIdle(() => { if (document.hidden) decide(); });
   });
-  const hadController = !!navigator.serviceWorker.controller;
-  let reloading = false;
+  let controlled = !!navigator.serviceWorker.controller, reloading = false; // the first worker of all changes nothing on screen
   navigator.serviceWorker.addEventListener("controllerchange", () => {
-    if (!hadController || reloading) return;
+    clearTimeout(late); late = undefined;
+    if (!controlled) { controlled = true; return; }
+    if (reloading) return;
     reloading = true;
     if (isBusy()) toast(t("updates.otherTab"), { sticky: true });
     whenIdle(() => location.reload());
@@ -194,7 +208,9 @@ export async function checkForUpdate(): Promise<"found" | "latest" | "error"> {
     return desktopCheckFailed ? "error" : "latest";
   }
   if (!reg) return "latest";
-  await check();
+  const reached = await check();
   if (pending) { whenIdle(apply); return "found"; }
-  return (reg.installing || reg.waiting) ? "found" : "latest";
+  if (reg.installing || reg.waiting) { wanted = true; return "found"; }
+  if (!reached) toast(t("updates.checkFailed"));
+  return reached ? "latest" : "error";
 }

@@ -1,15 +1,12 @@
-// Lazy-loaded book-level audio podcast generator & player.
+// A podcast about a whole book, written by the reader's own AI and said by the app's voices.
 // Exclusively covers an entire book (never a single chapter or subchapter).
 // Uses a two-stage Plan -> Script pipeline grounded in full-book passages,
 // supporting customizable tone, depth, format (solo or two-host), and natural-language direction.
 import { stream, type Route } from "./providers";
-import { rankVoices, speechLang } from "../core/speech";
-import { normalizeForSpeech } from "../core/tts-normalize";
-import { encodeWav } from "../core/wav";
+import { estimateSeconds } from "../core/listen-state";
 import { get as idbGet, put as idbPut } from "../core/idb";
-import { isNativeTts, initNativeTts, nativeTtsProgress, speakNativeTts, getStudioVoice } from "../models/native-tts";
-import { activeCloudProvider, getCloudVoice, getGeminiVoice, shouldUseCloudTts, synthesizeCloudTts, synthesizeGeminiTts } from "./cloud-tts";
-import { getSpeakRate, updateBackgroundMedia } from "./speak";
+import { activeCloudProvider } from "./cloud-tts";
+import { say, speechId, splitSentencesSafe, type SpeechSegment } from "./speak";
 
 export type PodcastStyle = "solo" | "duo";
 export type PodcastTone = "analytical" | "conversational" | "narrative";
@@ -315,183 +312,24 @@ export async function generateBookPodcast(
   return ep;
 }
 
-let podToken = 0;
-let podPaused = false;
-let podAudio: HTMLAudioElement | null = null;
-let podUrl: string | null = null;
-
-function haltPodAudio() {
-  if (podAudio) {
-    podAudio.onended = null;
-    podAudio.onerror = null;
-    try { podAudio.pause(); } catch { /* ignore */ }
-  }
-  if (podUrl) { URL.revokeObjectURL(podUrl); podUrl = null; }
-  try { speechSynthesis?.cancel(); } catch { /* ignore */ }
+// ---- playing it: through the same voice and the same player as everything else ----
+// The device's voices say it sentence by sentence, so it starts at once and any sentence can be reached; a cloud voice
+// is asked for a whole turn at a time, which sounds better and is one request instead of four.
+function pieces(ep: PodcastEpisode): (SpeechSegment & { turn: number })[] {
+  const whole = !!activeCloudProvider();
+  return ep.turns.flatMap((tr, turn) => {
+    const parts = whole ? [tr.text.trim()] : splitSentencesSafe(tr.text), pause = Math.min(420, tr.pauseMs ?? 240);
+    return parts.map((text, k) => ({ text, turn, pauseAfterMs: k < parts.length - 1 ? 140 : pause, second: tr.speaker === "Maya" }));
+  });
 }
-
-export function stopPodcast() {
-  podToken++;
-  podPaused = false;
-  haltPodAudio();
-  updateBackgroundMedia(null);
+export const episodeSound = (ep: PodcastEpisode) => speechId(ep.id || ep.title);
+// where each turn begins, in seconds on the player's line
+export function turnStarts(ep: PodcastEpisode): number[] {
+  const at: number[] = []; let sec = 0;
+  for (const p of pieces(ep)) { at[p.turn] ??= sec; sec += estimateSeconds(p.text); }
+  return at;
 }
-
-export function pausePodcast() {
-  podToken++;
-  podPaused = true;
-  haltPodAudio();
-  updateBackgroundMedia(null);
-}
-
-export const isPodcastPaused = () => podPaused;
-
-export async function playPodcast(
-  ep: PodcastEpisode,
-  startIdx = 0,
-  onTurn?: (idx: number) => void,
-  onDone?: () => void,
-  onError?: (msg: string) => void,
-  onMeasured?: (seconds: number) => void,
-): Promise<void> {
-  stopPodcast();
-  const my = podToken;
-  const baseLang = (ep.lang || "en").toLowerCase().slice(0, 2);
-  const cloudProvider = shouldUseCloudTts() ? activeCloudProvider() : null;
-  if (!cloudProvider && isNativeTts() && nativeTtsProgress().status === "idle") {
-    await initNativeTts().catch(() => {});
-  }
-  if (my !== podToken) return;
-  const useStudio = !cloudProvider && isNativeTts() && nativeTtsProgress().status === "done";
-
-  if (!cloudProvider && !useStudio && typeof speechSynthesis === "undefined") {
-    onError?.("Download Studio Voices in Settings > On-Device Models to play podcasts on this device.");
-    onDone?.();
-    return;
-  }
-
-  const ranked = !cloudProvider && !useStudio && typeof speechSynthesis !== "undefined" ? rankVoices(speechSynthesis.getVoices(), ep.lang || "en") : [];
-  const voiceA = ranked[0];
-  const voiceB = ranked.find(v => v.name !== voiceA?.name) || voiceA;
-  // Calm, consistent voices: user's chosen voice for solo; distinct complementary voices for duo dialogue
-  const studioA = ep.style === "duo" ? "M5" : (getStudioVoice() || "F5");
-  const studioB = "F5";
-  const openaiA = ep.style === "duo" ? "cedar" : getCloudVoice();
-  const openaiB = "marin";
-  const geminiA = ep.style === "duo" ? "Charon" : getGeminiVoice();
-  const geminiB = "Kore";
-  const measuredPerTurn: number[] = [];
-
-  const synthTurn = (idx: number): Promise<{ url: string; sec: number } | null> => {
-    const tr = ep.turns[idx];
-    if (!tr) return Promise.resolve(null);
-    const spoken = normalizeForSpeech(tr.text, baseLang) || tr.text;
-    const rate = Math.min(1.35, Math.max(0.8, getSpeakRate()));
-    if (cloudProvider === "openai") {
-      const voice = tr.speaker === "Maya" ? openaiB : openaiA;
-      return synthesizeCloudTts(spoken, rate, voice)
-        .then(blob => (blob ? { url: URL.createObjectURL(blob), sec: Math.max(2, spoken.split(/\s+/).length / 2.5) } : null))
-        .catch(() => null);
-    }
-    if (cloudProvider === "gemini") {
-      const voice = tr.speaker === "Maya" ? geminiB : geminiA;
-      return synthesizeGeminiTts(spoken, voice)
-        .then(blob => (blob ? { url: URL.createObjectURL(blob), sec: Math.max(2, spoken.split(/\s+/).length / 2.5) } : null))
-        .catch(() => null);
-    }
-    if (!useStudio) return Promise.resolve(null);
-    const voice = tr.speaker === "Maya" ? studioB : studioA;
-    return speakNativeTts(spoken, baseLang, rate, voice)
-      .then(({ pcm, sampleRate }) => {
-        if (!pcm.length) return null;
-        return { url: URL.createObjectURL(encodeWav(pcm, sampleRate)), sec: pcm.length / Math.max(8000, sampleRate) };
-      })
-      .catch(() => null);
-  };
-
-  const useAudioFile = Boolean(cloudProvider || useStudio);
-  let nextPrefetch: Promise<{ url: string; sec: number } | null> | null = useAudioFile ? synthTurn(startIdx) : null;
-
-  for (let i = startIdx; i < ep.turns.length; i++) {
-    if (my !== podToken) return;
-    onTurn?.(i);
-    updateBackgroundMedia(
-      { title: ep.title, subtitle: `Podcast · ${i + 1} / ${ep.turns.length}`, playing: true },
-      { onPause: pausePodcast, onStop: stopPodcast },
-    );
-    const turn = ep.turns[i];
-    const spoken = normalizeForSpeech(turn.text, baseLang) || turn.text;
-    if (useAudioFile) {
-      const res = await (nextPrefetch ?? synthTurn(i));
-      nextPrefetch = i + 1 < ep.turns.length ? synthTurn(i + 1) : null;
-      if (my !== podToken) { if (res?.url) URL.revokeObjectURL(res.url); return; }
-      if (!res) {
-        if (typeof speechSynthesis !== "undefined") {
-          await new Promise<void>(resolve => {
-            if (my !== podToken) { resolve(); return; }
-            const u = new SpeechSynthesisUtterance(spoken);
-            const v = turn.speaker === "Maya" ? voiceB : voiceA;
-            if (v) u.voice = v;
-            u.lang = v?.lang || speechLang(ep.lang || "en");
-            u.rate = getSpeakRate();
-            u.onend = () => resolve();
-            u.onerror = () => resolve();
-            speechSynthesis.speak(u);
-          });
-        } else {
-          onError?.("Audio synthesis failed for this segment.");
-        }
-        continue;
-      }
-      measuredPerTurn[i] = res.sec;
-      const maxMs = Math.max(10_000, Math.round(res.sec * 1000) + 6000);
-      await new Promise<void>(resolve => {
-        if (my !== podToken) { URL.revokeObjectURL(res.url); resolve(); return; }
-        if (!podAudio) {
-          podAudio = new Audio();
-          podAudio.preload = "auto";
-          podAudio.setAttribute("playsinline", "true");
-        }
-        if (podUrl && podUrl !== res.url) URL.revokeObjectURL(podUrl);
-        podUrl = res.url;
-        let settled = false;
-        const done = () => { if (!settled) { settled = true; clearTimeout(tm); resolve(); } };
-        const tm = window.setTimeout(done, maxMs);
-        podAudio.src = res.url;
-        podAudio.onended = done;
-        podAudio.onerror = done;
-        podAudio.play().catch(done);
-      });
-    } else {
-      await new Promise<void>(resolve => {
-        if (my !== podToken) { resolve(); return; }
-        const u = new SpeechSynthesisUtterance(spoken);
-        const v = turn.speaker === "Maya" ? voiceB : voiceA;
-        if (v) u.voice = v;
-        u.lang = v?.lang || speechLang(ep.lang || "en");
-        u.rate = getSpeakRate();
-        u.pitch = turn.speaker === "Maya" && voiceB === voiceA ? 1.04 : 1.0;
-        u.onend = () => resolve();
-        u.onerror = () => resolve();
-        speechSynthesis.speak(u);
-      });
-    }
-    if (my !== podToken) return;
-    const pause = Math.round(Math.min(420, turn.pauseMs ?? 240) / Math.max(0.75, Math.min(1.4, getSpeakRate())));
-    if (pause > 0 && i < ep.turns.length - 1) await new Promise(r => setTimeout(r, pause));
-  }
-  if (my === podToken) {
-    if (startIdx === 0 && measuredPerTurn.length === ep.turns.length) {
-      const totalSec = Math.round(measuredPerTurn.reduce((a, b) => a + (b || 0), 0));
-      if (totalSec > 0) {
-        onMeasured?.(totalSec);
-        if (ep.bookId && ep.id) void saveBookPodcast(ep.bookId, { ...ep, measuredSeconds: totalSec });
-      }
-    }
-    updateBackgroundMedia(null);
-    onDone?.();
-  }
-}
+export const playEpisode = (ep: PodcastEpisode, author: string, at = 0): Promise<void> => say(pieces(ep), ep.lang || "en", { title: ep.title, author, sourceId: ep.id || ep.title, book: ep.bookId, duo: ep.style === "duo", at });
 
 export function podcastTranscript(ep: PodcastEpisode): string {
   return `# ${ep.title}\n\n` + ep.turns.map(t => (ep.style === "solo" ? t.text : `**${t.speaker}:** ${t.text}`)).join("\n\n");

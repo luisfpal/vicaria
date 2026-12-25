@@ -36,6 +36,14 @@ function reread(blocks: BlockText[], how: number): BlockText[] {
 const norm = (s: string) => s.replace(/[\u2018\u2019]/g, "'").replace(/[\u201c\u201d]/g, '"').replace(/\s+/g, " ").trim();
 
 describe("relocate", () => {
+  it("puts a one-word mark back on its own word, not on the same word a little before it", () => {
+    const line = "You should get another multiple of two, at least, by eliminating the drag of the pointy-haired middle manager who would be your boss.";
+    const block = (n: number, text: string): BlockText => ({ section: 1, block: n, text, label: lab(text) });
+    const whole = [block(0, `May 2004 If you wanted to get rich, how would you do it? ${line} Then there is one more.`)];
+    const at = whole[0].text.indexOf("the pointy"), a = anchorIn(whole[0], at, at + 3);
+    const r = relocate([block(0, "May 2004"), block(1, "If you wanted to get rich, how would you do it?"), block(2, `${line} Then there is one more.`)], a)!;
+    expect([r.block, r.offset, r.exact]).toEqual([2, line.indexOf("the pointy"), "the"]);
+  });
   it("keeps an anchor that still points at its words (same object)", async () => {
     const bs = await blocksOf("meditations-se.epub");
     const b = bs.find(x => x.text.length > 200)!;

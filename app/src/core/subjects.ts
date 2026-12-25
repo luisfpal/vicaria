@@ -5,6 +5,7 @@
 //   2) "author-and-ideas": original thinkers & essayists (Paul Graham, Marcus Aurelius, Richard Feynman, Shane Parrish).
 //   3) "ideas-only": random X handles, faceless YouTube explainer channels (Veritasium, Kurzgesagt, TED-Ed),
 //      or institutional/brand publications (Farnam Street, Stanford, MIT) where ideas matter, not the uploader.
+import { GIVEN } from "./given-names";
 
 export type SourceFocus = "ideas-only" | "subject-first" | "author-and-ideas";
 export type CreatorRole = "original" | "biographer" | "curator" | "channel" | "handle";
@@ -17,6 +18,7 @@ export interface SourceAnalysis {
   /** Thinkers worth surfacing in "People to learn from" and linking in the Lattice (empty for pure-ideas media). */
   mentors: string[];
 }
+
 
 const norm = (s: string) =>
   s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/\s+/g, " ").trim().toLowerCase();
@@ -148,7 +150,10 @@ export function isChannelOrBrand(raw: string): boolean {
   return false;
 }
 
+const KNOWN = new Set([...KNOWN_BIOGRAPHERS, ...KNOWN_CURATORS, ...Object.values(CANON_SUBJECT).map(norm)]);
+
 function looksLikePersonName(raw: string): boolean {
+  if (/\w[,;:!?]\s+(?!Jr|Sr)\w/.test(raw)) return false; // "Tails, You Win": a name has no comma in it
   const s = raw.replace(/[.,;:!?()[\]"'«»]+/g, " ").replace(/\s+/g, " ").trim();
   if (!s || s.length < 3 || s.length > 44) return false;
   if (looksLikeHandle(s) || CHANNEL_BRAND_RE.test(norm(s))) return false;
@@ -158,15 +163,16 @@ function looksLikePersonName(raw: string): boolean {
   if (words.length === 1) {
     return Boolean(CANON_SUBJECT[norm(words[0])]);
   }
-  let capCount = 0;
+  let capCount = 0, sure = false; // a given name, an initial ("J. Robert") or a particle ("von") says it is a person
   for (const w of words) {
-    if (/^(?:da|de|del|van|von|al|ibn|le|la|du|di)$/i.test(w)) continue;
-    if (/^[A-ZÁÉÍÓÚÑÜ]\.?$/.test(w)) { capCount++; continue; } // middle initial (e.g. "D.", "H.")
-    if (!/^[A-ZÁÉÍÓÚÑÜ][a-záéíóúñü'-]+$/.test(w)) return false;
+    if (/^(?:da|de|del|van|von|al|ibn|le|la|du|di)$/i.test(w)) { sure ||= capCount > 0; continue; }
+    if (/^[A-ZÁÉÍÓÚÑÜ]\.?$/.test(w)) { capCount++; sure = true; continue; } // middle initial (e.g. "D.", "H.")
+    if (!/^[A-ZÁÉÍÓÚÑÜ][a-záéíóúñü'-]+(?:[A-Z][a-z]+)?$/.test(w)) return false; // "McClintock", "O'Neill"
     if (NON_PERSON.has(norm(w))) return false;
+    if (!capCount && GIVEN.has(norm(w))) sure = true;
     capCount++;
   }
-  return capCount >= 2;
+  return capCount >= 2 && (sure || KNOWN.has(norm(s)));
 }
 
 function cleanCandidate(raw: string): string {

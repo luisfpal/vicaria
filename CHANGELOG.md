@@ -2,6 +2,194 @@
 
 Notable changes for readers and contributors. Newest first. Versions follow `app/package.json`.
 
+## 1.4.0 (2026-12-25)
+
+- **Ask everything you have saved.** The library chat now searches the full text of every book, article, PDF, post,
+  video and podcast, not a handful picked by title. "Where do my sources disagree?" compares any two of them and says
+  whether it is a real contradiction, different cases, or a different emphasis. Tap a number to open the paragraph it
+  quotes. When nothing you saved covers the question, the answer says so.
+- **Talk with one shelf.** Make a shelf in one step, with any mix of books, articles, videos, podcasts and posts; an item
+  can stand on as many shelves as you like and is still kept once. "Ask this shelf" answers from those sources alone, and
+  "Test what I remember" asks you about them. Shelves can now be renamed, filled from one list and removed, with undo.
+- **One player for every sound.** An episode, a book read aloud, a video and a spoken answer share one bar at the
+  bottom. Set the speed with plus and minus or by sliding along a line; the row of presets is gone. Opening another
+  episode or video while something plays offers "Play this instead".
+- **An Android media card that works.** Back and forward 15 seconds, a line you can drag, the item's cover. Unplugged
+  headphones and calls pause the sound, and after a call it goes on a few seconds earlier.
+  Pressing Back in the library no longer closes the app and stops what you hear.
+- **A calmer phone.** The sections sit under your thumb, covers are on the first screen, and Ask has one field for
+  words, pictures and voice, with its options one tap away.
+- **Share ten links in a minute, never leave what you were doing.** On Android a small card says "Saved to Vicaria"
+  and goes away by itself; tap Open if you want to read now. Vicaria used to come to the front with every share, print
+  the raw address and stack one message on another. A link is written down the moment it arrives and is fetched while
+  Vicaria is alive in the background, or the next time you open it; one a site refuses is tried again by itself.
+  Books, phrases and pictures you share get the same card. What cannot be saved is told once, in one message with the
+  reason: a shop's page about a book, music, a whole channel, a site that only a browser can open. An Amazon link
+  could become half an hour of strange signs. Nothing about it covers a page you are reading, and messages no longer
+  pile up over the library, also when you remove many items in a row.
+- **Share a link again and it stands first in your library.** The phone said "Saved to Vicaria" and nothing changed: the
+  item stayed where it was, weeks down. An article is also read again, and the page as it is now takes the place of your
+  copy when nothing is lost by it, with your highlights. A copy that is replaced, also when a transcript is written,
+  stays on its shelves and keeps its bar and its Continue.
+- **What you saved before becomes whole when you open it.** An article saved with an older version gets its pictures, tables
+  and code, a post on X its pictures and the rest of its thread, and a page about a paper becomes the paper: once each,
+  on phones and computers, with your highlights and your place. Nothing changes while you read or listen. "Update from the
+  web" in an item's menu does it whenever you like.
+- **Ten seconds back are ten seconds.** Reading aloud goes on from the sentence nearest to ten seconds before the moment you
+  paused. It counted from the beginning of that sentence, so a long one sent you back thirty.
+- **iPhone and iPad, step by step.** The install page draws the buttons as the iPhone shows them and in its own words, and says
+  to leave "Open as Web App" on: with it off the icon only opened Safari. In the app, "Paste link" saves what you copied
+  in one tap. The full app through AltStore, which had to be renewed every 7 days, is gone.
+- **No silence when the better voice arrives.** The first time you listen, the voice of your device goes on until the
+  downloaded one has its first sentence ready.
+- **A citation opens the paragraph it means.** Inside a book, a number in an answer opened the first of several paragraphs
+  sent together, sometimes ten too early. Answers you already have open the right one too.
+- **Listen never hides its own player.** With a word selected, the colours lay where Pause should be.
+- **A fresh copy is not lost on your other device.** On paired devices, an episode whose transcript was just written, or an
+  article replaced by its fuller copy, went to Recently removed on both. It stays now, and what an older version removed
+  this way in the last 30 days comes back by itself.
+- **Your place stays where you left it.** After an update an article could open two paragraphs early, and a book went up by
+  one paragraph each time another device opened it. What you hear away from the page now moves your place on your other
+  devices too.
+- **Tap a picture and see it large.** In an article, a book or an answer: two fingers or two taps make it larger where they
+  are, a drag down puts it away, and Ask and Save to Clips stand under it. The menu used to cover the picture.
+- **Two pages of a PDF are never painted over each other.** On Android, page 3 of a paper could lie on top of page 2, and
+  neither could be read.
+- **A page that a script puts together says so.** Of a paper on distill.pub only the thanks at its end were saved, as if
+  they were the paper. Such a page is now refused, with the reason.
+- **The voice no longer stops after "Mr."** It paused as at the end of a sentence after every title, initial and
+  abbreviation: "they met Mr. ... Bennet", "J. ... R. R. Tolkien", "the U.S. ... Army". Formulas with an equals sign before a
+  bracket and with a range are read as a person says them.
+- **What is read aloud stays in sight.** On a phone with its own three buttons the last line of the sentence slid under the
+  player, and a long sentence did on every phone. Transcripts of videos and episodes follow the same rule.
+- **Photographs in a PDF keep their colours in the dark theme.** A face in a paper came out as its negative. Text, charts and
+  scanned pages still go dark.
+- **The theme follows your phone while Vicaria is open.** When the phone went dark in the evening, Vicaria stayed bright until
+  it was started again.
+- **A comic can be made larger on a phone.** Tap its page and use two fingers; the page used to swallow every touch. A
+  manga, which is read from right to left, showed blank pages.
+- **Back closes what is open, and only that.** The card of a highlight, a footnote, a picture, a note you are writing and
+  a selection each close with the phone's Back; it used to leave the book. What you wrote in a new note is kept.
+  Marking the same words again changes that mark; it used to lay a second one over it.
+  The text no longer runs under the phone's own three buttons.
+- **One source, one item.** The same video from a short link, or the same episode from Spotify, Apple Podcasts and the
+  show's own page, is kept once, with your highlights and your place. An episode's own web page is now saved as the
+  episode you can play, not as an article.
+- **The whole article.** A page that ended in a heading, as the Guardian's and many blogs do, was cut after its first part
+  or refused, and one long report could freeze the app. Articles that a site cuts into pieces (Wired, Quanta, Ars
+  Technica) come in complete, a comment is never taken for the post, and the author is a name, not a web address.
+- **A thread on X is one item.** Share any post of a thread and all of it is saved, from the first post to the last,
+  with its headings and pictures. Only the post you shared used to be kept, and nothing said that the rest was missing:
+  share it again and the whole thread takes its place, with your highlights. An answer to somebody keeps the words it
+  answers.
+- **An article keeps everything its author put in it.** Its pictures with their captions, also those beside the text, its
+  tables as tables, and its code with every line and indent: they were left out, or run together into one line.
+  References and lists of links stay too. A picture that cannot be fetched leaves a link in its place. Large pictures are made smaller, so an article with
+  twenty of them stays light. Share an article again to give the copy you have its pictures; your highlights stay.
+- **The right name on an article.** The person who wrote it, not their account on X, and a title without the site's name.
+- **Formulas stay formulas.** From Wikipedia, from blogs and from papers on the web, they are drawn as the page draws
+  them, on Android too, and the voice says "x squared over n" instead of "x two n". They came in as loose letters, or as
+  raw TeX. Greek letters and signs in papers have their names.
+  A chapter named with a formula shows the formula, without its source beside it.
+  The full stop after a formula stays on its line, and the sentence being read is coloured over its formulas too.
+- **Nothing over the text.** After a jump to a quoted passage, the way back stands in the bar, not over the page.
+- **When YouTube refuses, the app says so** and offers the video on YouTube, where the player used to load for ever.
+- **A link to a paper is the paper.** An arXiv page, or any link to a PDF, is saved as the PDF, and a book's page on
+  Project Gutenberg or the Internet Archive as the book itself. An arXiv link used to save the summary alone, and a
+  PDF link pages of code. Share one of those again and the file takes the old copy's place.
+- **A paper reads like a paper.** Words that a PDF cuts at the end of a line are whole again, for the voice, for search,
+  for Ask and in "Text that fits the screen": a paper of 15 pages had some 170 of them. The voice passes over chart
+  labels, page numbers and the line repeated on every page, and goes on where a sentence crosses to the next page.
+  Titles come out as printed, and the library shows the first page of papers with figures too. Your highlights keep
+  their place, and a PDF named after its file keeps its name.
+- **A paper can be read on a phone.** Its print is tiny there, and two fingers did nothing on Android. Tap a column twice
+  and it is as wide as the screen; twice again for the whole page; two fingers for any size, on a trackpad too. The voice
+  goes to the next column and the page goes with it. Or choose "Read as text", offered the first time, where a paper's
+  headings now stand out and a chart's labels take a few quiet lines.
+- **PDFs open on devices that are not on the newest system.** On a phone, tablet or computer whose browser engine was some
+  months old, no PDF could be opened. A shared file that is locked or broken now says so, instead of waiting for "a
+  better connection" for ever.
+- **Scanned books and old papers show their pages.** What libraries, copiers and the Internet Archive scan opened as
+  white pages, with a white cover. Chinese, Japanese and Korean PDFs that do not carry their fonts have their words,
+  for search, for the voice and for Ask.
+- **"Add" takes links too.** Paste one link or twenty, or choose files, from the same button in the library, also when
+  it is still empty. On iPhone and iPad, where Safari has no "Share to Vicaria", links used to be hidden in Discover,
+  and one was lost if the page was closed while it was being fetched. Now it goes on the next time you open the app.
+- **No reading times.** The library and the first screen said how many minutes a text takes. People read at different
+  speeds, so it is gone; videos and episodes still show their length.
+- **Words, looked up properly.** A highlight you already made can be looked up and translated too, from its card. "Explain
+  in context" reads the sentences around the word; in a long paragraph it used to read only the beginning. A phrase
+  is explained at once, without a second button. Asking about a selection sends the text around it instead of the whole
+  chapter, and answers about that text and no more. Suggested questions always come as buttons, never as raw text, and a
+  message on screen no longer covers the tools of a selection.
+  One selected word is read in its own sentence, so "it" or "look" is explained as used there. The card stands above the
+  player, never over part of it, and the player steps aside for the tools of a selection.
+- **The keyboard no longer covers what you type.** On Android, and on iPhone and iPad after the first letters, a note, a
+  tag, a question or a pasted link was written behind the keyboard. The field and its buttons now stand right above it.
+  On iPhone and iPad, Note opens with the keyboard ready.
+- **Nothing shows through behind the iPhone's keyboard.** Under a sheet or the Ask panel, the library or the text used to
+  appear between and behind the keys.
+- **Books written from top to bottom.** Japanese and Chinese books in vertical lines showed only the end of each chapter and
+  could not be moved. They open at the beginning and keep your place.
+- **One Vicaria on Linux and Windows.** A book opened from the file manager goes to the window you already have. It used to
+  start a second copy.
+- **A new tag can be typed on a selection again.** Tapping Tag closed the tools the moment the field took over.
+- **Your place stays put behind Ask.** On a phone, scrolling past the end of an answer, or of any panel, moved the page behind
+  it, and closing the panel left you somewhere else.
+- **Numbers in formulas are drawn in answers**, such as a ten with an exponent. They were shown as raw text.
+- **A citation names the right heading.** In a long article every citation and every mark carried the heading that was on
+  the screen, not the one the passage is under.
+- **"Back" and "Ask" get out of the way.** After a jump they leave with the bar while you read on, and come back with it. The
+  colours of your marks can be told apart on black, in the list and where you choose one.
+- **The voice goes to the sentence you touched.** While a book is read aloud the page follows the voice, and a tap at
+  that very moment could land a few lines further on. The page now stays where it is under a finger.
+- **A chapter tapped quickly stays open.** Tapping a chapter or a menu right after closing another panel could be undone a
+  moment later on a slow phone, and the book reopened at the old place.
+- **Videos and episodes know how far you got.** The library shows what you watched or heard and offers to go on from
+  there, even if you never opened the transcript.
+- **Listen on iPhone and iPad speaks on the first press.** Safari dropped the voice when it started a moment after the
+  tap, and the player waited for ever. A voice that cannot start now says so by showing play again.
+- **Podcasts on iPhone and iPad with nothing to pair.** Paste a Spotify or an Apple Podcasts link and the episode is
+  saved on the spot. It used to ask for a paired phone or computer.
+- **Share a show, get its newest episode.** The link of a whole podcast (Apple Podcasts, Spotify) used to save its web page
+  as an article, signed by someone who had left a review.
+- **Linux: the `.deb` and `.rpm` update from inside the app, and the AppImage is gone.** The packages were offered an
+  update that could not install. Now Vicaria asks first, because your system wants your password. The AppImage never had sound; if you use it, install the package for your system.
+- **Videos play in place on Mac and Linux.** They used to open in a window of their own,
+  which on Linux could also open an ad in another app.
+- **Whole covers, whole words.** A podcast's square cover and a video's wide picture are shown complete, no longer cut
+  to the shape of a book. A highlight always takes whole words, wherever the finger lets go, and today's thought shows
+  your highlight in its full sentence with its author.
+- **Essays are read paragraph by paragraph.** Some sites put a whole essay in one paragraph (*How to Make Wealth*):
+  going back to it landed on its first line, and an answer could only cite "the essay". Its paragraphs are now told
+  apart, and what you saved before is read again by itself, with your highlights and your place kept. Words on both
+  sides of a line break no longer run together for search and Ask.
+- **One menu for a selection on Android.** The system laid its own Copy and Share over the words you had just selected.
+- **Dashes instead of boxes.** Pages that do not name their alphabet, Paul Graham's essays among them, lost every long
+  dash. New ones are read as written, and those you saved before get their dashes back.
+- **What you write, choose or stop stays that way.** A note was lost when you left it with Back, Escape or another panel.
+  Changing a shelf dropped the items that were not on that device. A video paused while it loaded started by itself, and
+  the one you opened next could start on its own. A question tapped twice was asked twice, "Try again" repeated it, and a
+  conversation you removed while it was being answered came back. With the storage full, a book did not open.
+- **Captions clear the phone's buttons.** In YouTube's own window the last line of the captions was cut on Android 15 and later.
+- **Find a word anywhere in the book, as in a PDF reader.** Search counts every occurrence, says how many each chapter
+  has, and a small bar goes on to the next or the previous one across chapters, with the word marked. The count used to
+  stop at 200. Ctrl+F (Cmd+F on a Mac) opens it.
+- **Undo after Unpair connects again.** The two devices stayed apart until the app was closed.
+- **Search marks the right words in every script.** In Japanese and Korean, and where an accent is a sign of its own, the
+  words it marked were a few letters further on.
+- **Fixes.** On Android, books arriving in the library could leave a stray arrow over the header. Leaving a video that is not playing no longer leaves a black box over the library. YouTube videos load again on the second visit. Dictation no longer records the episode that is playing.
+  Titles are no longer mistaken for people in Ideas. Videos and episodes show how long they last, not how long their
+  words take to read. Scrolling with a thumb that starts on the player no longer jumps to another moment.
+  Coming back to a book returns to the line you were on, also inside a paragraph longer than the screen.
+  Back closes a word you looked up instead of leaving the book, closing a panel keeps the line you were reading, and
+  words with a curly apostrophe are found. While a slow podcast host has sent nothing, the play button keeps saying so.
+  Checking for updates without a connection says the check failed, not that you have the latest version,
+  and one tap there is enough, also in the first session after installing. "Reload" for a new version
+  of the web app no longer seems to do nothing. Essays saved from a site that names no
+  author (paulgraham.com) carry their writer. An
+  episode's notes no longer keep "Made possible by:" with nothing after it.
+
 ## 1.3.1 (2026-12-22)
 
 - **Keep every sound playing across the app, with screen off.** Podcasts, Listen, and YouTube videos now keep playing

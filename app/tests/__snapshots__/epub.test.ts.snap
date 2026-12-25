@@ -73,12 +73,10 @@ exports[`corpus > idpf-linear-algebra.epub: summary snapshot 1`] = `
   "firstPassages": [
     "7:0 [Chapter 1. Theorems] Chapter 1. Theorems
 Theorems
-Section WILA Section SSLE Theor",
-    "7:3 [Chapter 1. Theorems] Previous topic: Dedication
-Next topic: Notation",
-    "8:0 [Chapter 2. Notation] Chapter 2. Notation
-Notation
-M Alternative text not availabl",
+Section WILA
+Section SSLE Theor",
+    "7:14 [Chapter 1. Theorems] Section MO Theorem VSPM Vector Space Properties of Matrices ",
+    "7:21 [Chapter 1. Theorems] Section S Theorem TSS Testing Subsets for Subspaces Theorem ",
   ],
   "language": "en",
   "math": 10281,

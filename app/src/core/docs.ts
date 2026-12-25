@@ -46,13 +46,13 @@ const KEYS = Object.keys(DOCS) as DocKey[];
 // tests/docs.test.ts, so new reader data cannot slip past the log again.
 export const DEVICE_KEYS = [
   "vic:trlang:", "vic:wiser:off", "vic:pod:prefs", "vic:prefs", "vic:places", "vic:ideas", "vic:close:off", "vic:classic",
-  "vic:aimodel:", "vic:wiser:seen", "vic:wiser:notify", "vic:syncSeen", "vic:sort", "vic:relaysOnly", "vic:q:", "vic:progress",
-  "vic:pos:", "vic:opened", "vic:lastColor", "vic:ideasby", "vic:book", "vic:bg",
+  "vic:aimodel:", "vic:wiser:seen", "vic:wiser:notify", "vic:syncSeen", "vic:sort", "vic:relaysOnly", "vic:q:", "vic:progress", "vic:len",
+  "vic:pos:", "vic:opened", "vic:reread", "vic:lastColor", "vic:smallprint", "vic:ideasby", "vic:book", "vic:bg",
   "vic:ask:web", "vic:ask:way", "vic:ask:speak", "vic:ai:local", "vic:ai:active", "vic:close:", "vic:aimodels:", "vic:aikey:",
   "vic:wiser:spend", "vic:wiser:notified", "vic:translate:lang", "vic:shell", "vic:sec", "vic:pod:pending", "vic:paint0",
   "vic:or:verifier", "vic:ops", "vic:note", "vic:mf:", "vic:marks", "vic:library", "vic:lib1", "vic:lang", "vic:head",
   "vic:graph", "vic:gmode", "vic:fold", "vic:libview", "vic:classic-id", "vic:ai:chatgpt", "vic:chatgpt:welcomed", "vicaria.sys.voice",
-  "vic:voice:engine", "vic:voice:openai", "vic:voice:gemini", "vic:libchat:speak", "vic:yt:rate", "vic:yt:pos:", "vic:yt:cc", "vic:pod:rate", "vic:review:recall", "vic:away",
+  "vic:voice:engine", "vic:voice:openai", "vic:voice:gemini", "vic:libchat:speak", "vic:yt:rate", "vic:yt:pos:", "vic:yt:cc", "vic:pod:rate", "vic:review:recall", "vic:away", "vic:spoken:", "vic:incoming:", "vic:switch",
 ];
 
 // ---- pure: fold the log into documents ----

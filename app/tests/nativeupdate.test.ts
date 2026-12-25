@@ -65,6 +65,13 @@ describe("desktop updates", () => {
     await nativeUpdater(r.deps).run(true);
     expect(r.log).toEqual(["offer 0.9.2"]);
   });
+  it("asks first where the system will ask for a password (a Linux package)", async () => {
+    const r = rig({ asksPassword: true }); const u = upd(r.log); r.deps.check = async () => u;
+    const n = nativeUpdater(r.deps); await n.run(true);
+    expect(r.log).toEqual(["offer 0.9.2"]);
+    r.idle[0]?.(); await n.run(false, true); await new Promise(x => setTimeout(x));
+    expect(r.log).toContain("install");
+  });
   it("says so when installing fails and does not restart", async () => {
     const r = rig(); const u = upd(r.log, "signature refused"); r.deps.check = async () => u;
     await nativeUpdater(r.deps).run(true); await new Promise(x => setTimeout(x));

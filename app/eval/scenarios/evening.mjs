@@ -3,6 +3,7 @@
 // was just heard, open Ask in Think it through, change the type, reach the end of a chapter and say what it said.
 // Measures what a reader feels: seconds to the first page, the listen bar's minutes left, words on each panel.
 import { voiceTap, seededBook } from "../lib/senses.mjs";
+import { option, tool } from "../../e2e/engine.mjs";
 
 const r = {};
 export default async ({ page, ctx, base, shot, words }) => {
@@ -20,9 +21,8 @@ export default async ({ page, ctx, base, shot, words }) => {
   // listen
   await page.getByRole("button", { name: "Listen", exact: true }).first().click();
   await page.waitForTimeout(6500);
-  r.bar = await page.locator(".listenbar").innerText().catch(() => "");
-  r.progress = await page.locator(".listenbar .lprog").getAttribute("aria-valuenow").catch(() => null);
-  r.left = await page.locator(".listenbar .lleft").innerText().catch(() => "");
+  r.progress = await page.locator(".pl-seek").inputValue().catch(() => null);
+  r.left = await page.locator(".pl-left").innerText().catch(() => "");
   await shot("listening");
   // tap a sentence further down: the voice moves there
   const target = page.locator("p[data-b]").nth(9); await target.scrollIntoViewIfNeeded();
@@ -32,19 +32,19 @@ export default async ({ page, ctx, base, shot, words }) => {
   await target.click({ position: { x: Math.round(box.width / 2), y: Math.round(box.height / 2) } }); // the middle, not a note number
   await page.waitForFunction(n => window.__said.length > n, before, { timeout: 8000 }).catch(() => {});
   const heard = (await page.evaluate(() => window.__said.at(-1) || "")).replace(/^SYSTEM: /, "");
-  r.tapMoved = !!heard && want.includes(heard.slice(0, 40)); r.tapDebug = { heard: heard.slice(0, 80), want: want.slice(0, 120), saidBefore: before, saidAfter: await page.evaluate(() => window.__said.length), playing: await page.locator(".listenbar .play").getAttribute("aria-label").catch(() => null), edit: await page.locator(".popover.sheet").count() };
-  await page.getByRole("button", { name: "Highlight the sentence you just heard" }).click().catch(() => { r.noSave = true; });
+  r.tapMoved = !!heard && want.includes(heard.slice(0, 40)); r.tapDebug = { heard: heard.slice(0, 80), want: want.slice(0, 120), saidBefore: before, saidAfter: await page.evaluate(() => window.__said.length), playing: await page.locator(".pl-play").getAttribute("aria-label").catch(() => null), edit: await page.locator(".popover.sheet").count() };
+  await option(page, "Highlight the sentence you just heard").catch(() => { r.noSave = true; });
   await page.waitForTimeout(600); await shot("saved-heard");
-  await page.getByRole("button", { name: "Stop reading aloud" }).click().catch(() => {});
+  await option(page, "Stop reading aloud").catch(() => {});
   // Ask, thinking first
   await page.locator("button.icon.ask").click(); await page.waitForTimeout(900);
-  await page.getByRole("radio", { name: "Think it through" }).click().catch(() => {});
+  await page.locator(".panel").getByRole("button", { name: "Options" }).click(); await page.getByRole("radio", { name: "Think it through" }).click().catch(() => {});
   r.askWords = await words(".panel");
   r.askMic = await page.locator(".panel .askbox .mic").count();
   await shot("ask");
   await page.locator(".ptop button[aria-label]").first().click().catch(() => {});
   // type
-  await page.getByRole("button", { name: "Text settings" }).click().catch(() => {});
+  await tool(page, "Text settings").catch(() => {});
   await page.waitForTimeout(500); r.typeWords = await words(".panel"); await shot("type");
   await page.locator(".ptop button[aria-label]").first().click().catch(() => {});
   // the end of the chapter
@@ -55,9 +55,9 @@ export default async ({ page, ctx, base, shot, words }) => {
 };
 export const checks = [
   ["the book opens in under a second", () => r.firstPageMs < 1000 || `${r.firstPageMs} ms`],
-  ["the listen bar shows how far it has read and the minutes left", () => (r.progress !== null && /\d+ min/.test(r.left)) || `progress ${r.progress}, left ${JSON.stringify(r.left)}`],
+  ["the player shows how far it has read and the time left", () => (r.progress !== null && /^-\d+:\d\d/.test(r.left)) || `progress ${r.progress}, left ${JSON.stringify(r.left)}`],
   ["a tap on a sentence moves the voice there", () => r.tapMoved || "the voice did not move to the tapped paragraph"],
-  ["Save that is on the listen bar", () => !r.noSave || "no Save that button"],
+  ["Save that is behind the player's options", () => !r.noSave || "no Save that button"],
   ["Ask can be answered by voice", () => r.askMic > 0 || "no microphone in Ask"],
   ["the chapter close can be answered by voice", () => (r.close > 0 && r.closeMic > 0) || `card ${r.close}, mic ${r.closeMic}`],
 ];

@@ -55,6 +55,16 @@ export function quickStart(sentence: string, minRest = 20): string[] {
   return b < 0 ? [head, rest] : [head, rest.slice(0, b).trimEnd(), rest.slice(b)];
 }
 
+// A full stop that ends no sentence: a title before a name, an initial, "e.g.", "U.S.". The voice stopped after every
+// "Mr." of a novel. A word that begins sentences after it ("in the U.S. He was") says that it did end one; a title never does.
+const TITLE = /(?:^|[\s("'“‘«[\u2014])(?:Mrs?|Ms|Mx|Dr|Prof|Rev|Hon|Capt|Col|Gen|Lt|Sgt|Maj|Sen|Gov|Messrs|Mme|Mlle|Srta|Dra|Dña|Dott|cf|vs|viz|e\.g|i\.e)\.\s*$/;
+const SHORTENED = /(?:^|[\s("'“‘«[\u2014])(?:Ste?|Sra?|Sig|Hr|et al|\p{Lu}|(?:\p{L}\.)+\p{L})\.\s*$/u;
+const BEGINS = /^["'“‘«([]*(?:[¿¡]|(?!\p{Lu}\.)(?:The|An?|It|He|She|They|We|I|You|This|That|These|Those|There|In|On|At|But|And|So|Then|If|When|What|How|Why|As|For|My|His|Her|Its|Our|Their|No|Not|El|La|L[oa]s|Una?|En|Se|Pero|Y|Su|Al|Esta?|Il|Le|Les|Der|Die|Das|Er|Sie|Es)\b)/u;
+const HOUR = /\b[ap]\.\s?m\.\s*$/i, ZONE = /^(?:[A-Z]{2,4}\b|(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day\b)/; // "5 p.m. EST", and else "5 p.m." ends it
+const MARK = /\b(?:an|plan|vitamin|type|grade|class|group|option|appendix|hepatitis|exhibit)\s\p{Lu}\.\s*$/iu, A_MARK = /\ba\s\p{Lu}\.\s*$/u; // "She got an A."; in Spanish "a J. Pérez" is a person
+const goesOn = (was: string, next: string, lang: string) => TITLE.test(was)
+  || SHORTENED.test(was) && !MARK.test(was) && !(lang.startsWith("en") && A_MARK.test(was)) && (HOUR.test(was) ? ZONE.test(next) : !BEGINS.test(next));
+
 // Sentences of a text with their offsets. Very short pieces ("Mr.", "I.", a lone quote) join the next sentence,
 // so the voice does not stop after them.
 export interface Piece { start: number; end: number; text: string; cont?: boolean }
@@ -68,6 +78,7 @@ export function sentences(text: string, lang = "en"): Piece[] {
     const start: number = carry ?? p.start; carry = null;
     // a short line of its own ("Discipline", "1. Trust") is a label to pause after, not an abbreviation to join
     if (text.slice(start, p.end).trim().length < 12 && !/\n\s*$/.test(text.slice(start, p.end)) && p !== parts[parts.length - 1]) { carry = start; continue; }
+    if (p !== parts[parts.length - 1] && !/\n\s*$/.test(text.slice(start, p.end)) && goesOn(text.slice(start, p.end), text.slice(p.end), lang)) { carry = start; continue; }
     out.push(...splitLong(text, start, p.end));
   }
   if (carry != null) out.push(...splitLong(text, carry, text.length));

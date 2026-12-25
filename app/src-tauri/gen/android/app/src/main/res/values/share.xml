@@ -1,0 +1,24 @@
+<resources>
+    <string name="share_saved">Saved to Vicaria</string>
+    <string name="share_open">Open</string>
+    <string name="share_files">%1$d files</string>
+    <string name="share_failed">Not saved</string>
+    <string name="share_unreadable">The other app did not let Vicaria read this file. Save it to Downloads and share it from there.</string>
+    <string name="share_unsupported">Vicaria reads EPUB and PDF files. %1$s is neither.</string>
+    <color name="share_card">#FFFDFBF6</color>
+    <color name="share_line">#1F000000</color>
+    <color name="share_ink">#FF1C1A17</color>
+    <color name="share_muted">#FF6B655B</color>
+    <color name="share_accent">#FFA5491C</color>
+    <style name="Theme.vicaria.Share" parent="@android:style/Theme.Translucent.NoTitleBar">
+        <item name="android:windowIsFloating">false</item>
+        <item name="android:windowAnimationStyle">@style/ShareMotion</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+    <style name="ShareMotion">
+        <item name="android:activityOpenEnterAnimation">@anim/share_in</item>
+        <item name="android:activityCloseExitAnimation">@anim/share_out</item>
+        <item name="android:windowEnterAnimation">@anim/share_in</item>
+        <item name="android:windowExitAnimation">@anim/share_out</item>
+    </style>
+</resources>

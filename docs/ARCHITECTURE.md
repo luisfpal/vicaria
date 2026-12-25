@@ -1,7 +1,7 @@
 # Architecture
 
-Vicaria is a reader for EPUB and PDF books that runs entirely on the reader's devices. The interface is a web app
-(TypeScript and Preact) running inside native apps for Mac, Windows, Linux, Android, iPad and iPhone, and as a Home
+Vicaria is a reader for books, papers, articles, podcasts, videos and posts that runs entirely on the reader's devices. The interface is a web app
+(TypeScript and Preact) running inside native apps for Mac, Windows, Linux and Android, and as a Home
 Screen web app on iPad and iPhone (GitHub Pages; a browser tab only shows how to install it). There is no server of ours that holds user data.
 
 ## Repository layout
@@ -9,7 +9,7 @@ Screen web app on iPad and iPhone (GitHub Pages; a browser tab only shows how to
 | Path | What it is |
 | --- | --- |
 | `app/` | The app: TypeScript, Preact, Vite, Vitest, Playwright. Everything below is about this. |
-| `app/src-tauri/` | Tauri 2 shell for Mac, Linux, Android and iOS: the updater, the on-device voice and speech recognition (Rust and ONNX), network requests without browser limits, the signed-in AI command-line apps, sharing into the app and media controls. |
+| `app/src-tauri/` | Tauri 2 shell for Mac, Windows, Linux and Android: the updater, the on-device voice and speech recognition (Rust and ONNX), network requests without browser limits, the signed-in AI command-line apps, sharing into the app and media controls. |
 | `book_reader/`, `standalone/` | The previous (0.x) Python version kept in the repository for reference and upgrade fixtures; the site root now serves only the download page. |
 | `get/` | The download site (served at the site root and `/get/`) and the one-line installer (`install.sh`). |
 | `fastlane/` | Store text and screenshots for the Google Play listing. |
@@ -23,7 +23,7 @@ Screen web app on iPad and iPhone (GitHub Pages; a browser tab only shows how to
 | --- | --- |
 | `core/` | Data and logic with no UI: EPUB and PDF reading, the op log, marks, library, migrations, ideas, export. Pure where possible, so it is unit tested without a browser. |
 | `workers/` | Heavy work off the page: import and re-import, search in a book, backup, model downloads, voice, embeddings, speech to text. Talk to the page through `rpc.ts`. |
-| `ai/` | Asking a book: choosing passages (`retrieve.ts`), provider calls (`providers.ts`), answers that cite passages (`ask.ts`, `render.ts`), chapter cards, voice. |
+| `ai/` | Asking a book: choosing passages (`retrieve.ts`), provider calls (`providers.ts`), answers that cite passages (`ask.ts`, `render.ts`) and the paragraph a citation opens (`cite-place.ts`), the search behind a question to the whole library (`library-search.ts`), chapter cards, voice. |
 | `models/` | On-device models: resumable downloads into OPFS, ONNX Runtime, the Piper voice, search by meaning. |
 | `sync/` | Device to device sync: the protocol, WebRTC and relay transport, pairing. |
 | `ui/` | Screens and components. The library and reader paint without waiting for any worker. |
@@ -57,7 +57,9 @@ throttle by `app/bench/run.mjs` in CI. Why each heavy job runs the way it does, 
 A question goes to the provider the reader chose, with the reader's own key, straight from the device. What is sent
 is the question and a few passages chosen on the device (BM25 plus, when downloaded, search by meaning), limited to
 what the reader has already read unless they ask for the whole book. Answers cite passage ids, which the UI turns
-into links back to the page.
+into links back to the page. A passage joins several short paragraphs, so a tap opens the one that shares the most words
+with the answer. A question to the library or a shelf searches the full text of every item on the device first, and only
+the best passages are sent.
 
 ## Sync
 

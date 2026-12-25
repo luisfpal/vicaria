@@ -21,9 +21,9 @@ const lazyOnly = (() => {
   const coreFiles = new Set([...core].flatMap(out));
   return new Set([...lazy].flatMap(out).filter(f => !coreFiles.has(f)));
 })();
-// PDF.js (the reader's copy, the books worker's copy and its own worker) is fetched the first time a PDF is added
-// or opened. Worker chunks are not in the manifest, so these go by name.
-const pdfOnly = f => /^assets\/pdf(view|\.worker[^/]*)?-[^/]+$/.test(f);
+// PDF.js (the reader's copy, the books worker's copy, its own worker and the data it asks for) is fetched the first time
+// a PDF is added or opened. Worker chunks are not in the manifest, so these go by name.
+const pdfOnly = f => /^assets\/pdf(js\/|(view|\.worker[^/]*)?-[^/]+$)/.test(f);
 // The neural voice's runtime (ONNX Runtime's WebAssembly, the voice worker) is fetched once the
 // voice has downloaded, when the page warms it up, so it is cached before the reader goes offline.
 const voiceOnly = f => /^assets\/(voice\.worker|embed\.worker|whisper\.worker|ort-wasm[^/]*)-[^/]+$/.test(f);
@@ -38,7 +38,7 @@ const voiceOnly = f => /^assets\/(voice\.worker|embed\.worker|whisper\.worker|or
   const tag = `<script>if(/\\/book\\/[0-9a-f]{16}/.test(location.pathname))for(const f of ${JSON.stringify(pre)}){const l=document.createElement("link");l.rel="modulepreload";l.href=f;document.head.append(l)}</script>`;
   const p = join(DIST, "index.html"); writeFileSync(p, readFileSync(p, "utf8").replace("</head>", tag + "</head>"));
 })();
-const keep = files.filter(f => !SKIP.test(f) && !lazyOnly.has(f) && !pdfOnly(f) && !voiceOnly(f) && !/(^|\/)KaTeX_[^/]+$/.test(f));
+const keep = files.filter(f => !SKIP.test(f) && !lazyOnly.has(f) && !pdfOnly(f) && !voiceOnly(f) && !/(^|\/)(KaTeX_|stix-)[^/]+$/.test(f));
 const h = createHash("sha256");
 for (const f of keep) h.update(f).update(readFileSync(join(DIST, f)));
 const version = h.digest("hex").slice(0, 12);

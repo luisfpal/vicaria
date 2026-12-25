@@ -2,6 +2,7 @@
 // catalog never weighs on opening a book. A tie is kept as soon as it is tapped; tapping again unties it. What the
 // AI suggested for this passage is offered on top, to keep or reject.
 import "../core/i18n-more";
+import { Icon, ICON } from "./icons";
 import { useMemo, useState } from "preact/hooks";
 import { t, lang } from "../core/i18n";
 import { readDoc, saveDoc } from "../core/docs";
@@ -37,7 +38,7 @@ export function TiePicker(p: { mark: string; onClose: () => void }) {
   };
   return (
     <div class="popover sheet tiepick" role="dialog" aria-label={t("ties.title")}>
-      <div class="row" style="justify-content:space-between"><b>{t("ties.title")}</b><button type="button" class="icon" aria-label={t("reader.close")} onClick={p.onClose}>×</button></div>
+      <div class="row" style="justify-content:space-between"><b>{t("ties.title")}</b><button type="button" class="icon" aria-label={t("reader.close")} onClick={p.onClose}><Icon d={ICON.close} size={20} /></button></div>
       {mine.suggested.map(id => { const m = modelInfo(id, L)!, why = ties[tieKey(p.mark, id)]?.why; return (
         <div key={id} class="tiesug">
           <span class="badge-ai">{t("ideas.aiSuggested")}</span> <b>{m.name}</b>{why && <span class="muted small"> · {why}</span>}

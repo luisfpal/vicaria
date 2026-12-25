@@ -1,6 +1,7 @@
 // Ideas: every book in one place, as a searchable list (only the rows on screen exist) or as a graph of books, the
 // reader's tags and the typed links they keep (full screen, AI suggestions shown as suggested until kept).
 import "../core/i18n-more";
+import { Icon, ICON } from "./icons";
 import { howMany, kindCounts, kindName, kindNames, kindOf } from "../core/kinds";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { books, go, library, toast, use, BASE, mark } from "./state";
@@ -58,6 +59,7 @@ export function Ideas() {
   const [seedAsk, setSeedAsk] = useState<string | null>(() => {
     try { return new URLSearchParams(location.search).get("ask"); } catch { return null; }
   });
+  const [seedShelf, setSeedShelf] = useState(() => new URLSearchParams(location.search).get("shelf") ?? "");
   const [view, setView] = useState<View>(() => {
     try {
       const tab = new URLSearchParams(location.search).get("tab");
@@ -99,9 +101,9 @@ export function Ideas() {
         {view !== "chat" && (
           <input type="search" placeholder={view === "tree" ? t("tree.search") : placeholder} aria-label={view === "tree" ? t("tree.search") : t("ideas.searchLabel")} value={q} onInput={e => setQ((e.target as HTMLInputElement).value)} />
         )}
-        {view === "list" && <select aria-label={t("ideas.groupBy")} value={by} onChange={e => setBy((e.target as HTMLSelectElement).value as GroupBy)}>
+        {view === "list" && <label class="icon sortby" title={t("ideas.groupBy")}><Icon d={ICON.sort} /><select aria-label={t("ideas.groupBy")} value={by} onChange={e => setBy((e.target as HTMLSelectElement).value as GroupBy)}>
           <option value="topic">{t("ideas.byTopic")}</option><option value="author">{t("ideas.byAuthor")}</option><option value="title">{t("ideas.byTitle")}</option>
-        </select>}
+        </select></label>}
         <div class="seg" role="tablist">
           {(["tree", "list", "graph", "chat"] as View[]).map(v => (
             <button key={v} role="tab" aria-selected={view === v} class={`chip ${view === v ? "on" : ""}`} onClick={() => setView(v)}>
@@ -111,7 +113,7 @@ export function Ideas() {
         </div>
       </div>
       {view === "list" && kinds.length > 1 && (
-        <div class="row" style="margin:6px 0 10px;gap:6px;flex-wrap:wrap">
+        <div class="strip">
           <button type="button" class={`chip small ${kindFilter === "all" ? "on" : ""}`} aria-pressed={kindFilter === "all"} onClick={() => setKindFilter("all")}>{t("library.allBooks")} ({all.length})</button>
           {kinds.map(([k, n]) => (
             <button key={k} type="button" class={`chip small ${kindFilter === k ? "on" : ""}`} aria-pressed={kindFilter === k} onClick={() => setKindFilter(k)}>
@@ -120,7 +122,7 @@ export function Ideas() {
           ))}
         </div>
       )}
-      {view === "chat" && <LibraryChat booksList={all} initialPrompt={seedAsk} onSeedConsumed={() => setSeedAsk(null)} />}
+      {view === "chat" && <LibraryChat booksList={all} initialPrompt={seedAsk} initialShelf={seedShelf} onSeedConsumed={() => { setSeedAsk(null); setSeedShelf(""); }} />}
       {!all.length && view !== "chat" && <p class="muted">{t("ideas.empty")}</p>}
       {all.length > 0 && view === "tree" && (
         <TreeView
@@ -129,7 +131,6 @@ export function Ideas() {
           focusModel={focusModel}
           onClearFocus={() => setFocusModel(null)}
           onSeeInGraph={modelId => { setFocusNode(`mm:${modelId}`); setView("graph"); }}
-          onOpenLibraryChat={() => setView("chat")}
         />
       )}
       {all.length > 0 && stats && (view === "list" || view === "graph") && (view === "list"
@@ -160,14 +161,13 @@ export function Ideas() {
 // trunk so the reader sees what can grow.
 const L = lang === "es" ? "es" : "en";
 function TreeView({
-  q, booksList, focusModel, onClearFocus, onSeeInGraph, onOpenLibraryChat,
+  q, booksList, focusModel, onClearFocus, onSeeInGraph,
 }: {
   q: string;
   booksList: IdeaBook[];
   focusModel: string | null;
   onClearFocus: () => void;
   onSeeInGraph: (modelId: string) => void;
-  onOpenLibraryChat: () => void;
 }) {
   const lib = use(library), kinds = useMemo(() => new Map(lib.map(b => [b.id, kindOf(b)])), [lib]);
   const kindAt = (id: string) => kinds.get(id) ?? "book";
@@ -311,13 +311,9 @@ function TreeView({
     startFresh = false,
   ) => setStudio({ target: { kind: "model", model, tied }, startFresh });
 
-  const libChatCount = threadCounts[LIBRARY_SCOPE] ?? 0;
   return (
     <div class="tree">
-      <div class="tree-actions" role="toolbar" aria-label={t("tree.tab")}>
-        <button type="button" class="chip small on" onClick={onOpenLibraryChat}>
-          {t("studio.askLibraryBtn")}{libChatCount > 0 ? ` (${libChatCount})` : ""}
-        </button>
+      <div class="strip tree-actions" role="toolbar" aria-label={t("tree.tab")}>
         <button type="button" class={`chip small ${addMode === "model" ? "on" : ""}`} onClick={() => setAddMode(addMode === "model" ? null : "model")}>{t("tree.addModel")}</button>
         <button type="button" class={`chip small ${addMode === "disc" ? "on" : ""}`} onClick={() => setAddMode(addMode === "disc" ? null : "disc")}>{t("tree.addDiscipline")}</button>
         <button type="button" class="chip small" disabled={discoverBusy} onClick={() => void discover()}>{discoverBusy ? t("tree.discovering") : t("tree.discoverModels")}</button>
@@ -575,7 +571,7 @@ function VList({
           <div class="row" style="gap:6px;flex-wrap:wrap">
             <button type="button" class="chip small" onClick={() => onSeeInGraph(picked.id)}>{t("tree.seeInGraph")}</button>
             <a class="btn small" href={`${BASE}/book/${picked.id}`} onClick={e => { e.preventDefault(); go(`/book/${picked.id}`); }}>{t("ideas.open")}</a>
-            <button type="button" class="chip small" aria-label={t("reader.close")} onClick={() => setPicked(null)}>✕</button>
+            <button type="button" class="chip small" aria-label={t("reader.close")} onClick={() => setPicked(null)}><Icon d={ICON.close} size={20} /></button>
           </div>
         </div>
       )}
@@ -853,8 +849,7 @@ function GraphView({
 
   return (
     <>
-      <div class="graph-toolbar">
-        <div class="row" style="gap:6px;flex-wrap:wrap">
+      <div class="strip graph-toolbar">
           {all.length >= 2 && (
             <button type="button" class="chip small" disabled={aiBusy} onClick={() => void suggestLinksWithAI()}>
               {aiBusy ? t("ideas.aiWorking") : links.length > 0 ? t("ideas.aiFindMore") : t("ideas.aiSuggest")}
@@ -866,11 +861,6 @@ function GraphView({
               <button type="button" class={`chip small ${graphMode === "disciplines" ? "on" : ""}`} aria-pressed={graphMode === "disciplines"} onClick={() => setGraphMode("disciplines")}>{t("ideas.byDiscipline")}</button>
             </div>
           )}
-          <button type="button" class="chip small" aria-pressed={expanded} onClick={() => setExpanded(true)}>⤢ {t("ideas.expandGraph")}</button>
-        </div>
-      </div>
-
-      <div class="legend" aria-label={t("ideas.groupsLabel")}>
         {clusters.slice(0, 12).map((c, i) => (
           <button key={i} class={`chip ${cl === i ? "on" : ""}`} onClick={() => setCl(cl === i ? null : i)}>
             <i style={{ background: legendColor(i) }} />{groupName(c.name)} <small>{c.size}</small>
@@ -885,15 +875,15 @@ function GraphView({
         {expanded && (
           <div class="graph-fs-bar">
             <input type="search" placeholder={placeholder} aria-label={t("ideas.searchLabel")} value={q} onInput={e => onQuery((e.target as HTMLInputElement).value)} />
-            <button type="button" class="gctl" aria-label={t("ideas.closeGraph")} onClick={closeExpanded}>✕</button>
+            <button type="button" class="gctl" aria-label={t("ideas.closeGraph")} onClick={closeExpanded}><Icon d={ICON.close} size={20} /></button>
           </div>
         )}
 
         <div class="graph-controls" aria-label={t("ideas.graphControls")}>
-          <button type="button" class="gctl" title={t("ideas.zoomIn")} aria-label={t("ideas.zoomIn")} onClick={() => h.current?.zoomIn()}>+</button>
-          <button type="button" class="gctl" title={t("ideas.zoomOut")} aria-label={t("ideas.zoomOut")} onClick={() => h.current?.zoomOut()}>−</button>
-          <button type="button" class="gctl" title={t("ideas.resetView")} aria-label={t("ideas.resetView")} onClick={() => h.current?.resetView()}>⌖</button>
-          {!expanded && <button type="button" class="gctl" title={t("ideas.expandGraph")} aria-label={t("ideas.expandGraph")} onClick={() => setExpanded(true)}>⤢</button>}
+          <button type="button" class="gctl" title={t("ideas.zoomIn")} aria-label={t("ideas.zoomIn")} onClick={() => h.current?.zoomIn()}><Icon d={ICON.add} size={20} /></button>
+          <button type="button" class="gctl" title={t("ideas.zoomOut")} aria-label={t("ideas.zoomOut")} onClick={() => h.current?.zoomOut()}><Icon d="M5 12h14" size={20} /></button>
+          <button type="button" class="gctl" title={t("ideas.resetView")} aria-label={t("ideas.resetView")} onClick={() => h.current?.resetView()}><Icon d="M12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10zM12 3v4M12 17v4M3 12h4M17 12h4" size={20} /></button>
+          {!expanded && <button type="button" class="gctl" title={t("ideas.expandGraph")} aria-label={t("ideas.expandGraph")} onClick={() => setExpanded(true)}><Icon d={ICON.full} size={20} /></button>}
         </div>
 
         {expanded && (selBook || selNode) && (
@@ -1058,7 +1048,7 @@ function NodeInspector({
         </div>
         <div class="row" style="gap:6px">
           <a class="btn small" href={`${BASE}/book/${selBook.id}`} onClick={e => { e.preventDefault(); go(`/book/${selBook.id}`); }}>{t("ideas.open")}</a>
-          {onClose && <button type="button" class="chip small" onClick={onClose}>✕</button>}
+          {onClose && <button type="button" class="chip small" onClick={onClose}><Icon d={ICON.close} size={20} /></button>}
         </div>
       </div>
     );
@@ -1086,7 +1076,7 @@ function NodeInspector({
           {selNode.modelId && onOpenModel && (
             <button type="button" class="btn small" onClick={() => onOpenModel(selNode.modelId!)}>{t("ideas.exploreModel")}</button>
           )}
-          {onClose && <button type="button" class="chip small" onClick={onClose}>✕</button>}
+          {onClose && <button type="button" class="chip small" onClick={onClose}><Icon d={ICON.close} size={20} /></button>}
         </div>
       </div>
     );

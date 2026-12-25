@@ -1,12 +1,12 @@
-Vicaria es un lector gratuito y local para libros, ensayos, charlas de YouTube y tus propios recortes guardados.
+Vicaria es una biblioteca gratuita y local para libros, artículos científicos, artículos, podcasts, charlas de YouTube, publicaciones y tus propios recortes.
 
-Abre cualquier EPUB o PDF sin DRM, pega un enlace de ensayo o Substack para leer sin conexión, guarda una charla de YouTube con su transcripción o importa frases y fotos en Clips sin llenar tu Biblioteca.
+Abre cualquier EPUB o PDF sin DRM, comparte con Vicaria un artículo, un episodio, una charla de YouTube o un hilo de X sin dejar lo que estabas haciendo, o importa frases y fotos en Clips sin llenar tu Biblioteca.
 
-<b>Pregunta a un libro o a toda tu biblioteca.</b> Las respuestas citan sus pasajes y dibujan diagramas cuando ayudan. Dentro de un libro, por defecto solo se envía lo que ya leíste para no arruinarte el final. En Ideas, pregunta sobre todos tus libros, artículos, subrayados, clips y modelos mentales en hilos guardados.
+<b>Pregunta a un libro o a toda tu biblioteca.</b> Las respuestas citan sus pasajes y dibujan diagramas cuando ayudan. Dentro de un libro, por defecto solo se envía lo que ya leíste para no arruinarte el final. También puedes preguntar a un estante o a todo lo que has guardado: el texto completo se busca en tu dispositivo y cada cita abre el párrafo del que sale.
 
 <b>Clips, repaso diario e Ideas.</b> Subraya en seis colores, guarda frases y cientos de fotos de tu galería en Lugares > Clips, agrúpalas por similitud y vuelve a verlas en sesiones tranquilas de cinco tarjetas con repetición espaciada, acciones prácticas con un toque y recuerdo activo opcional. Conecta pasajes con 81 modelos mentales en 10 disciplinas.
 
-<b>Escucha sin conexión.</b> Escucha cualquier libro, ensayo o clip con voces neuronales en tu teléfono, controles en pantalla bloqueada, podcasts de libros completos y conversación por voz manos libres.
+<b>Escucha sin conexión.</b> Los podcasts, los vídeos y cualquier texto leído en voz alta comparten un reproductor, con voces neuronales en tu teléfono, controles en pantalla bloqueada, podcasts de libros completos y conversación por voz manos libres.
 
 <b>Comparte tarjetas de citas.</b> Exporta cualquier subrayado, clip, pensamiento o lección como imagen PNG limpia o texto, o exporta tus notas como EPUB anotado.
 

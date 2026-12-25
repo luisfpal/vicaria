@@ -1,6 +1,7 @@
 // The Wiser screen: today's thought, lessons (written for the reader with a key, bundled without), saved thoughts, and a
 // lesson with its follow-up chat. Ask's machinery does the talking (Turn records, chat storage, streaming, rendering).
 import "../core/i18n-more";
+import { Icon, ICON } from "./icons";
 import { kindOf } from "../core/kinds";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { route, use, go, toast, BASE, library } from "./state";
@@ -18,7 +19,7 @@ import { makeLesson, LimitError, UnreadableError, chatMessages, loadThread, save
 import { dayOf } from "../wiser/budget";
 import { buildReviewQueue, scheduleReview, snoozeReview, loadReviewState, saveReviewState, loadDomains, saveDomains, type ReviewState, type ReviewGrade, type ReviewItem } from "../wiser/review";
 import { ReviewDeck } from "./review-deck";
-import { SpeakControls } from "./speak-controls";
+import { SpeakButton } from "./speak-controls";
 import type { Source } from "../wiser/pick";
 import type { Today } from "../wiser/today";
 import { t, lang } from "../core/i18n";
@@ -287,9 +288,8 @@ function Home({ all, tab, autoReview }: { all: All; tab: Tab; autoReview?: boole
   return (
     <section class="page wiser">
       <h1>{t("wiser.title")}</h1>
-      <p class="muted">{t("wiser.intro")}</p>
 
-      <div class="seg wiser-tabs" role="tablist" aria-label={t("wiser.title")} style="margin:10px 0 14px">
+      <div class="seg wiser-tabs" role="tablist" aria-label={t("wiser.title")}>
         <button type="button" role="tab" aria-selected={tab === "today"} class={`chip small ${tab === "today" ? "on" : ""}`} onClick={() => setTab("today")}>
           {t("wiser.today")}
         </button>
@@ -303,7 +303,6 @@ function Home({ all, tab, autoReview }: { all: All; tab: Tab; autoReview?: boole
 
       {tab === "today" && (
         <>
-          <h2>{t("wiser.today")}</h2>
           {today ? (
             <div class="wisercard plain">
               <ThoughtView today={today}>
@@ -345,7 +344,7 @@ function Home({ all, tab, autoReview }: { all: All; tab: Tab; autoReview?: boole
           </div>
           <div class="row domlist">
             {domains.map(d => (
-              <span key={d} class="chip small">{d} <button type="button" class="icon" aria-label={t("wiser.set.remove", { name: d })} onClick={() => updateDomains(domains.filter(x => x !== d))}>×</button></span>
+              <span key={d} class="chip small">{d} <button type="button" class="icon" aria-label={t("wiser.set.remove", { name: d })} onClick={() => updateDomains(domains.filter(x => x !== d))}><Icon d={ICON.close} size={20} /></button></span>
             ))}
           </div>
         </div>
@@ -447,84 +446,15 @@ function RichText({ text, cls = "answer", lang: lg }: { text: string; cls?: stri
 
 function LessonView({ id, all }: { id: string; all: All }) {
   const l = all.lessons.find(x => x.id === id) ?? all.starter.find(x => x.id === id);
-  const [spk, setSpk] = useState<{ active: boolean; paused: boolean; index: number; total: number; rate: number; sourceId: string; error: string }>({ active: false, paused: false, index: 0, total: 0, rate: 0.95, sourceId: "", error: "" });
-  const spModRef = useRef<typeof import("../ai/speak") | null>(null);
-  const sourceId = `lesson:${id}`;
-  useEffect(() => {
-    let off = () => {};
-    void import("../ai/speak").then(m => {
-      spModRef.current = m;
-      setSpk(m.getSpeakState());
-      off = m.onSpeakChange(() => setSpk(m.getSpeakState()));
-    }).catch(() => { /* a preload cut short (the reader left the page): the play button loads it again */ });
-    // Keep audio playing across screen navigation; only unsubscribe UI listener on unmount.
-    return () => { off(); };
-  }, [id]);
-
   if (!l) return <section class="page wiser"><p class="muted">{t("wiser.none")}</p><button class="link" onClick={() => go("/wiser/lessons")}>{t("wiser.back")}</button></section>;
   const kept = all.lessons.some(x => x.id === l.id);
-  const isThis = spk.active && spk.sourceId === sourceId;
-
-  async function toggleLessonAudio() {
-    const sp = spModRef.current ?? await import("../ai/speak");
-    spModRef.current = sp;
-    const st = sp.getSpeakState();
-    if (!st.active || st.sourceId !== sourceId) {
-      void sp.speakMarkdown(`# ${l!.title}\n\n${l!.body}`, l!.lang || lang, { title: l!.title, sourceId });
-    } else if (st.paused) {
-      sp.resumeSpeaking();
-    } else {
-      sp.pauseSpeaking();
-    }
-  }
-
-  async function cycleLessonRate() {
-    const sp = spModRef.current ?? await import("../ai/speak");
-    spModRef.current = sp;
-    const rates = sp.SPEAK_RATES;
-    const idx = rates.indexOf(spk.rate as typeof rates[number]);
-    const next = rates[(idx + 1) % rates.length] ?? 1.0;
-    sp.setSpeakRate(next);
-    setSpk(s => ({ ...s, rate: next }));
-  }
-
   return (
     <section class="page wiser lesson">
-      <p><button class="link" onClick={() => go("/wiser/lessons")}>← {t("wiser.back")}</button></p>
+      <p><button class="link" onClick={() => go("/wiser/lessons")}><Icon d={ICON.back} size={18} w={2} />{t("wiser.back")}</button></p>
       <h1>{l.title}</h1>
       <p class="muted small">{[l.people.length ? t("wiser.people", { list: l.people.join(", ") }) : "", l.models.length ? t("wiser.models", { list: l.models.join(", ") }) : ""].filter(Boolean).join(" · ")}</p>
 
-      <div class="lesson-audio" role="region" aria-label={t("voice.listen")} style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:10px 12px;border:1px solid var(--line);border-radius:12px;margin:12px 0">
-        <button type="button" class="btn small ico-inline" onClick={() => void toggleLessonAudio()}>
-          {!isThis || spk.paused
-            ? <><svg width="11" height="11" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.2 2.7a.8.8 0 0 1 1.2-.7l8.2 5.3a.8.8 0 0 1 0 1.4L5.4 14a.8.8 0 0 1-1.2-.7V2.7z" fill="currentColor" /></svg><span>{!isThis ? t("voice.listen") : t("listen.play")}</span></>
-            : <><svg width="11" height="11" viewBox="0 0 16 16" aria-hidden="true"><rect x="3.2" y="2.5" width="3.4" height="11" rx="1.2" fill="currentColor" /><rect x="9.4" y="2.5" width="3.4" height="11" rx="1.2" fill="currentColor" /></svg><span>{t("listen.pause")}</span></>}
-        </button>
-        <button type="button" class="chip small" aria-label={t("listen.speed")} onClick={() => void cycleLessonRate()}>{spk.rate}×</button>
-        {isThis && (() => {
-          const total = Math.max(1, spk.total);
-          const pct = Math.min(100, Math.max(0, Math.round(((spk.index + 1) / total) * 100)));
-          const r = 13, circ = 2 * Math.PI * r;
-          const dashOffset = circ * (1 - pct / 100);
-          return (
-            <>
-              <button type="button" class="chip small ico-inline" onClick={() => spModRef.current?.stopSpeaking()}>
-                <svg width="10" height="10" viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="3" width="10" height="10" rx="2" fill="currentColor" /></svg>
-                <span>{t("voice.stop")}</span>
-              </button>
-              <span class="lesson-ring" aria-live="polite" title={`${pct}%`} style="display:inline-flex;align-items:center;gap:6px;margin-left:auto">
-                <svg width="34" height="34" viewBox="0 0 34 34" aria-hidden="true" style="display:block;flex:0 0 auto">
-                  <circle cx="17" cy="17" r={r} fill="none" stroke="var(--line)" stroke-width="3" />
-                  <circle cx="17" cy="17" r={r} fill="none" stroke="var(--accent)" stroke-width="3" stroke-linecap="round" stroke-dasharray={circ.toFixed(2)} stroke-dashoffset={dashOffset.toFixed(2)} transform="rotate(-90 17 17)" style="transition:stroke-dashoffset 0.25s ease" />
-                  <text x="17" y="17" text-anchor="middle" dominant-baseline="central" font-size="9" font-weight="600" fill="currentColor">{pct}%</text>
-                </svg>
-              </span>
-            </>
-          );
-        })()}
-        {spk.error && <p class="err small" style="width:100%;margin:4px 0 0">{spk.error}</p>}
-      </div>
-
+      <p><SpeakButton cls="btn ghost" text={`# ${l.title}\n\n${l.body}`} lang={l.lang || lang} title={l.title} author={l.people.join(", ")} sourceId={`lesson:${l.id}`} /></p>
       <RichText text={l.body} cls="answer lessonbody" lang={l.lang} />
       <div class="row">
         <button type="button" class="btn ghost" onClick={() => import("./share").then(m => m.openShare({ text: l.summary || l.body.slice(0, 320), author: l.people.join(", "), source: l.title, domain: l.topics[0] }))}>{t("share.button")}</button>
@@ -610,7 +540,7 @@ function LessonChat({ lesson }: { lesson: Lesson }) {
               {turn.text && <RichText text={turn.text} />}
               {turn.text && (
                 <div class="row ans-tools">
-                  <SpeakControls text={turn.text} lang={lesson.lang || lang} title={lesson.title} sourceId={`lessonchat:${lesson.id}:${i}`} />
+                  <SpeakButton text={turn.text} lang={lesson.lang || lang} title={lesson.title} sourceId={`lessonchat:${lesson.id}:${i}`} />
                 </div>
               )}
               {turn.error && <p class="err">{turn.error}</p>}
@@ -618,18 +548,17 @@ function LessonChat({ lesson }: { lesson: Lesson }) {
         {live !== null && <div class="turn ai">{live ? <RichText text={live} /> : <p class="muted thinking">{t("wiser.thinking")}</p>}</div>}
       </div>
       <form class="askbox" onSubmit={e => { e.preventDefault(); send(); }}>
-        <textarea rows={2} value={q} placeholder={t("wiser.chatPlaceholder")} aria-label={t("wiser.chatLabel")} onInput={e => setQ((e.target as HTMLTextAreaElement).value)}
+        <div class="askfield">
+        <textarea rows={1} value={q} placeholder={t("wiser.chatPlaceholder")} aria-label={t("wiser.chatLabel")} onInput={e => setQ((e.target as HTMLTextAreaElement).value)}
           onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } }} />
         <div class="row">
-          <button type="button" class={`chip small ico-inline ${mic !== "idle" ? "on" : ""}`} disabled={mic === "transcribing" || live !== null} aria-label={t("chat.dictate")} onClick={() => void toggleMic()}>
-            {mic === "listening"
-              ? <svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true"><rect x="3.5" y="3.5" width="9" height="9" rx="1.5" fill="currentColor" /></svg>
-              : mic === "transcribing" ? null : <svg width="14" height="14" viewBox="0 0 18 18" aria-hidden="true"><rect x="6.5" y="2.2" width="5" height="8.5" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.5" /><path d="M4.2 8.8a4.8 4.8 0 0 0 9.6 0M9 13.6v2.2M6.8 15.8h4.4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" /></svg>}
-            <span>{mic === "listening" ? t("voice.stop") : mic === "transcribing" ? "…" : t("chat.dictate")}</span>
+          <button type="button" class={`icon ${mic !== "idle" ? "on" : ""}`} disabled={mic === "transcribing" || live !== null} aria-label={mic === "listening" ? t("voice.stop") : t("chat.dictate")} onClick={() => void toggleMic()}>
+            {mic === "transcribing" ? "…" : <Icon d={mic === "listening" ? ICON.stop : ICON.mic} size={20} />}
           </button>
           <span class="grow" />
           {turns.length > 0 && live === null && <button type="button" class="link" onClick={async () => { setTurns([]); await saveThread(lesson.id, []); }}>{t("wiser.clearChat")}</button>}
-          {live !== null ? <button type="button" class="btn ghost" onClick={() => stop.current?.abort()}>{t("chat.stop")}</button> : <button class="btn" disabled={!q.trim()}>{t("wiser.ask")}</button>}
+          {live !== null ? <button type="button" class="btn ghost" onClick={() => stop.current?.abort()}>{t("chat.stop")}</button> : <button class="btn send" aria-label={t("wiser.ask")} disabled={!q.trim()}><Icon d={ICON.send} size={20} w={2.2} /></button>}
+        </div>
         </div>
       </form>
     </div>

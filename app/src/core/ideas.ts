@@ -9,7 +9,7 @@ import { analyzeSource } from "./subjects";
 
 
 export interface BookStat { n: number; tags: string[] } // marks in the book; tags by how often they are used, most first
-export interface IdeaBook { id: string; title: string; author: string; words: number; marks: number; tags: string[]; topic: string; key: string; kind: ContentKind; sourceUrl?: string; subjects?: string[] }
+export interface IdeaBook { id: string; title: string; author: string; words: number; marks: number; tags: string[]; topic: string; key: string; kind: ContentKind; sourceUrl?: string; subjects?: string[]; language?: string }
 export const NO_TOPIC = "No topic yet";
 const TAGS_KEPT = 12;
 
@@ -70,6 +70,7 @@ export function ideaBooks(lib: LibraryBook[], stats: Record<string, BookStat>): 
       key: fold(`${b.title} ${b.author} ${analysis.subjects.join(" ")} ${allTags.join(" ")} ${kind}`),
       kind,
       ...(b.sourceUrl ? { sourceUrl: b.sourceUrl } : {}),
+      ...(b.language ? { language: b.language } : {}),
       ...(analysis.subjects.length ? { subjects: analysis.subjects } : {}),
     };
   });

@@ -4,6 +4,19 @@
 // it refuses to store a Blob in IndexedDB ("Error preparing Blob/File data"), which a real Safari window does not.
 import { chromium as cr, firefox, webkit, devices } from "playwright";
 import { mkdtempSync, rmSync } from "node:fs"; import { execSync } from "node:child_process"; import { tmpdir } from "node:os"; import { join } from "node:path";
+// a row of the open sheet, by its name; the sheet is gone when this returns
+export async function row(p, name) {
+  await p.locator(".sheetwrap:not([inert]) .sh-row", { hasText: name }).first().click();
+  await p.locator(".sheetwrap").waitFor({ state: "detached" });
+}
+// a tool of the open book: in the reader's bar, or by its name behind the bar's last button ("More") on a phone
+export async function tool(p, name) {
+  const b = p.locator(".rbar").getByRole("button", { name, exact: true });
+  if (await b.isVisible().catch(() => false)) return b.click();
+  await p.locator(".rbar > button").last().click(); await row(p, name);
+}
+// a row of the player's own sheet ("Sound options")
+export async function option(p, name) { await p.locator("button.pl-more").click(); await row(p, name); }
 const ipad = devices["iPad (gen 7)"];
 // VIC_ENGINE=firefox runs them in Playwright's Firefox (Gecko), the engine of the Linux browser most readers use.
 // Headless Firefox has no WebGL (the Ideas graph); VIC_HEADED=1 under xvfb-run gives it Mesa's software WebGL.
@@ -11,12 +24,13 @@ const ff = { launch: (o = {}) => firefox.launch({ ...o, ...(process.env.VIC_HEAD
 // WebKit reports a load it cancelled itself (a worker script or blob URL still loading when the page navigates or the
 // URL is let go) as a page error "Cannot load <url> due to access control checks". Nothing fails for the reader, and
 // Chromium and Firefox stay silent, so page error listeners in WebKit runs skip exactly that message; a real access
-// failure still shows in the Chromium and Firefox runs.
-const CANCELLED = /^(Error: )?Cannot load .+ due to access control checks\.$/;
+// failure still shows in the Chromium and Firefox runs. The same goes for a part of the app still loading when the page
+// is left: WebKit says "Importing a module script failed", and a part that is really missing fails in Chromium too.
+const CANCELLED = /^(Error: )?Cannot load .+ due to access control checks\.$|^(TypeError: )?Importing a module script failed\.$/;
 function quiet(pg) {
   if (pg.quieted) return pg; pg.quieted = true;
   const on = pg.on.bind(pg);
-  pg.on = (ev, fn) => on(ev, ev === "pageerror" ? e => { if (!CANCELLED.test(String(e?.message ?? e))) fn(e); } : fn);
+  pg.on = (ev, fn) => on(ev, ev === "pageerror" ? e => { if (![e?.message, String(e).replace(/^(Cannot load https?): \/+/, "$1://")].some(m => CANCELLED.test(String(m)))) fn(e); } : fn);
   return pg;
 }
 // On a Mac whose screen is locked, Playwright's WebKit hit-tests every click to <html> ("<html> intercepts pointer

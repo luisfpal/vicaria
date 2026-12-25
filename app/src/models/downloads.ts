@@ -28,6 +28,7 @@ export class Downloads {
   constructor(private store: Store, private fetch: Fetch, private emit: (p: Progress) => void, private flushAt = FLUSH,
     private lock: <T>(id: string, f: () => Promise<T>) => Promise<T> = (_id, f) => f()) {}
 
+  private removed = new WeakSet<AbortSignal>(); private writing: Promise<void> = Promise.resolve();
   get(id: string): Progress | undefined { return this.state.get(id); }
   private set(p: Progress) { this.state.set(p.id, p); this.emit(p); }
 
@@ -42,7 +43,7 @@ export class Downloads {
   }
 
   start(m: Model): void {
-    if (this.running?.id === m.id || this.queue.some(q => q.id === m.id)) return;
+    if (this.running?.id === m.id && !this.running.ctl.signal.aborted || this.queue.some(q => q.id === m.id)) return;
     this.queue.push(m);
     const p = this.state.get(m.id);
     this.set({ id: m.id, status: "queued", got: p?.got ?? 0, total: m.files.reduce((s, f) => s + f.size, 0) });
@@ -55,7 +56,10 @@ export class Downloads {
   }
   pauseAll(): void { for (const q of [...this.queue]) this.pause(q.id); if (this.running) this.pause(this.running.id); }
   async remove(m: Model): Promise<void> {
+    const run = this.running?.id === m.id ? this.running.ctl.signal : null;
     this.pause(m.id);
+    if (run) this.removed.add(run); // what is still on its way is not kept
+    await this.writing;
     for (const f of m.files) { const n = nameOf(f.url); await this.store.markDone(n, false); await this.store.remove(n); }
     this.set({ id: m.id, status: "idle", got: 0, total: m.files.reduce((s, f) => s + f.size, 0) });
   }
@@ -86,7 +90,7 @@ export class Downloads {
         else if (res.status === 416) { await this.store.truncate(name, 0); throw new Error("The download arrived damaged; it starts again next time."); }
         else if (res.status !== 200 && res.status !== 206) throw new Error(`The download failed (${res.status}).`);
         const reader = res.body!.getReader(); let buf: Uint8Array[] = [], held = 0;
-        const flush = async () => { if (!held) return; const b = join(buf, held); await this.store.write(name, at, b); at += held; buf = []; held = 0; };
+        const flush = async () => { if (!held || this.removed.has(signal)) return; const b = join(buf, held); this.writing = this.store.write(name, at, b); await this.writing; at += held; buf = []; held = 0; };
         this.set({ id: m.id, status: "downloading", got: before + at, total });
         try {
           for (;;) {

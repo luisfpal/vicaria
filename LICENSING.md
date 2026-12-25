@@ -28,5 +28,6 @@ Vicaria uses libraries made by others, each under its own license (MIT, Apache 2
 The models it downloads on first use come with their own terms: the Studio voice (Supertonic 3) under OpenRAIL-M,
 Whisper under Apache 2.0, EmbeddingGemma under the Gemma Terms of Use, and the transcript model, NVIDIA's
 [Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3), under CC BY 4.0 (used as converted to
-ONNX by Ilya Stupakov and smcleod). The app carries the audio resamplers of onnx-asr (MIT, Ilya Stupakov). Those licenses cover those parts. The
-name and logo are covered by [TRADEMARK.md](TRADEMARK.md).
+ONNX by Ilya Stupakov and smcleod). The app carries the audio resamplers of onnx-asr (MIT, Ilya Stupakov), the STIX Two Math
+font for formulas (SIL Open Font License), and the fonts, character maps and picture decoders that come with PDF.js (Foxit, Adobe, OpenJPEG, PDFium), with their license files
+beside them. Those licenses cover those parts. The name and logo are covered by [TRADEMARK.md](TRADEMARK.md).

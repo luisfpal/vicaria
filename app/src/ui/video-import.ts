@@ -53,3 +53,24 @@ export async function retryTranscript(url: string, oldId: string): Promise<void>
     toast(articleProblem(e), { ms: 8000 });
   }
 }
+
+// Older versions could save a video's words translated: the first captions YouTube listed, or a dubbed track. When an
+// item's words are not in the language of its title (or of the reader, when the title does not tell), they are asked for
+// once more, and only words in another language than the saved ones take their place. Marks are never moved unasked.
+export async function healLanguage(b: { id: string; title: string; language?: string; sourceUrl?: string }): Promise<void> {
+  const key = `vic:spoken:${b.id}`, two = (s = "") => s.split(/[-_]/)[0].toLowerCase(), saved = two(b.language);
+  if (!b.sourceUrl || !saved || !navigator.onLine || localStorage.getItem(key)) return;
+  const { detectVideoLang } = await import("../core/article");
+  if ((detectVideoLang(b.title) || lang) === saved) return;
+  const r = await fetchVideoEpub(b.sourceUrl).catch(() => null); if (!r) return; // no network: asked again next time
+  localStorage.setItem(key, "1");
+  if (r.watchOnly || !r.lang || two(r.lang) === saved) return;
+  const swap = async () => {
+    const fresh = await books.call("importFile", [new Uint8Array(r.bytes).buffer as ArrayBuffer, r.filename]);
+    localStorage.setItem(`vic:spoken:${fresh.id}`, "1"); setLibrary(await listBooks()); void persist();
+    if (location.pathname.includes(b.id)) go(`/book/${fresh.id}`, true);
+  };
+  const [{ bookOps }, { foldMarks }] = await Promise.all([import("../core/ops"), import("../core/marks")]);
+  if (!foldMarks(await bookOps(b.id), b.id).length) return swap();
+  toast(t("video.otherLanguage"), { ms: 12000, action: { label: t("importer.replace"), run: () => void swap() } });
+}

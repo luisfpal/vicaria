@@ -5,10 +5,10 @@ import "../core/i18n-more";
 import { useState } from "preact/hooks";
 import { BASE, go, toast } from "./state";
 import { importFiles } from "./importer";
-import { START_HERE, readingTime, type StartPick } from "./start-here-list";
+import { START_HERE, type StartPick } from "./start-here-list";
 import { lang, t } from "../core/i18n";
 
-export function StartHere(p: { onAddOwn: () => void }) {
+export function StartHere(p: { onAddOwn: (e: Event) => void }) {
   const [busy, setBusy] = useState("");
   const picks = START_HERE[lang] ?? START_HERE.en;
   async function open(s: StartPick) {
@@ -29,7 +29,7 @@ export function StartHere(p: { onAddOwn: () => void }) {
         {picks.map(s => (
           <button key={s.title} type="button" class="startcard" disabled={!!busy} aria-busy={busy === (s.file ?? s.url)} onClick={() => void open(s)}>
             <b>{s.title}</b>
-            <span class="small">{s.author} · {(({ key, n }) => t(key, { n }))(readingTime(s.minutes))}</span>
+            <span class="small">{s.author}</span>
             <span class="small muted">{s.line}</span>
           </button>
         ))}

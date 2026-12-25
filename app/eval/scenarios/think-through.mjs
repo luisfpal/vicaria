@@ -15,7 +15,7 @@ export default async ({ page, ctx, base, note, shot }) => {
     await page.locator("button.icon.ask").click(); await page.waitForTimeout(800);
     await page.getByRole("button", { name: "Clear" }).click().catch(() => {});
   };
-  const way = name => page.getByRole("radio", { name }).click();
+  const way = async name => { const r = page.getByRole("radio", { name }); if (!await r.isVisible().catch(() => false)) await page.locator(".panel").getByRole("button", { name: "Options" }).click(); await r.click(); };
   const reply = async () => {
     for (let i = 0; i < 600; i++) { await page.waitForTimeout(150); if (i > 8 && !(await page.evaluate(() => [...document.querySelectorAll("button")].some(b => b.textContent.trim() === "Stop")))) break; }
     return page.evaluate(() => { const t = [...document.querySelectorAll(".panel .turn.ai")].pop(); return { text: t?.innerText || "", cites: t?.querySelectorAll("button.cite").length || 0 }; });

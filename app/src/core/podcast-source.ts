@@ -1,9 +1,10 @@
-// A podcast episode from a link: Spotify and Apple Podcasts pages only name the episode; the show's public RSS feed
+// A podcast episode from a link: Spotify and Apple Podcasts only name the episode; the show's public RSS feed
 // (found through Apple's free directory) carries what every podcast app plays: the publisher's audio file, the notes
 // and, for some shows, a transcript. Spotify's own player plays a 60 s preview without a login, so the audio always
 // comes from the feed.
 import { parseDocument, DomUtils } from "htmlparser2";
 import type { Element } from "domhandler";
+import { fileKey } from "./source-key";
 
 export interface EpisodeHint {
   title: string;
@@ -48,10 +49,11 @@ export function parseDuration(raw: string | undefined): number | undefined {
   return p.reduce((a, n) => a * 60 + n, 0);
 }
 
-export const spotifyEpisodeId = (url: string) => {
+// "episode/<id>" or "show/<id>"
+export const spotifyPath = (url: string) => {
   try {
     const u = new URL(url);
-    return /(^|\.)spotify\.com$/i.test(u.hostname) ? u.pathname.match(/\/episode\/([A-Za-z0-9]+)/)?.[1] ?? null : null;
+    return /(^|\.)spotify\.com$/i.test(u.hostname) ? u.pathname.match(/\/((?:episode|show)\/[A-Za-z0-9]+)/)?.[1] ?? null : null;
   } catch { return null; }
 };
 
@@ -69,40 +71,48 @@ export function appleIds(url: string): { showId: string; episodeId?: string } | 
 // Spotify's share sheet gives a short link (spotify.link/6tpneu0iVIb) that leads to the episode's page
 const isSpotifyShort = (url: string) => { try { return /^spotify\.(app\.)?link$/i.test(new URL(url).hostname); } catch { return false; } };
 
-// a link the podcast route takes: a Spotify or Apple Podcasts episode
-export const isPodcastEpisodeUrl = (url: string) => !!spotifyEpisodeId(url) || !!appleIds(url)?.episodeId || isSpotifyShort(url);
+// a link the podcast route takes: an episode of Spotify or Apple Podcasts, or a show, which means its newest episode
+export const isPodcastUrl = (url: string) => !!spotifyPath(url) || !!appleIds(url) || isSpotifyShort(url);
 
-// Spotify's public episode page: the title, the show (in "Show · Episode" or "Listen to this episode from Show on
-// Spotify."), the length, the date, and the notes squeezed into one line.
-export function spotifyHint(html: string): EpisodeHint | null {
-  const doc = parseDocument(html, { decodeEntities: true });
-  const metas = DomUtils.findAll(n => isEl(n) && n.name === "meta", doc.children) as Element[];
-  const meta = (k: string) => metas.find(m => m.attribs.property === k || m.attribs.name === k)?.attribs.content?.trim() || "";
-  const title = meta("og:title").replace(/\s*\|\s*Podcast on Spotify$/i, "");
-  const desc = meta("description");
-  const fromDesc = desc.match(/^Listen to this episode from (.+?) on Spotify\.\s*/i);
-  const show = (meta("og:description").match(/^(.+?)\s*·\s*Episode$/)?.[1] || fromDesc?.[1] || "").trim();
-  if (!title || !show) return null;
-  const date = Date.parse(meta("music:release_date"));
+interface SpotifyEntity {
+  type?: string; id?: string; title?: string; subtitle?: string; duration?: number; releaseDate?: { isoString?: string };
+  visualIdentity?: { image?: { url: string; maxWidth?: number }[] };
+}
+
+// Spotify's small player page, the one other sites embed, names the episode, its show, length, date and cover; a show's
+// names its newest episode. A browser may read it too, through the page reader (web-fetch.ts).
+export function spotifyHint(html: string): (EpisodeHint & { id: string }) | null {
+  let e: SpotifyEntity;
+  try { e = JSON.parse(html.match(/<script id="__NEXT_DATA__"[^>]*>([\s\S]*?)<\/script>/)![1]).props.pageProps.state.data.entity; } catch { return null; }
+  if (e?.type !== "episode" || !e.id || !e.title || !e.subtitle) return null;
+  const date = Date.parse(e.releaseDate?.isoString || "");
+  const image = [...(e.visualIdentity?.image ?? [])].sort((a, b) => (b.maxWidth ?? 0) - (a.maxWidth ?? 0))[0]?.url;
   return {
-    title, show,
-    durationSec: parseDuration(meta("music:duration")),
+    id: e.id, title: e.title.trim(), show: e.subtitle.trim(),
+    ...(e.duration ? { durationSec: Math.round(e.duration / 1000) } : {}),
     ...(Number.isFinite(date) ? { date } : {}),
-    notes: fromDesc ? desc.slice(fromDesc[0].length) : desc,
-    image: meta("og:image") || undefined,
+    ...(image ? { image } : {}),
   };
 }
 
 interface AppleResult {
   wrapperType?: string; kind?: string; collectionId?: number; collectionName?: string; feedUrl?: string;
   trackId?: number; trackName?: string; episodeUrl?: string; trackTimeMillis?: number; releaseDate?: string;
-  description?: string; artworkUrl600?: string;
+  description?: string; artworkUrl600?: string; trackViewUrl?: string;
+}
+
+const results = (json: string): AppleResult[] => { try { return (JSON.parse(json) as { results?: AppleResult[] }).results ?? []; } catch { return []; } };
+
+// a show's newest episode in Apple's directory: its own address, so the same show shared next week brings the next one
+export function newestEpisode(json: string): { episodeId: string; url: string } | null {
+  const at = (r: AppleResult) => Date.parse(r.releaseDate || "") || 0;
+  const ep = results(json).filter(r => r.wrapperType === "podcastEpisode" && r.trackId).sort((a, b) => at(b) - at(a))[0];
+  return ep ? { episodeId: String(ep.trackId), url: (ep.trackViewUrl || `https://podcasts.apple.com/podcast/id${ep.collectionId}?i=${ep.trackId}`).replace(/&uo=\d+/, "") } : null;
 }
 
 // Apple's directory (itunes.apple.com/lookup?id=<show>&entity=podcastEpisode): the show's feed and its latest episodes
 export function appleHint(json: string, ids: { showId: string; episodeId?: string }): EpisodeHint | null {
-  let rs: AppleResult[] = [];
-  try { rs = (JSON.parse(json) as { results?: AppleResult[] }).results ?? []; } catch { return null; }
+  const rs = results(json);
   const show = rs.find(r => r.kind === "podcast" || (r.wrapperType === "track" && r.feedUrl));
   const ep = rs.find(r => r.wrapperType === "podcastEpisode" && String(r.trackId) === ids.episodeId);
   if (!show && !ep) return null;
@@ -123,12 +133,23 @@ export function appleHint(json: string, ids: { showId: string; episodeId?: strin
 
 // Apple's directory search: the feeds of the shows with this name, the exact name first
 export function feedsFromSearch(json: string, show: string): string[] {
-  let rs: AppleResult[] = [];
-  try { rs = (JSON.parse(json) as { results?: AppleResult[] }).results ?? []; } catch { return []; }
   const want = norm(show);
-  return rs.filter(r => r.feedUrl && /^https?:\/\//i.test(r.feedUrl))
+  return results(json).filter(r => r.feedUrl && /^https?:\/\//i.test(r.feedUrl))
     .sort((a, b) => Number(norm(b.collectionName || "") === want) - Number(norm(a.collectionName || "") === want))
     .map(r => r.feedUrl!.replace(/^http:/i, "https:"));
+}
+
+// Apple's episode search: the episodes of this show alone, with the file the directory lists for each
+export function episodesFromSearch(json: string, show: string): FeedItem[] {
+  return results(json).filter(r => r.wrapperType === "podcastEpisode" && /^https:\/\//i.test(r.episodeUrl || "") && norm(r.collectionName || "") === norm(show)).map(r => {
+    const date = Date.parse(r.releaseDate || "");
+    return {
+      title: r.trackName?.trim() || "", audioUrl: r.episodeUrl!, notesHtml: escH(r.description || ""), transcripts: [],
+      ...(r.trackTimeMillis ? { durationSec: Math.round(r.trackTimeMillis / 1000) } : {}),
+      ...(Number.isFinite(date) ? { date } : {}),
+      ...(r.artworkUrl600 ? { image: r.artworkUrl600 } : {}),
+    };
+  });
 }
 
 const inner = (item: string, tag: string) => {
@@ -172,7 +193,7 @@ const norm = (s: string) => s.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").
 // (Megaphone shows add ads, so a length within 3% or 90 s still counts).
 export function matchEpisode(hint: EpisodeHint, items: FeedItem[]): FeedItem | null {
   if (hint.audioUrl) {
-    const byUrl = items.find(i => i.audioUrl.split("?")[0] === hint.audioUrl!.replace(/^http:/i, "https:").split("?")[0]);
+    const byUrl = items.find(i => fileKey(i.audioUrl) === fileKey(hint.audioUrl));
     if (byUrl) return byUrl;
   }
   const want = norm(hint.title), wantWords = new Set(want.split(" ").filter(w => w.length > 1));
@@ -288,13 +309,17 @@ const PLUG = /\b(my|our) (new|upcoming|latest) (book|course|tour|merch|app|commu
 export function notesSummary(notesHtml: string): string[] {
   const text = DomUtils.textContent(parseDocument(notesHtml.replace(/<\/(p|div|li|h\d)>|<br\s*\/?>/gi, "\n\n"), { decodeEntities: true }));
   const out: string[] = [];
+  let label = ""; // "Some favorite quotes:" is said only when the next line is kept: its list may be the outline or ads
   for (const para of text.split(/\n{2,}/).map(p => p.replace(/\s+/g, " ").trim()).filter(Boolean)) {
     if (/^(-{2,}|sponsors?\b|thank you to our sponsors|support (the|this) (show|podcast)|links?\b|episode links|outline|timestamps|chapters|transcript\b|contact|follow|social|podcast links|subscribe|advertising inquiries|learn more about your ad choices|see omnystudio|hosted by|this episode is brought to you)/i.test(para)) break;
     if (/^\(?\d{1,2}:\d{2}/.test(para) || /^https?:\/\//i.test(para)) break;
     // a line with a link, a sponsor or a pointer elsewhere is housekeeping ("Check out our sponsors: https://...")
-    if (/https?:\/\/|\bsponsor|\bsee below\b|\bpromo code\b|\bdiscount\b|\bpatreon\b|\bnewsletter\b/i.test(para)) continue;
+    const announced = label; label = "";
+    if (/https?:\/\/|\bsponsor|^made possible by\b|\bsee below\b|\bpromo code\b|\bdiscount\b|\bpatreon\b|\bnewsletter\b/i.test(para)) continue;
     // and so is a plug: the host's own book, course or tour, and the line that held its link ("Grab it here!")
     if (PLUG.test(para) || (/\b(here|below)\s*[!:.]?$/i.test(para) && para.split(" ").length <= 6)) continue;
+    if (/:$/.test(para)) { label = para; continue; }
+    if (announced) out.push(announced);
     out.push(para);
     if (out.join(" ").length > 900 || out.length >= 4) break;
   }
@@ -309,22 +334,55 @@ export function notesLines(notesHtml: string): string {
 
 export type FetchText = (url: string) => Promise<string>;
 
-// From any episode link to the episode: the page or directory names it, Apple's search finds the show's feed (each
+// From any episode or show link to the episode: the page or directory names it, Apple's search finds the show's feed (each
 // candidate feed must contain the episode, so ten shows called "Relentless" cannot be confused), the feed gives the file.
+// An episode's own page ("lexfridman.com/jensen-huang"): it plays the show's file and links to the show in Apple's
+// directory, or to its feed. The feed must hold that very file; anything else (an essay with a "listen to this" button)
+// stays an article.
+export async function pageEpisode(html: string, url: string, io: { text: FetchText; feed: FetchText }): Promise<Episode | null> {
+  if (!/<audio\b|property=["']og:audio/i.test(html)) return null;
+  const all = DomUtils.findAll(isEl, parseDocument(html, { decodeEntities: true }).children) as Element[];
+  const sound = (u?: string) => { try { const x = new URL(u || "", url); return /\.(mp3|m4a|aac|ogg|opus)$/i.test(x.pathname) ? x.href : ""; } catch { return ""; } };
+  const audioUrl = all.map(e => sound(e.name === "audio" || (e.name === "source" && (e.parent as Element | null)?.name === "audio") ? e.attribs.src
+    : e.name === "meta" && /^og:audio/.test(e.attribs.property || "") ? e.attribs.content : "")).find(Boolean);
+  if (!audioUrl) return null;
+  const hrefs = all.filter(e => (e.name === "a" || e.name === "link") && e.attribs.href);
+  const show = hrefs.map(e => appleIds(e.attribs.href)?.showId).find(Boolean);
+  const listed = show ? appleHint(await io.text(`https://itunes.apple.com/lookup?id=${show}`).catch(() => ""), { showId: show }) : null;
+  const own = hrefs.filter(e => /rss|atom/i.test(e.attribs.type || "") || /\b(feed|rss)\b/i.test(e.attribs.href)).map(e => { try { return new URL(e.attribs.href, url).href.replace(/^http:/i, "https:"); } catch { return ""; } });
+  const feeds = [...new Set([listed?.feedUrl, ...own.sort((a, b) => Number(/podcast/i.test(b)) - Number(/podcast/i.test(a)))].filter(Boolean) as string[])].slice(0, 3);
+  for (const feedUrl of feeds) {
+    const xml = await io.feed(feedUrl).catch(() => ""), item = xml ? feedItems(xml).find(i => fileKey(i.audioUrl) === fileKey(audioUrl)) : undefined;
+    if (item) return { ...item, show: listed?.show || feedTitle(xml), sourceUrl: url, feedUrl, image: item.image || listed?.image };
+  }
+  return null;
+}
+
 export async function resolveEpisode(url: string, io: { text: FetchText; feed?: FetchText }): Promise<Episode | null> {
   const feedText = io.feed ?? io.text;
   let hint: EpisodeHint | null = null;
   if (isSpotifyShort(url)) {
-    // the page it leads to names itself; the episode is saved under that address, not the short one
-    const id = (await io.text(url)).match(/open\.spotify\.com\/episode\/([A-Za-z0-9]{22})/)?.[1];
+    // the page a short link leads to names itself
+    const id = (await io.text(url)).match(/(?:open\.spotify\.com|href=")\/episode\/([A-Za-z0-9]{22})/)?.[1];
     if (!id) return null;
     url = `https://open.spotify.com/episode/${id}`;
   }
-  const spId = spotifyEpisodeId(url);
-  const apple = appleIds(url);
-  if (spId) hint = spotifyHint(await io.text(`https://open.spotify.com/episode/${spId}`));
+  const sp = spotifyPath(url);
+  let apple = appleIds(url);
+  if (sp) {
+    const e = spotifyHint(await io.text(`https://open.spotify.com/embed/${sp}`));
+    if (e && sp.startsWith("show/")) url = `https://open.spotify.com/episode/${e.id}`; // saved under the episode's own address
+    hint = e;
+  }
   else if (apple) {
-    hint = appleHint(await io.text(`https://itunes.apple.com/lookup?id=${apple.showId}&entity=podcastEpisode&limit=300`), apple);
+    const listed = await io.text(`https://itunes.apple.com/lookup?id=${apple.showId}&entity=podcastEpisode&limit=300`);
+    if (!apple.episodeId) {
+      const newest = newestEpisode(listed);
+      if (!newest) return null;
+      apple = { showId: apple.showId, episodeId: newest.episodeId };
+      url = newest.url;
+    }
+    hint = appleHint(listed, apple);
     if (hint && !hint.title && apple.episodeId) {
       // older than the directory's latest 300: the episode page still names it
       const page = parseDocument(await io.text(url).catch(() => ""), { decodeEntities: true });
@@ -341,7 +399,12 @@ export async function resolveEpisode(url: string, io: { text: FetchText; feed?: 
     const item = xml ? matchEpisode(hint, feedItems(xml)) : null;
     if (item) return { ...item, show: hint.show || feedTitle(xml), sourceUrl: url, feedUrl, image: item.image || hint.image };
   }
-  // the directory knew the file even though the feed could not be read
+  // a browser may not read one feed in eight: the directory lists the file too
+  if (!hint.audioUrl && hint.show) {
+    const listed = await io.text(`https://itunes.apple.com/search?media=podcast&entity=podcastEpisode&limit=25&term=${encodeURIComponent(hint.title)}`).catch(() => "");
+    const item = matchEpisode(hint, episodesFromSearch(listed, hint.show));
+    if (item) return { ...item, show: hint.show, sourceUrl: url };
+  }
   if (hint.audioUrl) return { title: hint.title, audioUrl: hint.audioUrl, durationSec: hint.durationSec, date: hint.date, notesHtml: escH(hint.notes || ""), transcripts: [], show: hint.show, sourceUrl: url, image: hint.image };
   return null;
 }

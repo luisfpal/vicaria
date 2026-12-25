@@ -1,5 +1,6 @@
 // Writes latest.json for the desktop updater (read by the shell from GitHub Releases) out of a folder holding the
-// signed update files: Vicaria_<version>_<arch>.app.tar.gz and Vicaria_<version>_<arch>.AppImage, each with a .sig.
+// signed update files (the Mac .app.tar.gz, the Linux .deb and .rpm, the Windows setup), each with a .sig.
+// Each kind of Linux package finds its own file.
 // usage: node scripts/latest-json.mjs <version> <folder> <download base url> [notes] > latest.json
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -8,8 +9,8 @@ import { pathToFileURL } from "node:url";
 const PLATFORM = [
   [/^Vicaria_.+_aarch64\.app\.tar\.gz$/, "darwin-aarch64"],
   [/^Vicaria_.+_(x64|x86_64)\.app\.tar\.gz$/, "darwin-x86_64"],
-  [/^Vicaria_.+_(amd64|x86_64)\.AppImage$/, "linux-x86_64"],
-  [/^Vicaria_.+_aarch64\.AppImage$/, "linux-aarch64"],
+  [/^Vicaria_.+_(amd64|x86_64)\.deb$/, "linux-x86_64-deb"],
+  [/^Vicaria_.+_(amd64|x86_64)\.rpm$/, "linux-x86_64-rpm"],
   [/^Vicaria_.+_(x64|x86_64)-setup\.exe$/, "windows-x86_64"],
 ];
 

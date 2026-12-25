@@ -5,7 +5,6 @@ import android.app.Dialog
 import android.content.Intent
 import android.graphics.Color
 import android.net.Uri
-import android.os.Build
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -17,6 +16,8 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import android.widget.TextView
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 
@@ -24,18 +25,17 @@ import androidx.webkit.WebViewFeature
 // Vicaria, trimmed to the player: no YouTube app, no browser, no feed. It keeps playing with the screen off (the
 // foreground media service holds the process, the page never learns it is hidden), closes itself when the video
 // ends, and hands the reached second back to the reader so the transcript and the inline player pick up there.
+// The reader's page shows it in the media card, whose buttons come back as `command`.
 class WatchOverlay(
   private val activity: MainActivity,
   private val videoId: String,
   private val startSec: Int,
-  private val title: String,
-  private val onDone: (sec: Int, ended: Boolean) -> Unit,
-  private val onTime: (sec: Int) -> Unit,
+  private val tell: (js: String) -> Unit, // the reader's page: every second played, a pause, a new speed, the end
 ) {
   private var dialog: Dialog? = null
   private var web: WebView? = null
-  @Volatile private var lastSec: Int = startSec
-  @Volatile private var finished = false
+  private var lastSec: Int = startSec
+  private var finished = false
   private var offlineView: TextView? = null
   private var failed = false
   private val retry = android.os.Handler(android.os.Looper.getMainLooper())
@@ -62,7 +62,7 @@ class WatchOverlay(
           '#player-container-id video,.player-container video{object-fit:contain!important}';
         function addCss(){ if (document.getElementById('vic-watch-css') || !document.documentElement) return; var s = document.createElement('style'); s.id = 'vic-watch-css'; s.textContent = css; document.documentElement.appendChild(s); }
         addCss(); document.addEventListener('DOMContentLoaded', addCss);
-        var bound = null, userPaused = false, last = -1, done = false, touched = 0, userMuted = false;
+        var bound = null, userPaused = false, last = '', done = false, sec = 0, touched = 0, userMuted = false;
         // YouTube starts muted when it thinks nothing allowed sound (the "tap to unmute" box): the reader asked for this
         // video, so it plays with sound unless they mute it themselves
         document.addEventListener('touchstart', function(){ touched = Date.now(); }, true);
@@ -79,7 +79,7 @@ class WatchOverlay(
           var api = pl && typeof pl.getPlayerState === 'function' ? pl : null;
           var now = new URLSearchParams(location.search).get('v');
           try { if (api && api.getVideoData) now = api.getVideoData().video_id || now; } catch (e) {}
-          if (want && now && now !== want) { finish(last); return; }
+          if (want && now && now !== want) { finish(sec); return; }
           try { if (api && api.getPlayerState() === 0) { finish(api.getCurrentTime()); return; } } catch (e) {}
           var v = document.querySelector('video'); if (!v) return;
           var ad = !!pl && /ad-showing|ad-interrupting/.test(pl.className);
@@ -96,16 +96,16 @@ class WatchOverlay(
             v.addEventListener('volumechange', function(){ if (Date.now() - touched < 1500) userMuted = v.muted; });
           }
           if (v.paused && !v.ended && !userPaused && v.readyState >= 2) { var p = v.play(); if (p && p.catch) p.catch(function(){}); }
-          var t = Math.floor(v.currentTime || 0);
-          if (t !== last) { last = t; try { VicariaWatch.time(t, !v.paused); } catch (e) {} }
+          sec = Math.floor(v.currentTime || 0);
+          var said = [sec, v.paused, v.playbackRate].join();
+          if (said !== last) { last = said; try { VicariaWatch.time(sec, !v.paused, Math.round(v.duration), v.playbackRate); } catch (e) {} }
         }, 500);
         window.__vicWatchCmd = function(c){
           var v = document.querySelector('video'); if (!v) return;
           if (c === 'pause') { userPaused = true; v.pause(); }
           else if (c === 'play') { userPaused = false; v.play(); }
-          else if (c === 'toggle') { if (v.paused) { userPaused = false; v.play(); } else { userPaused = true; v.pause(); } }
-          else if (c === 'back' || c === 'prev') v.currentTime = Math.max(0, v.currentTime - 10);
-          else if (c === 'fwd' || c === 'forward' || c === 'next') v.currentTime = v.currentTime + 15;
+          else if (c.indexOf('seek:') === 0) v.currentTime = c.slice(5) / 1000;
+          else if (c.indexOf('rate:') === 0) v.playbackRate = +c.slice(5);
         };
       })();
     """
@@ -113,43 +113,32 @@ class WatchOverlay(
 
   inner class Bridge {
     @JavascriptInterface
-    fun time(sec: Int, playing: Boolean) {
-      if (sec < 0 || finished) return
-      val changedPlaying = playing != MediaPlaybackService.isPlaying
-      lastSec = sec
-      onTime(sec)
-      if (changedPlaying) activity.runOnUiThread { notifyMedia(playing) }
+    fun time(sec: Int, playing: Boolean, len: Int, rate: Double) = activity.runOnUiThread {
+      if (sec >= 0 && !finished) {
+        lastSec = sec
+        // the screen stays on for a picture that moves
+        if (playing) dialog?.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) else dialog?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        tell("window.__vicWatchTime && window.__vicWatchTime($sec, $playing, $len, $rate)")
+      }
     }
 
     @JavascriptInterface
-    fun ended(sec: Int) {
+    fun ended(sec: Int) = activity.runOnUiThread {
       if (sec >= 0) lastSec = sec
-      activity.runOnUiThread { close(true) }
+      close(true)
     }
   }
 
-  private fun notifyMedia(playing: Boolean) {
-    val i = Intent(activity, MediaPlaybackService::class.java).apply {
-      action = MediaPlaybackService.ACTION_UPDATE
-      putExtra(MediaPlaybackService.EXTRA_TITLE, title.replace(Regex("[\\r\\n\\u0000]"), " ").take(160))
-      putExtra(MediaPlaybackService.EXTRA_CHAPTER, "YouTube")
-      putExtra(MediaPlaybackService.EXTRA_PLAYING, playing)
-    }
-    try {
-      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) activity.startForegroundService(i) else activity.startService(i)
-    } catch (_: Exception) {}
-  }
-
+  // already checked against MainActivity.WATCH_COMMAND, so it is safe inside the script
   fun command(cmd: String) {
-    if (cmd == "stop") { activity.runOnUiThread { close(false) }; return }
-    val safe = cmd.filter { it.isLetter() }
-    activity.runOnUiThread { web?.evaluateJavascript("window.__vicWatchCmd && window.__vicWatchCmd('$safe')", null) }
+    if (cmd == "stop") close(false) else web?.evaluateJavascript("window.__vicWatchCmd && window.__vicWatchCmd('$cmd')", null)
   }
 
   fun keepAwake() { web?.onResume(); web?.resumeTimers() }
 
   @SuppressLint("SetJavaScriptEnabled")
   fun show() {
+    if (active?.videoId == videoId) return // tapped twice
     active?.close(false)
     active = this
     // Chromium pauses a <video> whose window is hidden (screen off, app in the background): this one never hides.
@@ -218,8 +207,14 @@ class WatchOverlay(
     }
     val size = (48 * density).toInt()
     root.addView(closeBtn, FrameLayout.LayoutParams(size, size, Gravity.TOP or Gravity.END).apply {
-      val m = (12 * density).toInt(); setMargins(m, m + (24 * density).toInt(), m, m)
+      val m = (12 * density).toInt(); setMargins(m, m, m, m)
     })
+    // from Android 15 on a window lies under the phone's own bars, and they cut the last line of the captions
+    ViewCompat.setOnApplyWindowInsetsListener(root) { v, all ->
+      val b = all.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+      v.setPadding(b.left, b.top, b.right, b.bottom)
+      WindowInsetsCompat.CONSUMED
+    }
 
     val d = Dialog(activity, android.R.style.Theme_Black_NoTitleBar)
     d.setContentView(root)
@@ -228,8 +223,6 @@ class WatchOverlay(
     d.setOnCancelListener { close(false) }
     dialog = d
     d.show()
-    activity.askForPlaybackControls()
-    notifyMedia(true)
     val start = if (startSec > 0) "&t=${startSec}s" else ""
     wv.loadUrl("https://m.youtube.com/watch?v=$videoId$start")
   }
@@ -250,9 +243,6 @@ class WatchOverlay(
     try { dialog?.dismiss() } catch (_: Exception) {}
     dialog = null
     try { w?.stopLoading(); w?.loadUrl("about:blank"); w?.destroy() } catch (_: Exception) {}
-    MediaPlaybackService.isPlaying = false
-    MediaPlaybackService.active = false
-    try { activity.stopService(Intent(activity, MediaPlaybackService::class.java)) } catch (_: Exception) {}
-    onDone(lastSec, ended)
+    tell("window.__vicWatchDone && window.__vicWatchDone($lastSec, $ended, '$videoId')")
   }
 }

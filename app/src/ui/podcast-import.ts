@@ -1,6 +1,6 @@
 // One way to save a podcast episode (Discover, Android Share, a pasted link) and to write its transcript afterwards.
-// The apps read the feed and the audio through their own network stack (no CORS, many redirects); the web version can
-// only try plain fetch, which most podcast hosts refuse.
+// The apps read the feed and the audio through their own network stack (no CORS, many redirects); the web version uses
+// plain fetch, which Apple's directory and most feeds answer. Spotify does not: its page comes as an article's does.
 import "../core/i18n-more";
 import { t } from "../core/i18n";
 import { isNative } from "./platform";
@@ -15,6 +15,7 @@ const invoke = async <T,>(cmd: string, args: Record<string, unknown>) => (await 
 
 export async function fetchText(u: string): Promise<string> {
   if (isNative()) return invoke<string>("native_fetch_text", { url: u });
+  if (u.startsWith("https://open.spotify.com/")) return (await import("../core/web-fetch")).webFetchText(u);
   const r = await fetch(u, { signal: AbortSignal.timeout(20000) });
   if (!r.ok) throw new Error(`HTTP ${r.status}`);
   return r.text();
@@ -33,7 +34,7 @@ export async function fetchRange(url: string, start: number, end: number): Promi
 }
 
 // a long show's feed (Founders: 6.4 MB, 400 episodes) is read from its start, where the newest episodes are
-const fetchFeed = async (url: string) => new TextDecoder().decode((await fetchRange(url, 0, 24 * 1024 * 1024 - 1)).bytes);
+export const fetchFeed = async (url: string) => new TextDecoder().decode((await fetchRange(url, 0, 24 * 1024 * 1024 - 1)).bytes);
 
 const fetchBytes = async (u: string) => {
   try {

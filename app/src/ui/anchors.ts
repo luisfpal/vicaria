@@ -1,5 +1,6 @@
 // Highlight anchors: block index + text offset, with a text quote to re-find the spot if the text moved.
 import type { Anchor } from "../core/types";
+import { wholeWords } from "../core/whole-words";
 
 function textNodes(root: Node): Text[] {
   const out: Text[] = []; const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
@@ -23,9 +24,15 @@ const blockOf = (n: Node | null): HTMLElement | null => { let e: Node | null = n
 export function anchorFromRange(r: Range, section: number): Anchor | null {
   const sb = blockOf(r.startContainer), eb = blockOf(r.endContainer);
   if (!sb || !eb) return null;
-  const offset = offsetIn(sb, r.startContainer, r.startOffset), endOffset = offsetIn(eb, r.endContainer, r.endOffset);
-  const exact = r.toString(); if (!exact.trim()) return null;
+  if (!r.toString().trim()) return null;
   const sText = sb.textContent || "", eText = eb.textContent || "";
+  let offset = offsetIn(sb, r.startContainer, r.startOffset), endOffset = offsetIn(eb, r.endContainer, r.endOffset);
+  if (sb === eb) [offset, endOffset] = wholeWords(sText, offset, endOffset);
+  else { offset = wholeWords(sText, offset, sText.length)[0]; endOffset = wholeWords(eText, 0, endOffset)[1]; }
+  const s = pointAt(sb, offset), e = pointAt(eb, endOffset), w = document.createRange();
+  if (!s || !e) return null;
+  w.setStart(s[0], s[1]); w.setEnd(e[0], e[1]);
+  const exact = w.toString(); if (!exact.trim()) return null;
   return { section, block: +sb.dataset.b!, offset, endBlock: +eb.dataset.b!, endOffset, exact: exact.slice(0, 4000), prefix: sText.slice(Math.max(0, offset - 32), offset), suffix: eText.slice(endOffset, endOffset + 32) };
 }
 

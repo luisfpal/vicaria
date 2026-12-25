@@ -6,13 +6,15 @@ import { get, put } from "../core/idb";
 import { stream, type Route } from "../ai/providers";
 import { THOUGHT_MAX_OUT, estimate, room, spent, loadSpend, saveSpend, dayOf } from "./budget";
 import { thoughtMessages, parseThought, MAX_ITEMS, MAX_TAGS } from "./prompts";
-import { tierOf, sample, spread, rng, seenAfter, highlightThought, latticeThought, bundledPick, bundledThought, type Source, type Seen, type Tier, type Say } from "./pick";
+import { tierOf, sample, spread, rng, seenAfter, highlightThought, inSentences, latticeThought, bundledPick, bundledThought, type Source, type Seen, type Tier, type Say, type Cand } from "./pick";
 import type { BundledThought, Thought } from "./data";
 
 export interface Today { thought: Thought; tier: Tier; lang: string }
 export interface TodayDeps {
   load: () => Promise<Source>; bundled: () => Promise<BundledThought[]>; say: Say; lang: string;
-  ai?: { route: Route; key: string } | null; recent?: string[]; now?: number; fetch?: typeof fetch; timeoutMs?: number;
+  ai?: { route: Route; key: string } | null; recent?: string[]; now?: number;
+  paragraph?: (c: Cand) => Promise<string | undefined>; // the page a highlight sits in, to show it in its whole sentence
+  fetch?: typeof fetch; timeoutMs?: number;
   fresh?: boolean;
 }
 const SEEN = "wiser:seen", TODAY = "wiser:today";
@@ -34,7 +36,7 @@ export async function todayThought(d: TodayDeps): Promise<Today> {
     const got = await viaModel(d, src, seen, day, now, rand).catch(() => null);
     if (got) ({ thought, used } = got); else tier = src.items.length ? "mine" : "ideas";
   }
-  if (!thought && tier === "mine") { const c = sample(src.items, seen, 1, now, rand)[0]; if (c) { thought = highlightThought(c, day, now); used = [c.id]; } else tier = "ideas"; }
+  if (!thought && tier === "mine") { const c = sample(src.items, seen, 1, now, rand)[0]; if (c) { const page = await d.paragraph?.(c).catch(() => undefined); thought = highlightThought(page ? { ...c, text: inSentences(c.text, page) } : c, day, now); used = [c.id]; } else tier = "ideas"; }
   if (!thought && tier === "ideas") { thought = latticeThought(src, day, now, rand, d.say); if (!thought) tier = "bundled"; }
   if (!thought) { const b = bundledPick(await d.bundled(), seen, seed); thought = bundledThought(b, day, now); used = [b.id]; tier = "bundled"; }
   if (d.fresh && thought.src === "ai") thought = { ...thought, id: `ai-${day}-${now.toString(36)}` };

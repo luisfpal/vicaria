@@ -2,6 +2,7 @@
 // Measures when anything on screen says work has started, when the first paragraph changes, when it ends, and
 // whether reopening the book keeps the language.
 import { aiKey, seededBook } from "../lib/senses.mjs";
+import { row } from "../../e2e/engine.mjs";
 const BOOK = process.env.BOOK || seededBook("How To Be Successful"); // an essay of about 20,000 characters
 const r = {};
 export default async ({ page, ctx, base, shot, note }) => {
@@ -11,17 +12,16 @@ export default async ({ page, ctx, base, shot, note }) => {
   // the first paragraph of real prose on screen (the author and source lines read the same in every language)
   const firstText = () => page.evaluate(() => [...document.querySelectorAll("p[data-b]")].find(p => p.getBoundingClientRect().top > 60 && p.innerText.length > 80)?.innerText.slice(0, 80));
   const before = await firstText(), bodyBefore = await page.locator("body").innerText();
-  await page.getByRole("button", { name: "Translate chapter" }).click(); await page.waitForTimeout(300);
+  await page.locator(".rbar > button").last().click(); await page.locator(".sh-row", { hasText: "Translate chapter" }).click();
   const t0 = Date.now();
-  await page.locator(".trmenu button").filter({ hasText: "Español" }).first().click();
+  await row(page, "Español");
   for (let i = 0; i < 2400; i++) {
     await page.waitForTimeout(100);
     const body = await page.locator("body").innerText();
     if (!r.feedback && /Traduc|Translat|%/.test(body.replace(bodyBefore, ""))) r.feedback = Date.now() - t0;
     if (!r.first && await firstText() !== before) r.first = Date.now() - t0;
     if (i === 40) await shot("translate-4s");
-    // working while the progress line shows (the button was disabled in older builds)
-    if (!(await page.evaluate(() => !!document.querySelector(".trprogress, .trbtn[disabled]"))) && i > 5) break;
+    if (!(await page.locator(".trprogress").count()) && i > 5) break;
   }
   r.done = Date.now() - t0;
   await shot("translate-done");

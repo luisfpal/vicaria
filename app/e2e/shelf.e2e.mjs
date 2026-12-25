@@ -1,5 +1,5 @@
 // Remove, undo, Recently removed, restore: the book comes back with its highlights.
-import { chromium } from "./engine.mjs";
+import { chromium, row } from "./engine.mjs";
 import { drawn, waitDrawn } from "./drawn.mjs";
 const BASE = process.argv[2] || "http://127.0.0.1:47812/vicaria/next";
 const SHOTS = process.argv[3] || "";
@@ -18,12 +18,12 @@ for (const [label, viewport] of [["desktop", { width: 1280, height: 860 }], ["ph
   if (!await waitDrawn(p, x => x.c === "blue")) fail(`${label}: highlight not made`);
   await p.goto(BASE + "/");
   await p.locator(".card-more").first().click();
-  await p.locator(".lookup-sheet button", { hasText: "Remove" }).click();
+  await row(p, "Remove");
   await p.locator(".toast", { hasText: "Removed" }).waitFor();
   await p.locator(".toast button", { hasText: "Undo" }).click();
   await p.locator(`a.book-card[href$="${id}"]`).waitFor({ timeout: 8000 }).catch(() => fail(`${label}: Undo did not bring the book back`));
   await p.locator(".card-more").first().click();
-  await p.locator(".lookup-sheet button", { hasText: "Remove" }).click();
+  await row(p, "Remove");
   await p.locator(".toast", { hasText: "Removed" }).waitFor(); // the removal is stored once the toast shows
   await p.goto(`${BASE}/settings`);
   await p.locator("#deleted-books summary").waitFor({ timeout: 5000 }).catch(() => fail(`${label}: Deleted books section not shown`));

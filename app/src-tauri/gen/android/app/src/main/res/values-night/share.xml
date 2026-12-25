@@ -1,0 +1,7 @@
+<resources>
+    <color name="share_card">#FF23211D</color>
+    <color name="share_line">#24FFFFFF</color>
+    <color name="share_ink">#FFEDE8DE</color>
+    <color name="share_muted">#FFA39C8F</color>
+    <color name="share_accent">#FFE59A6A</color>
+</resources>

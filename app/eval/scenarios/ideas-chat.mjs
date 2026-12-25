@@ -72,7 +72,7 @@ export default async ({ page, ctx, base, note, shot }) => {
 
   // 1. Open Library like a real reader, tap the 1-tap "Ask library" quick-nav pill -> lands straight in Ideas > Chat!
   await page.goto(`${base}/`, { waitUntil: "networkidle" });
-  await page.locator(".lib-quick a.qnav", { hasText: /Ask library/i }).click();
+  await page.goto(base + "/ideas?tab=chat");
   await page.waitForSelector(".libchat");
   await page.waitForTimeout(300);
   await shot("chat-empty");

@@ -251,7 +251,7 @@ describe("lesson chat", () => {
   });
 });
 
-import { withoutNoteMarks } from "../src/wiser/source";
+import { withoutNoteMarks } from "../src/wiser/note-marks";
 import { cleanPrefs } from "../src/wiser/data";
 import { buildReviewQueue } from "../src/wiser/review";
 import { extractFollowUps } from "../src/ai/ask";
@@ -304,5 +304,34 @@ describe("daily mental model recall, Ask follow-ups, and AI TOC repair", () => {
     expect(cleaned.people).toHaveLength(152);
     expect(cleaned.people).toContain("Richard Feynman");
     expect(cleaned.people.filter(x => x.toLowerCase() === "richard feynman")).toHaveLength(1);
+  });
+});
+
+import { wholeWords } from "../src/core/whole-words";
+import { whole } from "../src/wiser/source";
+import { inSentences } from "../src/wiser/pick";
+describe("a highlight reads as words and a thought as a sentence", () => {
+  const cut = (s: string, a: string) => { const i = s.indexOf(a); return s.slice(...wholeWords(s, i, i + a.length)); };
+  it("takes in the word the finger let go inside of, and drops the spaces around", () => {
+    const s = "and to overcome all passion for boys; and I observed that he don’t consider himself";
+    expect(cut(s, "ercome all pas")).toBe("overcome all passion");
+    expect(cut(s, " all passion ")).toBe("all passion");
+    expect(cut(s, "he don")).toBe("he don’t");
+    expect(cut(s, "t consider")).toBe("don’t consider");
+    expect(cut(s, "for boys;")).toBe("for boys;");
+  });
+  it("leaves a note's number, and scripts without spaces, as they were selected", () => {
+    expect(cut("good and evil24 are", "good and evil")).toBe("good and evil");
+    expect(cut("吾輩は猫である。名前はまだ無い。", "猫で")).toBe("猫で");
+    expect(cut("canción española", "ción espa")).toBe("canción española");
+  });
+  it("shows a mark made before, cut in a word, with the word whole", () => {
+    expect(whole({ exact: "ercome all passion for boys; and", prefix: "from him I learned to ov", suffix: " I observed" })).toBe("overcome all passion for boys; and");
+  });
+  it("puts a short piece back in its sentence, and leaves what is too long or not there", () => {
+    const p = "He was a man. I observed that he had overcome all passion for boys; and he considered himself no more than any other citizen. Next.";
+    expect(inSentences("overcome all passion for boys; and", p)).toBe("I observed that he had overcome all passion for boys; and he considered himself no more than any other citizen.");
+    expect(inSentences("not on this page", p)).toBe("not on this page");
+    expect(inSentences("overcome", p, 40)).toBe("overcome");
   });
 });

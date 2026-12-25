@@ -1,35 +1,33 @@
 import "../core/i18n-reader";
 import { kindOf } from "../core/kinds";
+import { wakeVoice } from "../core/wake";
+import { inTurn, stepBack } from "../core/step";
 import { youtubeIdFromUrl } from "../core/yt-id";
 import { useEffect, useLayoutEffect, useRef, useState, useCallback, useMemo } from "preact/hooks";
-import { pdfTextHtml } from "./pdftext";
 import type { Head } from "../core/read";
+import type { Selected } from "../ai/retrieve";
 import { cachedHead as loadHead, cachedSection as loadSection, lastSpot } from "./bookcache";
 import type { Section, Note, Anchor } from "../core/types";
-import { addOp, bookOps, anchorsMap, resolver, position as readPosition, onOp, onAnchors } from "../core/ops";
+import { addOp, allOps, bookOps, anchorsMap, resolver, position as readPosition, onOp, onAnchors } from "../core/ops";
 import { foldMarks, COLORS, type Mark, type Color } from "../core/marks";
-import { createMark, removeMark, setNote as saveMarkNote, MarkError } from "../core/marks-io";
-import { BgLayer } from "./background";
+import { createMark, markWords, removeMark, setNote as saveMarkNote, MarkError } from "../core/marks-io";
+import { Background } from "./lazy";
 import { paintMarks, glyphsFor, markAt, canHighlight, type Glyph } from "./paint";
-import { SelectionBar, MarkSheet, NoteDraft } from "./marks-ui";
 import { buildVocab, cleanTags, canon } from "../core/tags";
 import { readDoc } from "../core/docs";
 import { fraction } from "../core/progress";
-import { go, markOpened, setProgress, mark, prefs, use, toast, BASE } from "./state";
+import { covered, go, keep, markOpened, setProgress, mark, prefs, progress, use, toast, BASE } from "./state";
+import { Icon, ICON } from "./icons";
 import { imageUrl } from "./covers";
 import { anchorFromRange } from "./anchors";
 import { activeTocIndex } from "../core/chapter-scope";
 import { t } from "../core/i18n";
+import { ready } from "../core/sound";
 import { ErrorScreen } from "./errors";
 
 const ytIdOf = (url?: string) => (url ? youtubeIdFromUrl(url) : null);
-function fmtTs(sec: number): string {
-  const s = Math.max(0, Math.floor(sec));
-  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), r = s % 60;
-  return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${String(r).padStart(2, "0")}` : `${m}:${String(r).padStart(2, "0")}`;
-}
 
-type Spot = { section: number; block: number };
+type Spot = { section: number; block: number; part?: number }; // part: how far down the paragraph, kept on this device
 type Panel = null | "contents" | "search" | "type" | "marks" | "ask";
 
 function readUrl(): Partial<Spot> {
@@ -37,6 +35,10 @@ function readUrl(): Partial<Spot> {
   return u.has("s") ? { section: +u.get("s")!, block: +(u.get("b") || 0) } : {};
 }
 const localPos = lastSpot;
+// under the sticky bar, whose height is not the same on a phone: where a place is read from and landed on
+const lineTop = () => (document.querySelector(".rbar")?.getBoundingClientRect().bottom ?? 70) + 12;
+// the first block on the screen: under the bar, and not beside the screen in a page made larger than it
+const firstSeen = (el: HTMLElement, top = lineTop() + 1) => [...el.querySelectorAll<HTMLElement>("[data-b]")].find(x => { const r = x.getBoundingClientRect(); return r.bottom > top && r.right > 30 && r.left < innerWidth - 30; });
 
 // text of a block from an offset, without the note numbers
 function plainText(el: Element | null | undefined, from = 0): string {
@@ -65,10 +67,9 @@ export function Reader({ id }: { id: string }) {
   const [glyphs, setGlyphs] = useState<Glyph[]>([]);
   const [sel, setSel] = useState<{ a: Anchor; x: number; y: number } | null>(null);
   const [edit, setEdit] = useState<{ id: string; x: number; y: number; focusNote?: boolean } | null>(null);
-  useEffect(() => { if (panel) setEdit(null); }, [panel]);
+  useEffect(() => { if (panel) setEdit(null); covered.set(!!panel && innerWidth < 960); return () => covered.set(false); }, [panel]);
   const [draft, setDraft] = useState<{ a: Anchor; x: number; y: number; sticky: boolean } | null>(null);
-  const [askSel, setAskSel] = useState<{ section: number; block: number; text: string; markId?: string } | null>(null);
-  const [pic, setPic] = useState<{ img: HTMLImageElement; block: number; x: number; y: number } | null>(null);
+  const [askSel, setAskSel] = useState<Selected & { markId?: string } | null>(null);
   const [askPic, setAskPic] = useState<Blob | null>(null);
   const [Ask, setAsk] = useState<typeof import("./chat").AskPanel | null>(null);
   const [Video, setVideo] = useState<typeof import("./video-player").VideoPlayer | null>(null);
@@ -83,26 +84,26 @@ export function Reader({ id }: { id: string }) {
   const trRun = useRef(0), trStop = useRef<AbortController | null>(null);
   const [trBlocks, setTrBlocks] = useState<string[] | null>(null);
   const [trBusy, setTrBusy] = useState(false);
-  const [trMenu, setTrMenu] = useState(false);
-  const [askReturn, setAskReturn] = useState(false);
+  const [more, setMore] = useState<HTMLElement | null>(null); // the button its sheet of named tools hangs from
   // reading aloud: loaded on the first tap of Listen; it carries on into the next section by itself
   const [Listen, setListen] = useState<typeof import("./listen") | null>(null);
   // read along: the reader reads aloud and the app listens (loaded only when asked for)
   const [ReadAlong, setReadAlong] = useState<{ Bar: typeof import("./read-along-ui").ReadAlongBar; block: number } | null>(null);
   const listenNext = useRef(false);
-  useEffect(() => { if (panel === "ask" && !Ask) import("./chat").then(m => setAsk(() => m.AskPanel)); }, [panel]);
-  // contents, search, marks and text settings: fetched when first opened, or in idle time once the book is showing
+  useEffect(() => { if (panel === "ask" && !Ask) import("./chat").then(m => setAsk(() => m.AskPanel)).catch(console.warn); }, [panel]);
+  // contents, search, marks, text settings and what a selection or a mark opens: fetched in idle time once the book is
+  // showing, or when first needed
   const [Panels, setPanels] = useState<typeof import("./reader-panels") | null>(null);
   const loadPanels = () => { if (!Panels) void import("./reader-panels").then(m => setPanels(() => m)).catch(console.warn); };
-  useEffect(() => { if (panel === "contents" || panel === "search" || panel === "type" || panel === "marks") loadPanels(); }, [panel]);
+  useEffect(() => { if ((panel && panel !== "ask") || sel || edit || draft) loadPanels(); }, [panel, sel, edit, draft]);
   useEffect(() => { const h = (window.requestIdleCallback ?? ((f: () => void) => setTimeout(f, 1500)))(loadPanels); return () => (window.cancelIdleCallback ?? clearTimeout)(h as number); }, []);
   // a panel takes the reader's attention: a word's definition or a picture's tools left open floated over it
-  useEffect(() => { if (panel) { setLookupReq(null); setPic(null); if (panel === "ask") setAskReturn(false); } }, [panel]);
-  useEffect(() => { if (lookupReq && !Lookup) import("./lookup").then(m => setLookup(() => m.LookupPopover)); }, [lookupReq]);
+  useEffect(() => { if (panel) { setLookupReq(null); } }, [panel]);
+  useEffect(() => { if (lookupReq && !Lookup) import("./lookup").then(m => setLookup(() => m.LookupPopover)).catch(console.warn); }, [lookupReq]);
   // the chapter close loads only for a chapter long enough to have one (it brings the answer renderer)
   const [Close, setClose] = useState<typeof import("./chapter-close").ChapterClose | null>(null);
   const prose = useRef<HTMLDivElement>(null);
-  const target = useRef<{ block: number; frag?: string; flash?: boolean } | null>(null);
+  const target = useRef<{ block: number; part?: number; frag?: string; flash?: boolean } | null>(null);
   const hoverT = useRef<number>(0);
 
   // open: head first (small), then the section to show
@@ -111,7 +112,10 @@ export function Reader({ id }: { id: string }) {
     markOpened(id);
     (async () => {
       const fromUrl = readUrl();
-      let s: Spot | null = fromUrl.section != null ? fromUrl as Spot : localPos(id);
+      const kept: Spot | null = localPos(id);
+      // the page loaded again (an update, the browser) comes back to the line; a link goes to its paragraph
+      const again = (performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined)?.type === "reload" && kept?.section === fromUrl.section && kept?.block === fromUrl.block;
+      let s: Spot | null = fromUrl.section != null && !again ? fromUrl as Spot : kept;
       if (s) loadSection(id, s.section); // start reading the section while the head arrives
       const headP = loadHead(id).then(x => (mark("vic:head"), x));
       const readLog = () => Promise.all([bookOps(id).then(x => (mark("vic:ops"), x)), anchorsMap()]);
@@ -120,8 +124,12 @@ export function Reader({ id }: { id: string }) {
       const logP = s ? null : readLog();
       const hd = await headP;
       if (!live) return;
-      if (!hd) { setMissing(true); return; }
-      const show = (s: Spot) => { if (s.section >= hd.sectionInfo.length) s = { section: hd.meta.start, block: hd.meta.startBlock ?? 0 }; target.current = { block: s.block }; setH(hd); setSpot(s); };
+      if (!hd) { // a citation or a card may name a copy that has given way to a fresh one
+        const now = resolver(await allOps()).bookOf({ v: { book: id } }); if (!live) return;
+        if (now && now !== id) go(`/book/${now}`, true); else setMissing(true);
+        return;
+      }
+      const show = (s: Spot) => { if (s.section >= hd.sectionInfo.length) s = { section: hd.meta.start, block: hd.meta.startBlock ?? 0 }; target.current = { block: s.block, part: s.part }; setH(hd); setSpot(s); };
       if (s) show(s); // the place is known: the text does not wait for the marks
       const [ops, anchors] = await (logP ?? new Promise<void>(r => requestAnimationFrame(() => setTimeout(r, 0))).then(readLog));
       if (!live) return;
@@ -150,8 +158,10 @@ export function Reader({ id }: { id: string }) {
   // a PDF reads as printed pages, or as text that fits the screen (the same blocks, so marks and places hold)
   const pdfPref = use(prefs).pdf ?? "page";
   const pdfMode = h?.meta.format === "pdf" ? pdfPref : null;
+  const [Pdf, setPdf] = useState<typeof import("./pdfview") | null>(null); // loaded when a PDF is opened
+  useEffect(() => { if (pdfMode) import("./pdfview").then(m => setPdf(() => m)).catch(console.warn); }, [!pdfMode]);
   const shown = useRef<{ sec: Section | null; mode: string | null }>({ sec: null, mode: null });
-  const html = useMemo(() => !sec ? "" : pdfMode === "text" ? pdfTextHtml(sec.html) : sec.html, [sec, pdfMode]);
+  const html = useMemo(() => !sec || pdfMode && !Pdf ? "" : pdfMode === "text" ? Pdf!.pdfTextHtml(sec.html) : sec.html, [sec, pdfMode, Pdf]);
   // the section's text, its PDF pages, its wide blocks (equations and tables scroll inside themselves instead of pushing
   // the page sideways) and its pictures
   const draw = (el: HTMLElement) => {
@@ -159,21 +169,17 @@ export function Reader({ id }: { id: string }) {
     for (const w of el.querySelectorAll("math, table, pre")) w.closest("[data-b]")?.classList.add("wide");
     for (const img of el.querySelectorAll<HTMLImageElement>("img[data-src]")) imageUrl(id, img.dataset.src!).then(u => { if (u) img.src = u; });
   };
-  // a PDF's pages are drawn by PDF.js, loaded the first time a PDF is opened
   const pdfOff = useRef<(() => void) | null>(null);
   const drawPdf = (el: HTMLElement) => {
-    pdfOff.current?.(); pdfOff.current = null;
+    pdfOff.current?.();
     el.classList.toggle("pdf", pdfMode === "page"); el.classList.toggle("pdftext", pdfMode === "text");
-    if (pdfMode !== "page" || !h) return;
-    const sha = h.meta.sha256; let off: (() => void) | null = null, gone = false;
-    pdfOff.current = () => { gone = true; off?.(); };
-    import("./pdfview").then(m => { if (!gone) off = m.attachPdf(el, sha); });
+    pdfOff.current = pdfMode === "page" ? Pdf!.attachPdf(el, h!.meta.sha256, target.current?.block) : null;
   };
   useEffect(() => () => pdfOff.current?.(), []);
 
   // draw the section: html, images, highlights, then scroll to the target
   useLayoutEffect(() => {
-    const el = prose.current; if (!el || !sec || !h) return;
+    const el = prose.current; if (!el || !sec || !h || pdfMode && !Pdf) return;
     // switching a PDF between pages and text keeps the reader on the same block
     if (shown.current.sec?.idx === sec.idx && shown.current.mode !== pdfMode && !target.current) target.current = { block: currentBlock() };
     shown.current = { sec, mode: pdfMode };
@@ -189,10 +195,10 @@ export function Reader({ id }: { id: string }) {
     painted.current = false;
     const tg = target.current; target.current = null;
     if (tg) {
-      const dest = (tg.frag && el.querySelector(`#${CSS.escape(`s${sec.idx}-${tg.frag}`)}`)) || (tg.block > 0 ? el.querySelector(`[data-b="${tg.block}"]`) : null);
+      const dest = (tg.frag && el.querySelector(`#${CSS.escape(`s${sec.idx}-${tg.frag}`)}`)) || (tg.block > 0 || tg.part || h.meta.vertical ? el.querySelector(`[data-b="${tg.block}"]`) : null);
       // land just under the sticky bar (103 px on a phone, not a fixed 70), and again once late layout settles
       // (the video player coming back above the transcript pushed a search hit 420 px down, under the Back pill)
-      const land = () => { const bar = document.querySelector(".rbar")?.getBoundingClientRect().bottom ?? 70; scrollBy(0, (dest as HTMLElement).getBoundingClientRect().top - bar - 12); };
+      const land = () => { const r = (dest as HTMLElement).getBoundingClientRect(); if (h.meta.vertical) el.scrollLeft += r.right + 24 - innerWidth; else scrollBy(0, r.top + (tg.part ?? 0) * r.height - lineTop()); };
       if (dest) { (dest as HTMLElement).closest('[data-t="imgtext"]')?.classList.add("open"); land(); requestAnimationFrame(() => { land(); setTimeout(land, 250); }); if (tg.flash) { dest.classList.add("flash"); setTimeout(() => dest.classList.remove("flash"), 1600); } }
       else scrollTo(0, 0);
     }
@@ -236,26 +242,30 @@ export function Reader({ id }: { id: string }) {
     let timer = 0, lastSaved = "";
     const save = () => {
       if (!el.isConnected) return;
-      const blocks = el.querySelectorAll<HTMLElement>("[data-b]");
-      let b = 0;
-      for (const x of blocks) { if (x.getBoundingClientRect().bottom > 80) { b = +x.dataset.b!; break; } }
+      const x = firstSeen(el), r = x?.getBoundingClientRect(), b = +(x?.dataset.b ?? 0);
+      if (!x && sec.blocks.length > 1) return; // not drawn yet, or past the end: the place stays
+      const part = r ? Math.min(1, Math.max(0, Math.round((lineTop() - r.top) / r.height * 1000) / 1000)) : 0;
       setCurBlock(prev => prev === b ? prev : b);
       const s = { section: sec.idx, block: b }; const key = JSON.stringify(s);
-      localStorage.setItem("vic:pos:" + id, key);
-      if (h) setProgress(id, fraction(h.sectionInfo.map(x => x.blocks), s.section, s.block));
-      if (key !== lastSaved && location.pathname.endsWith(`/book/${id}`)) history.replaceState(history.state, "", `${BASE}/book/${id}?s=${s.section}&b=${s.block}`);
-      if (key !== lastSaved) { lastSaved = key; clearTimeout(timer); timer = window.setTimeout(() => addOp("pos", { book: id, ...s }), 2000); }
+      keep("vic:pos:" + id, part ? { ...s, part } : s);
+      // what is played counts its own progress (now-playing.tsx): here its words can only add to it
+      if (h) { const f = fraction(h.sectionInfo.map(x => x.blocks), s.section, s.block); setProgress(id, ytIdOf(h.meta.sourceUrl) || h.meta.audioUrl ? Math.max(f, progress.get()[id] ?? 0) : f); }
+      if (key === lastSaved) return;
+      if (location.pathname.endsWith(`/book/${id}`)) history.replaceState(history.state, "", spotUrl(s));
+      lastSaved = key; clearTimeout(timer); timer = window.setTimeout(() => addOp("pos", { book: id, ...s }), 2000);
     };
     const onScroll = () => { cancelAnimationFrame(raf); raf = requestAnimationFrame(save); };
     let raf = 0;
-    addEventListener("scroll", onScroll, { passive: true });
+    const moves = [window, el]; // a book written top to bottom, and a page made larger than the screen, move sideways
+    for (const x of moves) x.addEventListener("scroll", onScroll, { passive: true });
     save();
-    return () => { removeEventListener("scroll", onScroll); cancelAnimationFrame(raf); clearTimeout(timer); };
+    return () => { for (const x of moves) x.removeEventListener("scroll", onScroll); cancelAnimationFrame(raf); clearTimeout(timer); };
   }, [sec]);
 
   const spotUrl = (s: Spot) => `${BASE}/book/${id}?s=${s.section}&b=${s.block}`;
   // jumps (notes, links, search hits) are browser history entries, so the system Back gesture returns too
-  const open = (s: Spot & { frag?: string; flash?: boolean }, remember = true, fromHistory = false) => {
+  const open = (s: Spot & { frag?: string; flash?: boolean }, remember = true) => inTurn(() => jump(s, remember));
+  const jump = (s: Spot & { frag?: string; flash?: boolean }, remember = true, fromHistory = false) => {
     if (remember && spot && sec) {
       const here = { section: sec.idx, block: currentBlock() };
       setBack(b => [...b.slice(-20), here]);
@@ -269,26 +279,32 @@ export function Reader({ id }: { id: string }) {
     setSpot({ section: s.section, block: s.block });
   };
   // the first block on screen; at the very top of the page it is always 0, so Listen reads from the beginning
-  const currentBlock = () => { const el = prose.current; if (!el || scrollY < 40) return 0; for (const x of el.querySelectorAll<HTMLElement>("[data-b]")) if (x.getBoundingClientRect().bottom > 80) return +x.dataset.b!; return 0; };
+  const currentBlock = () => { const el = prose.current; return el && scrollY + Math.abs(el.scrollLeft) >= 40 ? +(firstSeen(el)?.dataset.b ?? 0) : 0; };
+  if (Panels) Panels.step.to = (x, remember) => { if (ytId) setShowTranscript(true); open({ section: x.section, block: x.block }, remember); };
   const goBack = () => { if (back.length) history.back(); };
-  // Push a lightweight history entry when a reader drawer opens so hardware/browser Back closes the drawer first
-  const panelRef = useRef<Panel>(null);
+  // A drawer, a look-up, a note, the card of a mark, and on a phone what is selected, takes one step in the history, so the system's Back closes it before it leaves the book.
+  // Closed by its own button, it takes that step back itself, or the next Back would seem to do nothing.
+  const over = !!(panel || lookupReq || edit || note || draft || sel && matchMedia("(pointer: coarse)").matches), wasOver = useRef(false);
   useEffect(() => {
-    const prevP = panelRef.current;
-    panelRef.current = panel;
-    if (panel && !prevP && !history.state?.vicOverlay) {
-      history.pushState({ ...(history.state || {}), vicOverlay: true }, "", location.href);
-    } else if (!panel && prevP && history.state?.vicOverlay) {
-      history.replaceState({ ...(history.state || {}), vicOverlay: false }, "", location.href);
-    }
-  }, [panel]);
+    if (over === wasOver.current) return;
+    wasOver.current = over;
+    inTurn(() => {
+      if (over && !history.state?.vicOverlay) {
+        history.scrollRestoration = "manual"; // or closing would scroll back to where the drawer was opened
+        history.pushState({ ...(history.state || {}), vicOverlay: true }, "", location.href);
+      } else if (!over && history.state?.vicOverlay) {
+        const at = location.href; stepBack(() => history.replaceState(history.state, "", at)); // the place read while the drawer was open is the place to keep
+      }
+    });
+  }, [over]);
+  useEffect(() => () => { history.scrollRestoration = "auto"; }, []); // the screen the reader leaves for keeps the browser's own way
   useEffect(() => {
     const pop = () => {
       if (!location.pathname.endsWith(`/book/${id}`)) return; // leaving the book: the router handles it
-      if (panelRef.current) { setPanel(null); return; }
+      if (wasOver.current) { clearSel(); setPanel(null); setLookupReq(null); setEdit(null); setNote(null); setDraft(null); return; }
       const u = readUrl();
       setBack(b => b.slice(0, -1));
-      open({ section: u.section ?? 0, block: u.block ?? 0, flash: true }, false, true);
+      jump({ section: u.section ?? 0, block: u.block ?? 0, flash: true }, false, true);
     };
     addEventListener("popstate", pop); return () => removeEventListener("popstate", pop);
   });
@@ -302,15 +318,27 @@ export function Reader({ id }: { id: string }) {
     mark("vic:note");
     return true;
   };
+  const largePicture = (img: HTMLImageElement) => {
+    const at = img.closest<HTMLElement>("figure, [data-b]"), said = at?.nextElementSibling?.matches('[data-t="imgtext"]') ? at.nextElementSibling : null; // the words in it, read by the AI
+    const file = () => fetch(img.src).then(r => r.blob()).catch(() => null), block = +(img.closest<HTMLElement>("[data-b]")?.dataset.b ?? 0);
+    void import("./picture").then(m => m.showPicture(img, img.closest("figure")?.querySelector("figcaption")?.textContent?.trim(), [
+      { label: t("reader.ask"), name: t("reader.askPicture"), icon: ICON.ideas, run: () => void file().then(blob => { setAskSel({ section: sec?.idx ?? 0, block, text: img.alt ? `(picture: ${img.alt})` : "(picture)" }); setAskPic(blob); setPanel("ask"); }) },
+      { label: t("reader.saveToClips"), icon: ICON.bookmark, run: () => void file().then(async blob => {
+        if (!blob) return;
+        await (await import("../wiser/clips")).saveTextClip({ text: img.alt || "", by: h?.meta.author || "", from: h?.meta.title || "", image: blob });
+        toast(t("reader.savedToClips"));
+      }) },
+      ...(said ? [{ label: said.classList.contains("open") ? t("reader.hidePictureText") : t("reader.pictureText"), icon: ICON.text, run: () => { said.classList.toggle("open"); } }] : []),
+    ])).catch(console.warn);
+  };
   const onClick = (e: MouseEvent) => {
     const el = e.target as HTMLElement;
-    setPic(null);
     const ref = el.closest<HTMLElement>("a.nref");
     if (ref) { e.preventDefault(); showNote(ref); return; }
     const link = el.closest<HTMLAnchorElement>("a[data-sec]");
     if (link) { e.preventDefault(); open({ section: +link.dataset.sec!, block: 0, frag: link.dataset.frag, flash: true }); return; }
     const img = el.closest<HTMLImageElement>("img");
-    if (img && img.src && !img.closest("a")) { const r = img.getBoundingClientRect(); const b = img.closest<HTMLElement>("[data-b]"); setPic({ img, block: b ? +b.dataset.b! : 0, x: r.left + r.width / 2, y: Math.min(innerHeight - 60, Math.max(60, r.top + r.height / 2)) }); return; }
+    if (img && img.src && !img.closest("a")) { largePicture(img); return; }
     if (!getSelection()?.toString()) {
       const m = el.closest<HTMLElement>("mark.hl"), hit = m ? null : markAt(e.clientX, e.clientY);
       const r = m ? m.getBoundingClientRect() : hit ? [...hit.range.getClientRects()].find(b => e.clientY >= b.top - 1 && e.clientY <= b.bottom + 1) ?? hit.range.getBoundingClientRect() : null;
@@ -334,7 +362,10 @@ export function Reader({ id }: { id: string }) {
     clearTimeout(hoverT.current);
     if (ref) hoverT.current = window.setTimeout(() => showNote(ref), 180);
   };
+  // Typing a new tag takes the selection away from the text: the tools stay until the tag is made or a tap lands elsewhere
+  const tagging = () => document.querySelector(".seltools .tagrow");
   const syncSelection = () => {
+    if (tagging()) return;
     const s = getSelection();
     if (!s || s.isCollapsed || !sec || !prose.current?.contains(s.anchorNode)) { setSel(null); return; }
     const a = anchorFromRange(s.getRangeAt(0), sec.idx); if (!a) { setSel(null); return; }
@@ -382,7 +413,8 @@ export function Reader({ id }: { id: string }) {
     };
     // Android shows its selection handles a moment after the finger lifts, and the WebView may fire neither
     // touchend on the article nor a final selectionchange: look again shortly after every pointer release.
-    const onRelease = () => {
+    const onRelease = (e: Event) => {
+      if (tagging() && !(e.target as Element).closest?.(".seltools")) setSel(null);
       for (const ms of [40, 360]) {
         const id = window.setTimeout(() => { timers.delete(id); syncSelection(); }, ms);
         timers.add(id);
@@ -471,7 +503,6 @@ export function Reader({ id }: { id: string }) {
     void Listen.player.start(el, r.block, { ...listenMeta(), lang: r.lang }, listenEnd());
   }, [trBlocks, trLang]);
   const translateChapterTo = async (code: string | null) => {
-    setTrMenu(false);
     const wasListening = !!Listen?.player.listen.on && Listen.player.listen.playing;
     const resumeBlock = Listen?.player.listen.block ?? currentBlock();
     // the text under the voice is about to change language, so reading stops and starts again on the new text,
@@ -499,6 +530,7 @@ export function Reader({ id }: { id: string }) {
     if (!clean || clean.length > 32 || /[.!?;:\n]/.test(clean)) return false;
     return clean.split(/\s+/).length <= 2;
   };
+  const lookUp = (a: Anchor) => setLookupReq({ mode: isWordSel(a.exact) ? "define" : "translate", text: a.exact, context: sec?.blocks[a.block] || a.exact, a });
 
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
@@ -516,7 +548,7 @@ export function Reader({ id }: { id: string }) {
   const highlight = async (color: Color, tag?: string) => {
     if (!sel) return; const a = sel.a; clearSel();
     try { localStorage.setItem("vic:lastColor", color); } catch { /* private mode */ }
-    await createMark(id, { at: a, color }, tag ? { tags: [tag] } : undefined).catch(failed);
+    await markWords(id, marks, a, { color, style: "fill" }, tag ? { tags: [tag] } : undefined).catch(failed);
   };
   const pointAt = (a: Anchor): Anchor => ({ section: a.section, block: a.block, offset: a.offset, endBlock: a.block, endOffset: a.offset, exact: a.exact.slice(0, 60), prefix: a.prefix, suffix: "" });
   // a named place: from a selection, or the top of the page from the ribbon button
@@ -525,14 +557,14 @@ export function Reader({ id }: { id: string }) {
     if (existing) { setEdit({ id: existing.id, x, y }); return; }
     // named by its first words (note numbers left out); the chapter is shown next to it anyway
     const words = plainText(prose.current?.querySelector(`[data-b="${a.block}"]`), a.offset).replace(/\s+/g, " ").trim();
-    const name = (words.length > 56 ? words.slice(0, 56).replace(/\s+\S*$/, "") + "…" : words) || chapterOf(a.section);
+    const name = (words.length > 56 ? words.slice(0, 56).replace(/\s+\S*$/, "") + "…" : words) || chapterOf(a.section, a.block);
     // the sheet opens at once so the reader can name the bookmark and tag it
     try { const op = await createMark(id, { at: pointAt(a), bookmark: { name } }); toast(t("reader.bookmarked")); setEdit({ id: String((op.v as { id: string }).id), x, y }); } catch (e) { failed(e); }
   };
   const topAnchor = (): Anchor | null => {
-    const el = prose.current; if (!el || !sec) return null;
-    for (const x of el.querySelectorAll<HTMLElement>("[data-b]")) if (x.getBoundingClientRect().bottom > 80) { const txt = (x.textContent || "").replace(/\s+/g, " ").trim(); return { section: sec.idx, block: +x.dataset.b!, offset: 0, endBlock: +x.dataset.b!, endOffset: 0, exact: txt.slice(0, 60), prefix: "", suffix: "" }; }
-    return null;
+    const x = prose.current && firstSeen(prose.current); if (!x || !sec) return null;
+    const b = +x.dataset.b!, exact = (x.textContent || "").replace(/\s+/g, " ").trim().slice(0, 60);
+    return { section: sec.idx, block: b, offset: 0, endBlock: b, endOffset: 0, exact, prefix: "", suffix: "" };
   };
   // the last block on screen: questions use the book up to here (nothing the reader has not reached)
   const placeShown = () => {
@@ -563,7 +595,8 @@ export function Reader({ id }: { id: string }) {
     }
     return info?.[s]?.title || "";
   };
-  const chapterOf = (s: number) => chapterAt(s, sec && s === sec.idx ? curBlock : 0);
+  // the heading a place is under; without a block, the one on the screen
+  const chapterOf = (s: number, b = sec && s === sec.idx ? curBlock : 0) => chapterAt(s, b);
   // the language of the text on screen: the target language while a translated chapter is shown
   const listenLang = () => (trBlocks && trLang ? trLang : h?.meta.language || "en");
   const wantsClose = !!sec && !!h && h.meta.format !== "pdf" && sec.blocks.join(" ").split(/\s+/).length >= 600;
@@ -571,16 +604,15 @@ export function Reader({ id }: { id: string }) {
   const listenMeta = () => ({ bookId: id, section: sec?.idx ?? 0, title: h?.meta.title || "", author: h?.meta.author || "", chapter: sec ? chapterAt(sec.idx, curBlock) : "", lang: listenLang() });
   const listenEnd = () => { const nx = next; if (!nx) return null; return () => { listenNext.current = true; open({ section: nx.idx, block: 0 }, false); }; };
   away.current = { rest: linear.slice(pos + 1).map(s => s.idx), meta: listenMeta() };
-  const startListen = async () => {
-    if (audioUrl && Pod?.togglePodcast()) return;
-    if (ytId && !showTranscript) setShowTranscript(true);
+  const startListen = async (aloud = false) => {
+    wakeVoice(); clearSel(); // a selection's tools would hide the player
+    // an episode or a video is its own sound: the button starts it (another one is playing, so its player is folded away)
+    const own = ready.get(); if (own && !aloud) { own.act.play(); return; }
+    if (ytId) setShowTranscript(true);
     const m = Listen ?? await import("./listen"); setListen(() => m);
     const el = prose.current; if (!el) return;
-    if (m.player.listen.on) {
-      if (m.player.listen.playing) m.player.pause();
-      else m.player.resume();
-      return;
-    }
+    const at = m.player.reading(); // another book's voice, or another chapter's, gives way to this page
+    if (at?.bookId === id && at.section === sec?.idx) { m.player.toggle(); return; }
     void m.player.start(el, currentBlock(), listenMeta(), listenEnd());
   };
   const title = (s: { idx: number; title: string }) => h?.toc.find(x => x.section === s.idx)?.title || s.title || t("reader.part", { n: s.idx + 1 });
@@ -588,27 +620,17 @@ export function Reader({ id }: { id: string }) {
   // a podcast episode plays its own audio; like a video, its transcript has a time on every paragraph
   const audioUrl = h?.meta.audioUrl;
   const timed = !!ytId || !!audioUrl;
-  const videoHeadings = useMemo(() => {
-    if (!timed || !sec?.html) return [] as string[];
-    const out: string[] = [];
-    const re = /<h[23][^>]*>([\s\S]*?)<\/h[23]>/gi;
-    let m: RegExpExecArray | null;
-    while ((m = re.exec(sec.html)) !== null) {
-      const txt = m[1].replace(/<[^>]+>/g, "").replace(/\s+/g, " ").trim();
-      if (txt && !out.includes(txt)) out.push(txt);
-      if (out.length >= 12) break;
-    }
-    return out;
-  }, [timed, sec?.html]);
   // a video saved without its words (YouTube refused this network, no captions yet): one tap tries again, and the
   // new copy with the transcript replaces it (the old one goes to the trash, where it can be restored)
   const watchOnly = !!ytId && !!sec && !/<p[^>]*\bid="[^"]*yt-\d+/.test(sec.html) && (h?.sectionInfo.length ?? 0) <= 1 && sec.blocks.join(" ").split(/\s+/).length < 300;
+  const about = watchOnly && (sec!.html.split(/<hr[^>]*>/)[1] ?? "").replace(/<[^>]+>/g, "").trim().length > h!.meta.title.length + (h!.meta.author?.length ?? 0) + 40; // its description and chapters
   const [retrying, setRetrying] = useState(false);
   const retryTranscript = async () => {
     const url = h?.meta.sourceUrl; if (!url || retrying) return;
     setRetrying(true);
     try { await (await import("./video-import")).retryTranscript(url, id); } finally { setRetrying(false); }
   };
+  useEffect(() => { if (ytId && h && sec && !watchOnly) void import("./video-import").then(m => m.healLanguage(h.meta)).catch(console.warn); }, [ytId, h, !sec]);
   useEffect(() => { if (ytId && !Video) import("./video-player").then(m => setVideo(() => m.VideoPlayer)).catch(() => {}); }, [ytId, Video]);
   useEffect(() => { if (audioUrl && !Pod) import("./podcast-player").then(m => setPod(() => m)).catch(() => {}); }, [audioUrl, Pod]);
   const seekVideo = useCallback((sec: number) => {
@@ -617,37 +639,39 @@ export function Reader({ id }: { id: string }) {
   }, []);
   // an episode with no transcript yet: the device writes one from the audio
   const podNeedsWords = !!audioUrl && !!sec && !/<p[^>]*\bid="[^"]*yt-\d+/.test(sec.html) && (h?.sectionInfo.length ?? 0) <= 1;
-  // Tag YouTube transcript paragraphs (id="s0-yt-125") with a subtle non-text data-ts label (never read aloud by TTS)
+  // the times on its paragraphs, the one being said marked as it is said, and the player's line drawn from its words
   useEffect(() => {
-    const el = prose.current;
-    if (!timed || !el || !sec) return;
-    for (const b of el.querySelectorAll<HTMLElement>("[data-b][id*='-yt-']")) {
-      const m = b.id.match(/-yt-(\d+)$/);
-      if (!m) continue;
-      b.dataset.ytSec = m[1];
-      // a chapter's heading already shows its time: the paragraph right under it does not repeat it
-      const h2 = b.previousElementSibling as HTMLElement | null;
-      if (h2?.tagName === "H2" && h2.dataset.ytSec && Math.abs(+h2.dataset.ytSec - +m[1]) <= 5) delete b.dataset.ytTs;
-      else b.dataset.ytTs = fmtTs(+m[1]);
-    }
+    const el = prose.current; if (!timed || !el || !sec || !h) return;
+    let off = () => {}, live = true;
+    void import("./timed").then(m => { if (live) off = m.follow(el, { ytId, audioUrl, book: id, sections: h.sectionInfo.length }); }).catch(() => {});
+    return () => { live = false; off(); };
   }, [timed, sec, html]);
+  // while the page's own heading is on screen, the bar does not say it again
+  const [said, setSaid] = useState("");
+  useEffect(() => {
+    const el = document.querySelector<HTMLElement>(".yt-zen-card h1, .prose :is(h1, h2)"), same = (a?: string | null) => (a ?? "").replace(/\s+/g, " ").trim().toLowerCase();
+    const it = !el || !h || !sec ? "" : same(el.textContent) === same(h.meta.title) ? "all" : same(el.textContent) === same(chapterAt(sec.idx, 0)) ? "chapter" : "";
+    if (!it) { setSaid(""); return; }
+    const io = new IntersectionObserver(e => setSaid(e.at(-1)!.isIntersecting ? it : ""), { rootMargin: "-50px 0px 0px" }); io.observe(el!);
+    return () => io.disconnect();
+  }, [sec, html, h]);
+  const words = !ytId || showTranscript; // a video opens without its transcript: that is asked for
+  const tool = (k: Exclude<Panel, null>, label: string, d: string) => <button class="icon wide" aria-label={label} aria-expanded={panel === k} onClick={() => setPanel(panel === k ? null : k)}><Icon d={d} /></button>;
 
   return (
     <div class={`reader ${h?.meta.vertical ? "vertical" : ""} ${timed ? "is-video" : ""} ${panel ? "panel-open" : ""}`} lang={h?.meta.language} dir={h?.meta.dir}>
-      <BgLayer textShown={!!sec} />
+      <Background textShown={!!sec} />
       <header class="rbar" dir="ltr">
-        <a class="icon" href={BASE + "/"} aria-label={t("reader.library")} onClick={e => { e.preventDefault(); go("/"); }}><svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M11 4L6 9l5 5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" /></svg></a>
-        <div class="rtitle"><b>{h?.meta.title || ""}</b>{sec && (c => c && c !== h?.meta.title && <span>{c}</span>)(chapterAt(sec.idx, curBlock))}</div>
-        <button class="icon" aria-label={t("reader.contents")} onClick={() => setPanel(panel === "contents" ? null : "contents")}><svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M3 5h12M3 9h12M3 13h8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" /></svg></button>
-        <button class="icon" aria-label={t("reader.searchInBook", { k: kindOf(h?.meta ?? {}) })} onClick={() => setPanel(panel === "search" ? null : "search")}><svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><circle cx="8" cy="8" r="4.8" fill="none" stroke="currentColor" stroke-width="1.6" /><path d="M11.6 11.6L15 15" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" /></svg></button>
-        <button class="icon" aria-label={t("reader.bookmarkPage")} onClick={e => { const a = topAnchor(); const r = (e.currentTarget as HTMLElement).getBoundingClientRect(); if (a) bookmark(a, r.left, r.bottom + 8); }}><svg width="16" height="18" viewBox="0 0 16 18" aria-hidden="true"><path d="M3 1.5h10v15l-5-3.6-5 3.6z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" /></svg></button>
-        <button class="icon" aria-label={t("reader.marks")} onClick={() => setPanel(panel === "marks" ? null : "marks")}><svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M12.5 3.2l2.3 2.3-8.3 8.3-3 .7.7-3z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" /></svg></button>
-        <button class="icon" aria-label={t("reader.listen")} onClick={startListen}><svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M3 7h3l4-3.5v11L6 11H3z" fill="currentColor" /><path d="M12.5 6.2a4 4 0 0 1 0 5.6M14.6 4.1a7 7 0 0 1 0 9.8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" /></svg></button>
-        <button class={`icon trbtn ${trLang ? "on" : ""}`} aria-label={trLang ? `${t("reader.showOriginal")} (${trLang.toUpperCase()})` : t("reader.translateChapter")} aria-expanded={trMenu} title={t("reader.translateChapter")} onClick={() => setTrMenu(!trMenu)}>
-          {trBusy ? `${trPct ?? 0}%` : trLang ? trLang.toUpperCase() : <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 8l6 6"/><path d="M4 14l6-6 2-3"/><path d="M2 5h12"/><path d="M7 2h1"/><path d="M22 22l-5-10-5 10"/><path d="M14 18h6"/></svg>}
-        </button>
-        <button class="icon ask" aria-label={t("reader.askAbout", { k: kindOf(h?.meta ?? {}) })} onClick={() => { setAskSel(null); setAskPic(null); setPanel(panel === "ask" ? null : "ask"); }}>{t("reader.ask")}</button>
-        <button class="icon" aria-label={t("reader.textSettings")} onClick={() => setPanel(panel === "type" ? null : "type")}>Aa</button>
+        <a class="icon" href={BASE + "/"} aria-label={t("reader.library")} onClick={e => { e.preventDefault(); go("/"); }}><Icon d={ICON.back} /></a>
+        <div class="rtitle" data-said={said} onClick={back.length ? goBack : undefined}><b>{h?.meta.title || ""}</b>{sec && (c => (c || back.length > 0) && <span>
+          {back.length > 0 && <button type="button" class="rback"><Icon d={ICON.back} size={14} w={2.4} />{t("reader.back")}</button>}<span class="rwhere">{c}</span>
+        </span>)((c => c === h?.meta.title ? "" : c)(chapterAt(sec.idx, curBlock)))}</div>
+        {tool("contents", t("reader.contents"), ICON.contents)}
+        {tool("search", t("reader.searchInBook", { k: kindOf(h?.meta ?? {}) }), ICON.search)}
+        {tool("marks", t("reader.marks"), ICON.marks)}
+        <button class="icon rlisten" aria-label={t("reader.listen")} onClick={() => void startListen()}><Icon d={ICON.listen} /></button>
+        <button class="icon ask" aria-label={t("reader.askAbout", { k: kindOf(h?.meta ?? {}) })} aria-expanded={panel === "ask"} onClick={() => { setAskSel(null); setAskPic(null); setPanel(panel === "ask" ? null : "ask"); }}>{t("reader.ask")}</button>
+        <button class="icon" aria-label={t("reader.more")} aria-haspopup="dialog" aria-expanded={!!more} onClick={e => { loadPanels(); setMore(e.currentTarget as HTMLElement); }}><Icon d={ICON.more} w={2.6} /></button>
       </header>
       {ytId && Video && h && (
         <Video
@@ -656,21 +680,21 @@ export function Reader({ id }: { id: string }) {
           title={h.meta.title}
           author={h.meta.author}
           seekTo={videoSeek}
-          onAsk={() => { setAskSel(null); setAskPic(null); setPanel("ask"); }}
-          showTranscript={showTranscript}
-          onToggleTranscript={() => setShowTranscript(v => !v)}
-          noTranscript={watchOnly ? { busy: retrying, retry: () => void retryTranscript() } : undefined}
         />
       )}
       {audioUrl && Pod && h && <Pod.Episode audioUrl={audioUrl} lengthSec={h.meta.audioSec} title={h.meta.title} author={h.meta.author} seekTo={videoSeek}
-        sourceUrl={h.meta.sourceUrl} bookId={id} needsWords={podNeedsWords} prose={prose} />}
-      {ytId && h && !showTranscript && (
+        sourceUrl={h.meta.sourceUrl} bookId={id} needsWords={podNeedsWords} />}
+      {ytId && h && (
         <div class="yt-zen-card" dir="ltr">
           <h1>{h.meta.title}</h1>
           <p class="muted">{h.meta.author}</p>
+          <div class="yt-acts">
+            {watchOnly && <button type="button" class="btn ghost small" disabled={retrying} onClick={() => void retryTranscript()}>{t(retrying ? "video.gettingTranscript" : "video.getTranscript")}</button>}
+            {(!watchOnly || about) && <button type="button" class="btn ghost small" aria-expanded={showTranscript} onClick={() => setShowTranscript(!showTranscript)}>{t(watchOnly ? "video.about" : "video.showTranscript")}</button>}
+          </div>
         </div>
       )}
-      <div class="pagewrap" hidden={!!ytId && !showTranscript}>
+      <div class="pagewrap" hidden={!words}>
         <article class="prose" ref={prose} onClick={e => {
           if (timed) {
             const targetEl = (e.target as HTMLElement | null)?.closest<HTMLElement>("[data-yt-sec]");
@@ -696,19 +720,19 @@ export function Reader({ id }: { id: string }) {
           })}
         </div>
       </div>
-      {sec && h && Close && wantsClose && !(ytId && !showTranscript) && (
+      {sec && h && Close && wantsClose && words && (
         <Close key={`${id}:${sec.idx}`} book={{ id, title: h.meta.title, author: h.meta.author, kind: kindOf(h.meta) }} section={sec.idx} chapter={title(sec)} chapterOf={chapterOf}
           onCite={cid => { const [s2, b2] = cid.split(".").map(Number); open({ section: s2, block: b2, flash: true }); }}
           onKeep={text => { const b0 = Math.max(0, sec.blocks.findIndex(x => x.trim())); const ex = (sec.blocks[b0] || "").replace(/\s+/g, " ").trim().slice(0, 60); return createMark(id, { at: { section: sec.idx, block: b0, offset: 0, endBlock: b0, endOffset: 0, exact: ex, prefix: "", suffix: "" } }, { note: text }); }} />
       )}
-      {sec && (
+      {sec && words && (
         <nav class="chapnav" dir="ltr" aria-label={t("reader.contents")}>
-          {prev ? <button class="btn ghost chapnav-prev" onClick={() => open({ section: prev.idx, block: 0 }, false)}><span class="chapnav-ico" aria-hidden="true">←</span><span class="chapnav-lbl">{title(prev)}</span></button> : <span />}
-          {next && <button class="btn chapnav-next" onClick={() => open({ section: next.idx, block: 0 }, false)}><span class="chapnav-lbl">{title(next)}</span><span class="chapnav-ico" aria-hidden="true">→</span></button>}
+          {prev ? <button class="btn ghost chapnav-prev" onClick={() => open({ section: prev.idx, block: 0 }, false)}><Icon d={ICON.back} size={18} /><span class="chapnav-lbl">{title(prev)}</span></button> : <span />}
+          {next && <button class="btn chapnav-next" onClick={() => open({ section: next.idx, block: 0 }, false)}><span class="chapnav-lbl">{title(next)}</span><Icon d={ICON.next} size={18} /></button>}
         </nav>
       )}
       {ReadAlong && prose.current && <ReadAlong.Bar prose={prose.current} startBlock={ReadAlong.block} lang={listenLang()} author={h?.meta.author} onClose={() => setReadAlong(null)} />}
-      {Listen && !ReadAlong && <Listen.ListenBar lang={listenLang()} onReadAlong={async () => {
+      {Listen && !ReadAlong && <Listen.ListenExtras lang={listenLang()} onReadAlong={async () => {
         const block = Listen.player.listen.on ? Listen.player.listen.block : currentBlock();
         Listen.player.stop();
         const m = await import("./read-along-ui"); setReadAlong({ Bar: m.ReadAlongBar, block });
@@ -722,76 +746,47 @@ export function Reader({ id }: { id: string }) {
           if (raw) a = { section: sec.idx, block: b, offset: 0, endBlock: b, endOffset: raw.length, exact: raw.slice(0, 220), prefix: "", suffix: "" };
         }
         if (!a) return;
-        void createMark(id, { at: a, color: lastColor() }).then(() => toast(t("listen.saved")), failed);
+        void markWords(id, marks, a, { color: lastColor() }).then(() => toast(t("listen.saved")), failed);
       }} />}
-      {(back.length > 0 || askReturn) && (
-        <div class="backchips" dir="ltr">
-          {back.length > 0 && <button class="backchip" onClick={() => { setAskReturn(false); goBack(); }}>← {t("reader.back")}</button>}
-          {askReturn && !panel && <button class="backchip" onClick={() => { setAskReturn(false); setPanel("ask"); }}>← {t("reader.ask")}</button>}
-        </div>
-      )}
       {note && <NotePopover {...note} book={id} onClose={() => setNote(null)} onGo={() => open({ section: note.n.section, block: note.n.block, frag: note.n.id.replace(/^s\d+-/, ""), flash: true })} />}
       {trBusy && <div class="trprogress" role="status" aria-live="polite">{t("reader.translating", { pct: trPct ?? 0 })}</div>}
-      {trMenu && (
-        <div class="popover trmenu" dir="ltr" role="menu" aria-label={t("reader.translateChapter")}>
-          <div class="row" style="justify-content:space-between;margin-bottom:6px">
-            <b class="small">{t("reader.translateChapter")}</b>
-            <button type="button" class="icon" aria-label={t("reader.close")} onClick={() => setTrMenu(false)}>×</button>
-          </div>
-          <div class="trgrid">
-            <button type="button" class={`chip small ${!trLang ? "on" : ""}`} onClick={() => void translateChapterTo(null)}>{t("reader.originalLang")}</button>
-            {([["es", "Español"], ["en", "English"], ["fr", "Français"], ["de", "Deutsch"], ["pt", "Português"], ["it", "Italiano"], ["ja", "日本語"], ["zh", "中文"], ["ko", "한국어"], ["ar", "العربية"]] as const).map(([code, label]) => (
-              <button key={code} type="button" class={`chip small ${trLang === code ? "on" : ""}`} onClick={() => void translateChapterTo(code)}>{label}</button>
-            ))}
-          </div>
-        </div>
-      )}
-      {sel && !panel && <SelectionBar x={sel.x} y={sel.y} onColor={c => void highlight(c)} tags={tagVocab.filter(v => v.count > 0).slice(0, 12).map(v => v.tag)} onTag={tg => void highlight(lastColor(), canon(tg, tagVocab))}
-        onUnderline={async () => { if (!sel) return; const a = sel.a; clearSel(); await createMark(id, { at: a, color: "yellow", style: "underline" }).catch(failed); }}
-        onLookUp={() => { if (!sel) return; const a = sel.a; const ctx = sec?.blocks[a.block] || a.exact; clearSel(); setLookupReq({ mode: isWordSel(a.exact) ? "define" : "translate", text: a.exact, context: ctx, a }); }}
+      {more && Panels && h && <Panels.More from={more} k={kindOf(h.meta)} title={h.meta.title} lang={trLang} busy={trBusy ? trPct ?? 0 : null} transcript={ytId && !watchOnly ? showTranscript : undefined} onClose={() => setMore(null)}
+        onPanel={setPanel} onTranslate={code => void translateChapterTo(code)} onBookmark={() => { const a = topAnchor(); if (a) void bookmark(a, innerWidth / 2, 80); }}
+        onTranscript={() => setShowTranscript(!showTranscript)} onAloud={timed && sec && !watchOnly && !podNeedsWords ? () => void startListen(true) : undefined} />}
+      {sel && !panel && Panels && <Panels.SelectionBar x={sel.x} y={sel.y} onColor={c => void highlight(c)} tags={tagVocab.filter(v => v.count > 0).slice(0, 12).map(v => v.tag)} onTag={tg => void highlight(lastColor(), canon(tg, tagVocab))}
+        onUnderline={async () => { if (!sel) return; const a = sel.a; clearSel(); await markWords(id, marks, a, { color: "yellow", style: "underline" }).catch(failed); }}
+        onLookUp={() => { lookUp(sel.a); clearSel(); }}
         onNote={() => { setDraft({ a: sel.a, x: sel.x, y: sel.y + 12, sticky: false }); clearSel(); }}
-        onCopy={() => { navigator.clipboard?.writeText(sel.a.exact); clearSel(); toast(t("reader.copied")); }}
+        onCopy={() => { navigator.clipboard?.writeText(sel.a.exact).then(() => toast(t("reader.copied")), failed); clearSel(); }}
         onShare={() => { const a = sel.a; clearSel(); void import("./share").then(s => s.openShare({ text: a.exact, author: h?.meta.author, source: h?.meta.title })).catch(console.warn); }}
-        onAsk={() => { const a = sel.a; setAskPic(null); setAskSel({ section: a.section, block: a.block, text: a.exact }); clearSel(); setPanel("ask"); }} />}
+        onAsk={() => { const a = sel.a; setAskPic(null); setAskSel({ ...a, text: a.exact }); clearSel(); setPanel("ask"); }} />}
       {lookupReq && Lookup && h && (
         <Lookup
           mode={lookupReq.mode}
           text={lookupReq.text}
-          context={lookupReq.context}
+          context={lookupReq.context} at={lookupReq.a.offset}
           bookTitle={h.meta.title}
           bookLang={h.meta.language}
           onAskAi={() => {
             const a = lookupReq.a;
             setAskPic(null);
-            setAskSel({ section: a.section, block: a.block, text: a.exact });
+            setAskSel({ ...a, text: a.exact });
             setLookupReq(null);
             setPanel("ask");
           }}
           onClose={() => setLookupReq(null)}
         />
       )}
-      {pic && <div class="popover seltools" dir="ltr" role="toolbar" aria-label={t("reader.picture")} style={{ left: pic.x + "px", top: pic.y + "px" }}>
-        {(t2 => t2 && <button onClick={() => { t2.classList.toggle("open"); setPic(null); }}>{t2.classList.contains("open") ? t("reader.hidePictureText") : t("reader.pictureText")}</button>)(pic.img.closest("figure, [data-b]")?.nextElementSibling?.matches('[data-t="imgtext"]') ? pic.img.closest("figure, [data-b]")!.nextElementSibling as HTMLElement : null)}
-        <button onClick={async () => { const blob = await (await fetch(pic.img.src)).blob().catch(() => null); setAskSel({ section: sec?.idx ?? 0, block: pic.block, text: pic.img.alt ? `(picture: ${pic.img.alt})` : "(picture)" }); setAskPic(blob); setPic(null); setPanel("ask"); }}>{t("reader.askPicture")}</button>
-        <button onClick={async () => {
-          const blob = await (await fetch(pic.img.src)).blob().catch(() => null);
-          setPic(null);
-          if (!blob) return;
-          const { saveTextClip } = await import("../wiser/clips");
-          await saveTextClip({ text: pic.img.alt || "", by: h?.meta.author || "", from: h?.meta.title || "", image: blob });
-          toast(t("reader.savedToClips"));
-        }}>{t("reader.saveToClips")}</button>
-        <button class="icon" aria-label={t("reader.close")} onClick={() => setPic(null)}>×</button>
-      </div>}
-      {draft && <NoteDraft x={draft.x} y={draft.y} sticky={draft.sticky} onClose={() => setDraft(null)}
-        onSave={(text, sticky) => createMark(id, sticky ? { at: draft.a, sticky: { side: "r", tint: "yellow" } } : { at: draft.a }, { note: text })} />}
-      {edit && editing && <MarkSheet m={editing} x={edit.x} y={edit.y} focusNote={edit.focusNote} tags={tagVocab} bookTitle={h?.meta.title} bookAuthor={h?.meta.author}
+      {draft && Panels && <Panels.NoteDraft x={draft.x} y={draft.y} sticky={draft.sticky} onClose={() => setDraft(null)}
+        onSave={(text, sticky) => sticky ? createMark(id, { at: draft.a, sticky: { side: "r", tint: "yellow" } }, { note: text }) : markWords(id, marks, draft.a, {}, { note: text })} />}
+      {edit && editing && Panels && <Panels.MarkSheet m={editing} x={edit.x} y={edit.y} focusNote={edit.focusNote} tags={tagVocab} bookTitle={h?.meta.title} bookAuthor={h?.meta.author}
         onAsk={editing.at?.exact ? () => {
-          setAskSel({ section: editing.at!.section, block: editing.at!.block, text: editing.at!.exact, markId: editing.id });
+          setAskSel({ ...editing.at!, text: editing.at!.exact, markId: editing.id });
           setAskPic(null);
           setEdit(null);
           setPanel("ask");
         } : undefined}
+        onLookUp={editing.at?.exact ? () => { setEdit(null); lookUp(editing.at!); } : undefined}
         onSaveThought={editing.at?.exact ? (noteText) => {
           void import("../wiser/data").then(async ({ putThought }) => {
             const now = Date.now();
@@ -813,12 +808,12 @@ export function Reader({ id }: { id: string }) {
         } : undefined}
         onClose={() => setEdit(null)} />}
       {panel && h && sec && (
-        <div class="panel" dir="ltr" role="dialog" aria-label={panel}>
-          <div class="ptop"><b>{{ contents: t("reader.contents"), search: t("reader.search"), type: t("reader.text"), marks: t("reader.marks"), ask: t("reader.ask") }[panel]}</b><button class="icon" aria-label={t("reader.close")} onClick={() => setPanel(null)}>×</button></div>
+        <div class="panel" dir="ltr" role="dialog" aria-labelledby="panel-name">
+          <div class="ptop"><b id="panel-name">{{ contents: t("reader.contents"), search: t("reader.search"), type: t("reader.text"), marks: t("reader.marks"), ask: t("reader.ask") }[panel]}</b><button class="icon" aria-label={t("reader.close")} onClick={() => setPanel(null)}><Icon d={ICON.close} size={20} /></button></div>
           {Panels && panel === "contents" && <Panels.Contents h={h} current={sec.idx} currentBlock={curBlock} onPick={t => { if (ytId) setShowTranscript(true); open({ section: t.section, block: t.block }, false); }} />}
-          {Panels && panel === "search" && <Panels.Search id={id} k={kindOf(h.meta)} title={h.meta.title} onPick={x => { if (ytId) setShowTranscript(true); open({ section: x.section, block: x.block, flash: true }); }} />}
+          {Panels && panel === "search" && <Panels.Search id={id} k={kindOf(h.meta)} title={h.meta.title} />}
           {Panels && panel === "type" && <Panels.TypePanel pdf={h.meta.format === "pdf"} />}
-          {panel === "ask" && (Ask ? <Ask book={{ id, title: h.meta.title, author: h.meta.author, kind: kindOf(h.meta) }} sourceUrl={h.meta.sourceUrl} onSeekVideo={timed ? seekVideo : undefined} videoSection={timed ? sec?.idx : undefined} videoHeadings={videoHeadings} noTranscript={watchOnly} toc={h.toc} selection={askSel} picture={askPic} chapterOf={chapterOf} place={placeShown}
+          {panel === "ask" && (Ask ? <Ask book={{ id, title: h.meta.title, author: h.meta.author, kind: kindOf(h.meta) }} sourceUrl={h.meta.sourceUrl} onSeekVideo={timed ? seekVideo : undefined} videoSection={timed ? sec?.idx : undefined} noTranscript={watchOnly} toc={h.toc} selection={askSel} picture={askPic} chapterOf={chapterOf} place={placeShown}
             onMarkRemoved={mid => { const m = marks.find(x => x.id === mid); if (m) void removeMark(m); }}
             onSaveMarkNote={(mid, note) => { const m = marks.find(x => x.id === mid); if (m) void saveMarkNote(m, m.note ? `${m.note}\n\n${note}` : note); }}
             onHighlightQuote={async (quote, note) => {
@@ -854,8 +849,8 @@ export function Reader({ id }: { id: string }) {
               }
               return false;
             }}
-            onCite={(s, b) => { if (ytId) setShowTranscript(true); open({ section: s, block: b, flash: true }); if (innerWidth < 700) { setAskReturn(true); setPanel(null); } }} /> : <p class="muted">{t("reader.loading")}</p>)}
-          {Panels && panel === "marks" && <Panels.MarksPanel book={id} marks={marks} chapterOf={s => (c => c === h.meta.title ? "" : c)(chapterOf(s))} onPick={m => { if (ytId) setShowTranscript(true); open({ section: m.at!.section, block: m.at!.block, flash: true }); }} onEdit={m => setEdit({ id: m.id, x: innerWidth / 2, y: 80 })} />}
+            onCite={(s, b) => { if (ytId) setShowTranscript(true); open({ section: s, block: b, flash: true }); if (innerWidth < 700) setPanel(null); }} /> : <p class="muted">{t("reader.loading")}</p>)}
+          {Panels && panel === "marks" && <Panels.MarksPanel book={id} marks={marks} chapterOf={(s, b) => (c => c === h.meta.title ? "" : c)(chapterOf(s, b))} onPick={m => { if (ytId) setShowTranscript(true); open({ section: m.at!.section, block: m.at!.block, flash: true }); }} onEdit={m => setEdit({ id: m.id, x: innerWidth / 2, y: 80 })} />}
         </div>
       )}
     </div>

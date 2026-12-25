@@ -3,6 +3,7 @@
 // and live DeepSeek API calls via VIC_AI_KEY_FILE (never hardcoded or logged).
 import { deflateSync } from "node:zlib";
 import { aiKey } from "../lib/senses.mjs";
+import { row } from "../../e2e/engine.mjs";
 
 // Build a genuine 1200x800 high-contrast scenic sunset-over-mountains-and-lake PNG so photo-background
 // testing exercises real dynamic range (bright sun/sky, textured mountains, dark foreground trees, ripples).
@@ -106,7 +107,7 @@ export default async ({ page, ctx, base, note, shot, form, scheme }) => {
   const liveThoughtRawMd = /(?:^|\s)#{1,3}\s|\*\*|FOLLOWUPS:/.test(liveThought);
 
   // 2. Upload REAL 1200x800 scenic photo in Settings -> Appearance -> test BOTH Dark and Light + Blur 0 & 12!
-  await page.locator("header.bar nav a", { hasText: /Settings/i }).click();
+  await page.locator("header.bar .gear").click();
   await page.waitForSelector(".setnav");
   await page.locator(".setnav-row", { hasText: /Appearance/i }).click();
   await page.waitForSelector(".bgpick");
@@ -185,9 +186,7 @@ export default async ({ page, ctx, base, note, shot, form, scheme }) => {
       const el = document.querySelector(".prose [data-b]");
       return { b: el?.getAttribute("data-b") || "0", text: (el?.textContent || "").trim() };
     });
-    await page.locator(".rbar button.trbtn").click();
-    await page.waitForSelector(".trmenu");
-    await page.locator(".trmenu button", { hasText: "Español" }).click();
+    await page.locator(".rbar > button").last().click(); await page.locator(".sh-row", { hasText: "Translate chapter" }).click(); await row(page, "Español");
     await page.waitForFunction(({ b, text }) => {
       const el = document.querySelector(`.prose [data-b="${b}"]`);
       return !!el && (el.textContent || "").trim().length > 20 && (el.textContent || "").trim() !== text;
@@ -196,9 +195,7 @@ export default async ({ page, ctx, base, note, shot, form, scheme }) => {
     liveTranslatedSample = await page.evaluate(b => (document.querySelector(`.prose [data-b="${b}"]`)?.textContent || "").trim(), visBlock.b);
     liveTranslateEs = liveTranslatedSample.length > 20 && liveTranslatedSample !== visBlock.text;
     await shot("06b-live-deepseek-translate-es");
-    await page.locator(".rbar button.trbtn").click();
-    await page.waitForSelector(".trmenu");
-    await page.locator(".trmenu button").first().click(); // Original
+    await page.locator(".rbar > button").last().click(); await page.locator(".sh-row", { hasText: "Translate chapter" }).click(); await row(page, "Original");
     await page.waitForTimeout(200);
 
     // 4. LIVE DeepSeek Experiment B: Ideas > Chat (Library Brain real synthesis!)
@@ -228,7 +225,7 @@ export default async ({ page, ctx, base, note, shot, form, scheme }) => {
   await shot("08-ideas-list-inspector");
 
   // 6. Spanish (`es`) locale mobile layout audit across Library, Places, Ideas, Discover!
-  await page.locator("header.bar nav a", { hasText: /Settings/i }).click();
+  await page.locator("header.bar .gear").click();
   await page.waitForSelector(".page.settings .lang select");
   await page.locator(".page.settings .lang select").selectOption("es");
   await page.waitForTimeout(300);
@@ -238,7 +235,7 @@ export default async ({ page, ctx, base, note, shot, form, scheme }) => {
     await page.locator("header.bar nav a", { hasText: navRe }).click();
     await page.waitForTimeout(300);
     const { overflow, placesClip } = await page.evaluate(() => {
-      const pt = document.querySelector(".seg.places-tabs");
+      const pt = document.querySelector(".places-tabs");
       return {
         overflow: document.documentElement.scrollWidth > window.innerWidth + 1,
         placesClip: pt ? pt.scrollWidth > pt.clientWidth + 4 : false,
@@ -249,7 +246,7 @@ export default async ({ page, ctx, base, note, shot, form, scheme }) => {
   }
 
   // Restore English cleanly
-  await page.locator("header.bar nav a", { hasText: /Ajustes/i }).click();
+  await page.locator("header.bar .gear").click();
   await page.locator(".page.settings .lang select").selectOption("en");
 
   m = {

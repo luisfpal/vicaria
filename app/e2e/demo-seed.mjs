@@ -238,7 +238,7 @@ async function askLive(page, { base, plan, byslug, bodies, positions, key, budge
   for (const c of cardJobs) {
     if (spent > budget) break;
     await open(c.slug, c.at);
-    await page.getByRole("button", { name: "More", exact: true }).click().catch(() => {}); await page.getByRole("radio", { name: "Chapter card" }).click();
+    await page.locator(".panel").getByRole("button", { name: "Options", exact: true }).click().catch(() => {}); await page.getByRole("radio", { name: "Chapter card" }).click();
     await page.getByRole("button", { name: "Make the card" }).click();
     await page.getByRole("button", { name: "Make it again" }).waitFor({ timeout: 120000 });
     console.log(`card ${c.slug.slice(0, 30)}   ~$${spent.toFixed(3)}`);

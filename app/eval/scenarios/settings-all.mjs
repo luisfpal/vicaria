@@ -113,7 +113,7 @@ export default async ({ page, ctx, base, note, shot }) => {
 
   // 1. Open Library -> Settings main screen
   await page.goto(`${base}/`, { waitUntil: "networkidle" });
-  await page.locator("header.bar nav a", { hasText: /Settings/i }).click();
+  await page.locator("header.bar .gear").click();
   await page.waitForSelector(".page.settings");
   await page.waitForTimeout(300);
   await shot("settings-main");
@@ -370,7 +370,7 @@ export default async ({ page, ctx, base, note, shot }) => {
   await page.locator(".card-more").first().click();
   await page.locator("[role=dialog] button.danger", { hasText: /Remove/i }).first().click();
   await page.waitForTimeout(300);
-  await page.locator("header.bar nav a", { hasText: /Settings/i }).click();
+  await page.locator("header.bar .gear").click();
   await page.waitForSelector("#deleted-books", { timeout: 6000 });
   await page.locator("#deleted-books summary").click();
   await page.waitForTimeout(200);

@@ -1,12 +1,12 @@
-Vicaria is a free, local-first reader for books, essays, YouTube talks, and your own saved clips.
+Vicaria is a free, local-first library for books, papers, articles, podcasts, YouTube talks, posts, and your own clips.
 
-Open any DRM-free EPUB or PDF, paste an essay or Substack link to read offline, save a YouTube talk with its transcript, or import phrases and photos into Clips without cluttering your Library.
+Open any DRM-free EPUB or PDF, share an article, a podcast episode, a YouTube talk or a thread on X to Vicaria without leaving what you were doing, or import phrases and photos into Clips without cluttering your Library.
 
-<b>Ask one book, or your whole library.</b> Answers cite their passages and draw diagrams when they help. Inside a book, only what you have already read is sent by default so nothing is spoiled. In Ideas, ask across every book, article, highlight, clip, and mental model in saved threads.
+<b>Ask one book, or your whole library.</b> Answers cite their passages and draw diagrams when they help. Inside a book, only what you have already read is sent by default so nothing is spoiled. You can also ask one shelf or everything you have saved: the full text is searched on your device, and each citation opens the paragraph it comes from.
 
 <b>Clips, Daily review, and Ideas.</b> Highlight in six named colours, save standalone phrases and hundreds of gallery photos in Places > Clips, group them by similarity, and revisit them in calm five-card spaced-repetition sessions with one-tap Apply actions and optional active recall. Tie passages to 81 mental models in 10 disciplines and explore how your reading connects.
 
-<b>Listen offline.</b> Read any book, essay, or clip aloud with on-device neural voices, lock-screen media controls, full-book audio podcasts, and hands-free voice chat.
+<b>Listen offline.</b> Podcasts, videos and any text read aloud share one player, with on-device neural voices, lock-screen media controls, full-book audio podcasts, and hands-free voice chat.
 
 <b>Share quote cards.</b> Export any highlight, clip, thought, or lesson as a clean PNG card or plain text, or export your book notes as an annotated EPUB.
 

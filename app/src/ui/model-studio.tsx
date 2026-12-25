@@ -2,13 +2,15 @@
 // mental model with persistent multi-thread conversations, rich markdown/math/diagram rendering,
 // clickable library citations, Saved Prompts (Skills), live Voice Conversation (Talk), Voice Picker,
 // clickable follow-ups, Listen aloud, Save insight to Wiser, dictation, branching, and Undo on delete.
-import { useEffect, useRef, useState } from "preact/hooks";
-import { SpeakControls } from "./speak-controls";
+import { Icon, ICON } from "./icons";
+import { focusOnce } from "./sheet";
+import { wakeVoice } from "../core/wake";
+import { useEffect, useMemo, useRef, useState } from "preact/hooks";
+import { SpeakButton } from "./speak-controls";
 import { t, lang } from "../core/i18n";
 import { renderAnswer, hasMath, type KatexLike } from "../ai/render";
 import { extractFollowUps } from "../ai/ask";
 import {
-  LIBRARY_SCOPE,
   deleteModelThread,
   loadModelThreads,
   makeThreadTitle,
@@ -50,10 +52,12 @@ export function RichStudioAnswer({
   text,
   booksList = [],
   onOpenBook,
+  sources,
 }: {
   text: string;
   booksList?: { id: string; title: string }[];
   onOpenBook?: (bookId: string) => void;
+  sources?: { id: string; book: string; title: string; section: number; block: number }[]; // what the numbers in it point at
 }) {
   const [kx, setKx] = useState<KatexLike | null>(() => studioKatex);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -65,7 +69,9 @@ export function RichStudioAnswer({
     }
   }, [text, kx]);
 
-  const html = renderAnswer(text, { katex: kx });
+  const byId = useMemo(() => new Map((sources ?? []).map(x => [x.id, x])), [sources]);
+  const html = renderAnswer(text, { katex: kx, sent: new Set(byId.keys()), label: id => { const n = byId.get(id)?.title ?? id; return n.length > 30 ? n.slice(0, 29).trimEnd() + "…" : n; } });
+  const openCite = (e: MouseEvent) => { const at = byId.get((e.target as HTMLElement).closest<HTMLElement>("button.cite[data-cite]")?.dataset.cite ?? ""); if (at) go(`/book/${at.book}?s=${at.section}&b=${at.block}`); };
 
   useEffect(() => {
     const root = rootRef.current;
@@ -126,7 +132,7 @@ export function RichStudioAnswer({
     }
   }, [html, booksList, onOpenBook]);
 
-  return <div ref={rootRef} class="answer" dangerouslySetInnerHTML={{ __html: html }} />;
+  return <div ref={rootRef} class="answer" onClick={openCite} dangerouslySetInnerHTML={{ __html: html }} />;
 }
 
 export type StudioTarget =
@@ -134,11 +140,6 @@ export type StudioTarget =
       kind: "model";
       model: { id: string; name: string; line: string; discipline: string };
       tied: Passage[];
-    }
-  | {
-      kind: "library";
-      passages: Passage[];
-      modelNames: string[];
     };
 
 export function ModelStudio({
@@ -154,7 +155,7 @@ export function ModelStudio({
   onCountChange?: (scopeId: string, count: number) => void;
   onClose: () => void;
 }) {
-  const scopeId = target.kind === "model" ? target.model.id : LIBRARY_SCOPE;
+  const scopeId = target.model.id;
   const [threads, setThreads] = useState<ModelThread[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
@@ -167,7 +168,7 @@ export function ModelStudio({
   const [activeSkill, setActiveSkill] = useState<Skill | null>(null);
   const [talking, setTalking] = useState(false);
   const [VoiceModal, setVoiceModal] = useState<typeof import("./voice-chat").VoiceChat | null>(null);
-  const stopRef = useRef<AbortController | null>(null);
+  const stopRef = useRef<AbortController | null>(null), writing = useRef(""); // the thread an answer is being written in
   const bodyRef = useRef<HTMLDivElement>(null);
   const stickBottom = useRef(true);
   const dictation = useDictation({ text: input, setText: setInput });
@@ -246,7 +247,7 @@ export function ModelStudio({
 
     const now = Date.now();
     const baseThread: ModelThread = activeThread ?? newModelThread(
-      customTitle || makeThreadTitle(q, target.kind === "model" ? target.model.name : t("studio.libraryTitle")),
+      customTitle || makeThreadTitle(q, target.model.name),
     );
     const userTurn: ModelTurn = { role: "user", content: q, at: now };
     const historyForAi = baseThread.turns
@@ -258,41 +259,29 @@ export function ModelStudio({
       updatedAt: now,
       turns: [...baseThread.turns, userTurn],
     };
-    setActiveId(pendingThread.id);
+    setActiveId(pendingThread.id); writing.current = pendingThread.id;
+    const gone = () => writing.current !== pendingThread.id; // removed while it was answered: it is not written back
     setThreads(prev => [pendingThread, ...prev.filter(x => x.id !== pendingThread.id)]);
 
     let acc = "";
     try {
       const tiesMod = await import("../ai/ties");
-      const answer = target.kind === "model"
-        ? await tiesMod.askAboutModel(
+      const answer = await tiesMod.askAboutModel(
             r.route, r.key, target.model, target.tied,
             booksList.map(b => ({ title: b.title, author: b.author })),
             historyForAi, q, L,
             delta => { acc += delta; setDraft(acc); },
             ac.signal,
             { skill: activeSkill },
-          )
-        : await tiesMod.askLibrary(
-            r.route, r.key,
-            {
-              books: booksList.map(b => ({ id: b.id, title: b.title, author: b.author, kind: b.kind, tags: b.tags })),
-              passages: target.passages,
-              models: target.modelNames.map(name => ({ id: name, name, discipline: "", line: "", books: [] })),
-              skill: activeSkill,
-            },
-            historyForAi, q, L,
-            delta => { acc += delta; setDraft(acc); },
-            ac.signal,
           );
       const finished: ModelThread = {
         ...pendingThread,
         updatedAt: Date.now(),
         turns: [...pendingThread.turns, { role: "assistant", content: answer, at: Date.now() }],
       };
+      if (gone()) return;
       const saved = await saveModelThread(scopeId, finished);
       setThreads(saved);
-      setActiveId(finished.id);
       onCountChange?.(scopeId, saved.length);
     } catch (e) {
       const aborted = ac.signal.aborted;
@@ -308,9 +297,9 @@ export function ModelStudio({
           { role: "assistant", content: partial, at: Date.now(), error: errText },
         ],
       };
+      if (gone()) return;
       const saved = await saveModelThread(scopeId, errored);
       setThreads(saved);
-      setActiveId(errored.id);
       onCountChange?.(scopeId, saved.length);
     } finally {
       stopRef.current = null;
@@ -322,7 +311,7 @@ export function ModelStudio({
   async function appendSpokenTurn(userText: string, assistantText: string) {
     const now = Date.now();
     const baseThread: ModelThread = activeThread ?? newModelThread(
-      makeThreadTitle(userText, target.kind === "model" ? target.model.name : t("studio.libraryTitle")),
+      makeThreadTitle(userText, target.model.name),
     );
     const updated: ModelThread = {
       ...baseThread,
@@ -340,7 +329,7 @@ export function ModelStudio({
   }
 
   async function removeThread(tid: string) {
-    if (busy) stopRef.current?.abort();
+    if (busy && writing.current === tid) { writing.current = ""; stopRef.current?.abort(); }
     const { threads: next, removed } = await deleteModelThread(scopeId, tid);
     setThreads(next);
     setActiveId(cur => (cur === tid ? (next[0]?.id ?? null) : cur));
@@ -374,14 +363,12 @@ export function ModelStudio({
     if (!body) return;
     const [{ putThought }, { dayOf }] = await Promise.all([import("../wiser/data"), import("../wiser/budget")]);
     const now = Date.now();
-    const tags = target.kind === "model"
-      ? [target.model.discipline, target.model.name].filter(Boolean)
-      : ["Library"];
+    const tags = [target.model.discipline, target.model.name].filter(Boolean);
     await putThought({
       id: `ms-${now.toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
       text: body.slice(0, 1180),
-      from: target.kind === "model" ? target.model.name : t("studio.libraryTitle"),
-      by: target.kind === "model" ? target.model.discipline : undefined,
+      from: target.model.name,
+      by: target.model.discipline,
       domain: tags[0],
       tags,
       kind: "note",
@@ -399,25 +386,16 @@ export function ModelStudio({
     } catch { /* ignore */ }
   }
 
-  const starters: { label: string; prompt: string }[] = target.kind === "model"
-    ? [
-        { label: t("studio.starterExplain"), prompt: t("tree.explainPrompt") },
-        { label: t("studio.starterLibrary"), prompt: t("studio.starterLibraryPrompt") },
-        { label: t("studio.starterFails"), prompt: t("studio.starterFailsPrompt") },
-        { label: t("studio.starterChecklist"), prompt: t("studio.starterChecklistPrompt") },
-      ]
-    : [
-        { label: t("studio.libSynth"), prompt: t("studio.libSynthPrompt") },
-        { label: t("studio.libDisagree"), prompt: t("studio.libDisagreePrompt") },
-        { label: t("studio.libPatterns"), prompt: t("studio.libPatternsPrompt") },
-        { label: t("studio.libAction"), prompt: t("studio.libActionPrompt") },
-      ];
+  const starters: { label: string; prompt: string }[] = [
+    { label: t("studio.starterExplain"), prompt: t("tree.explainPrompt") },
+    { label: t("studio.starterLibrary"), prompt: t("studio.starterLibraryPrompt") },
+    { label: t("studio.starterFails"), prompt: t("studio.starterFailsPrompt") },
+    { label: t("studio.starterChecklist"), prompt: t("studio.starterChecklistPrompt") },
+  ];
 
-  const title = target.kind === "model" ? target.model.name : t("studio.libraryTitle");
-  const subtitle = target.kind === "model"
-    ? target.model.line
-    : t("studio.librarySub", { books: booksList.length, notes: target.passages.length });
-  const badge = target.kind === "model" ? target.model.discipline : t("ideas.title");
+  const title = target.model.name;
+  const subtitle = target.model.line;
+  const badge = target.model.discipline;
 
   return (
     <div class="studio-backdrop" role="dialog" aria-modal={true} aria-label={title} onClick={closeClean}>
@@ -428,7 +406,7 @@ export function ModelStudio({
             <h2>{title}</h2>
             {subtitle && <p class="muted small">{subtitle}</p>}
           </div>
-          <button type="button" class="gctl" aria-label={t("reader.close")} onClick={closeClean}>✕</button>
+          <button type="button" class="gctl" aria-label={t("reader.close")} onClick={closeClean}><Icon d={ICON.close} size={20} /></button>
         </header>
 
         <div class="studio-threads" role="tablist" aria-label={t("studio.threadsLabel")}>
@@ -482,7 +460,7 @@ export function ModelStudio({
                   type="text"
                   value={renameVal}
                   maxLength={80}
-                  autoFocus
+                  ref={focusOnce}
                   style="flex:1;min-width:0"
                   onInput={e => setRenameVal((e.target as HTMLInputElement).value)}
                 />
@@ -503,7 +481,7 @@ export function ModelStudio({
           </div>
         )}
 
-        {target.kind === "model" && target.tied.length > 0 && (
+        {target.tied.length > 0 && (
           <details class="studio-passages">
             <summary class="small">{t("studio.tiedPassages", { n: target.tied.length })}</summary>
             <div class="studio-passages-list">
@@ -528,7 +506,7 @@ export function ModelStudio({
             <p class="muted small">{t("chat.loading")}</p>
           ) : turns.length === 0 && !busy ? (
             <div class="studio-empty">
-              <p class="muted">{target.kind === "model" ? t("studio.emptyModel") : t("studio.emptyLibrary")}</p>
+              <p class="muted">{t("studio.emptyModel")}</p>
               <div class="studio-starters">
                 {starters.map(s => (
                   <button key={s.label} type="button" class="chip small" onClick={() => void send(s.prompt, s.label)}>
@@ -560,14 +538,14 @@ export function ModelStudio({
                     )}
                     {parsed.body && (
                       <div class="row ans-tools">
-                        <SpeakControls
+                        <SpeakButton
                           text={parsed.body}
                           lang={L}
                           title={title}
                           sourceId={`studio:${activeThread?.id || "new"}:${idx}`}
                         />
                         <button type="button" class="link small" onClick={() => void saveInsightToWiser(turn.content)}>
-                          ★ {t("studio.saveInsight")}
+                          {t("studio.saveInsight")}
                         </button>
                         <button type="button" class="link small" onClick={() => void copyAnswer(turn.content)}>
                           {t("studio.copy")}
@@ -585,7 +563,7 @@ export function ModelStudio({
                       </p>
                     )}
                     {isLatest && parsed.followUps.length > 0 && (
-                      <div class="row quickprompts followups" style="margin-top:10px">
+                      <div class="row quickprompts followups">
                         {parsed.followUps.map((fq, fi) => (
                           <button key={fi} type="button" class="chip small" onClick={() => void send(fq)}>
                             {fq}
@@ -612,7 +590,7 @@ export function ModelStudio({
             rows={2}
             value={input}
             disabled={busy}
-            placeholder={target.kind === "model" ? t("tree.askModelPlaceholder", { name: target.model.name }) : t("studio.askLibraryPlaceholder")}
+            placeholder={t("tree.askModelPlaceholder", { name: target.model.name })}
             aria-label={t("chat.question")}
             onInput={e => setInput((e.target as HTMLTextAreaElement).value)}
             onKeyDown={e => {
@@ -630,7 +608,7 @@ export function ModelStudio({
                 class="chip small"
                 title={t("studio.talkHint")}
                 onClick={async () => {
-                  if (!VoiceModal) { const m = await import("./voice-chat"); setVoiceModal(() => m.VoiceChat); }
+                  wakeVoice(); if (!VoiceModal) { const m = await import("./voice-chat"); setVoiceModal(() => m.VoiceChat); }
                   setTalking(true);
                 }}
               >
@@ -659,23 +637,11 @@ export function ModelStudio({
               const [{ activeRoute }, tiesMod] = await Promise.all([import("../ai/providers"), import("../ai/ties")]);
               const r = activeRoute();
               if (!r) throw new Error(t("ideas.aiNeedKey"));
-              return target.kind === "model"
-                ? tiesMod.askAboutModel(
+              return tiesMod.askAboutModel(
                     r.route, r.key, target.model, target.tied,
                     booksList.map(b => ({ title: b.title, author: b.author })),
                     history, q, L, onDelta, signal,
                     { skill: activeSkill, spoken: true },
-                  )
-                : tiesMod.askLibrary(
-                    r.route, r.key,
-                    {
-                      books: booksList.map(b => ({ id: b.id, title: b.title, author: b.author, kind: b.kind, tags: b.tags })),
-                      passages: target.passages,
-                      models: target.modelNames.map(name => ({ id: name, name, discipline: "", line: "", books: [] })),
-                      skill: activeSkill,
-                      spoken: true,
-                    },
-                    history, q, L, onDelta, signal,
                   );
             },
             onTurn: (u, a) => { void appendSpokenTurn(u, a); },

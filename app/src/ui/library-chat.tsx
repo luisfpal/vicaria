@@ -2,10 +2,13 @@
 // across the reader's entire interconnected network (books, essays, X posts, highlights, mental models,
 // lattice links, and saved Thoughts), customizable with Saved Prompts (Skills), multi-thread history
 // with branching, on-the-spot natural voice selection, dictation, and hands-free Voice Conversation (Talk).
+import { Icon, ICON } from "./icons";
+import { focusOnce } from "./sheet";
+import { wakeVoice } from "../core/wake";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
-import { SpeakControls } from "./speak-controls";
+import { SpeakButton } from "./speak-controls";
 import { t, lang } from "../core/i18n";
-import { extractFollowUps } from "../ai/ask";
+import { extractFollowUps, namedCites } from "../ai/ask";
 import {
   LIBRARY_SCOPE,
   deleteModelThread,
@@ -19,16 +22,20 @@ import {
 } from "../ai/model-chats";
 import { loadSkills, onSkills, type Skill } from "../ai/skills";
 import { canRecord } from "../ai/whisper";
+import { howMany } from "../core/kinds";
 import { loadSemanticLinks, type IdeaBook, type SemanticLink } from "../core/ideas";
 import { onDoc, readDoc } from "../core/docs";
 import { allModels, asTies, disciplineName, modelInfo, setOwnDisciplines, setOwnModels, splitKey, type Passage, type Ties } from "../core/tree";
-import type { LibraryBrainContext, LibraryBrainLink, LibraryBrainModel, LibraryBrainThought } from "../ai/ties";
+import type { LibraryBrainContext, LibrarySource, LibraryBrainLink, LibraryBrainModel, LibraryBrainThought } from "../ai/ties";
+import { librarySearch } from "./library-search";
 import { RichStudioAnswer } from "./model-studio";
 import { useDictation, MicButton } from "./mic";
 import { VoicePickerButton } from "./voice-picker";
 import { books as worker, go, toast } from "./state";
+import type { Shelves } from "../core/shelves";
 
 const L = lang === "es" ? "es" : "en";
+const readShelves = (): Shelves => { const s = readDoc("shelves") as Partial<Shelves> | null; return { names: s?.names ?? [], map: s?.map ?? {} }; };
 
 interface BuiltinLens {
   id: string;
@@ -45,14 +52,16 @@ function builtinLenses(): BuiltinLens[] {
 }
 
 export function LibraryChat({
-  booksList,
+  booksList: everything,
   initialFresh = false,
   initialPrompt = null,
+  initialShelf = "",
   onSeedConsumed,
 }: {
   booksList: IdeaBook[];
   initialFresh?: boolean;
   initialPrompt?: string | null;
+  initialShelf?: string;
   onSeedConsumed?: () => void;
 }) {
   const [threads, setThreads] = useState<ModelThread[]>([]);
@@ -63,14 +72,25 @@ export function LibraryChat({
   const [input, setInput] = useState(() => initialPrompt || "");
   const [busy, setBusy] = useState(false);
   const [draft, setDraft] = useState("");
+  const [found, setFound] = useState<LibrarySource[] | null>(null); // what the search brought, while the answer is written
   const [renaming, setRenaming] = useState(false);
   const [renameVal, setRenameVal] = useState("");
   const [autoSpeak, setAutoSpeak] = useState(() => {
     try { return localStorage.getItem("vic:libchat:speak") === "1"; } catch { return false; }
   });
 
+  // What the chat reads: everything, or one shelf. A conversation keeps the shelf it began with, so choosing another
+  // starts a new one: an answer from one shelf is never carried on over other sources.
+  const [shelves, setShelves] = useState(readShelves);
+  const [pickedShelf, setPickedShelf] = useState(initialShelf);
+  const activeThread = activeId ? threads.find(x => x.id === activeId) ?? null : null;
+  const wantedShelf = activeThread ? activeThread.shelf ?? "" : pickedShelf;
+  const shelf = shelves.names.includes(wantedShelf) ? wantedShelf : "";
+  const title = shelf ? t("shelf.title", { name: shelf }) : t("studio.libraryTitle");
+  const booksList = useMemo(() => shelf ? everything.filter(b => shelves.map[b.id]?.includes(shelf)) : everything, [everything, shelf, shelves]);
+
   // Interconnected network context loaded once & refreshed when library changes
-  const [passages, setPassages] = useState<Passage[]>([]);
+  const [allPassages, setPassages] = useState<Passage[]>([]);
   const [ties, setTies] = useState<Ties>(() => {
     setOwnDisciplines(readDoc("mydisciplines"));
     setOwnModels(readDoc("mymodels"));
@@ -78,8 +98,13 @@ export function LibraryChat({
   });
   const [docTick, setDocTick] = useState(0);
   const [links, setLinks] = useState<SemanticLink[]>(() => loadSemanticLinks());
-  const [thoughts, setThoughts] = useState<LibraryBrainThought[]>([]);
+  const [allThoughts, setThoughts] = useState<LibraryBrainThought[]>([]);
   const [mentors, setMentors] = useState<string[]>([]);
+  const { passages, thoughts } = useMemo(() => {
+    if (!shelf) return { passages: allPassages, thoughts: allThoughts };
+    const ids = new Set(booksList.map(b => b.id)), titles = new Set(booksList.map(b => b.title));
+    return { passages: allPassages.filter(p => ids.has(p.book)), thoughts: allThoughts.filter(x => x.from && titles.has(x.from)) };
+  }, [allPassages, allThoughts, booksList, shelf]);
   const [showAllSrcBooks, setShowAllSrcBooks] = useState(false);
   const [showAllSrcMentors, setShowAllSrcMentors] = useState(false);
 
@@ -91,7 +116,7 @@ export function LibraryChat({
   const [talking, setTalking] = useState(false);
   const [VoiceModal, setVoiceModal] = useState<typeof import("./voice-chat").VoiceChat | null>(null);
 
-  const stopRef = useRef<AbortController | null>(null);
+  const stopRef = useRef<AbortController | null>(null), writing = useRef(""); // the thread an answer is being written in
   const bodyRef = useRef<HTMLDivElement>(null);
   const stickBottom = useRef(true);
   const dictation = useDictation({ text: input, setText: setInput });
@@ -105,6 +130,7 @@ export function LibraryChat({
       setDocTick(n => n + 1);
     }
     if (k === "links") setLinks(loadSemanticLinks());
+    if (k === "shelves") setShelves(readShelves());
   }), []);
 
   useEffect(() => {
@@ -113,7 +139,7 @@ export function LibraryChat({
       .then(list => {
         if (!alive) return;
         setThreads(list);
-        if (initialFresh || initialPrompt || list.length === 0) setActiveId(null);
+        if (initialFresh || initialPrompt || initialShelf || list.length === 0) setActiveId(null);
         else setActiveId(list[0].id);
         setLoaded(true);
       })
@@ -122,7 +148,8 @@ export function LibraryChat({
   }, [initialFresh]);
 
   useEffect(() => {
-    if (!initialPrompt || !loaded) return;
+    if (!loaded) return;
+    if (!initialPrompt) { if (initialShelf) onSeedConsumed?.(); return; }
     setActiveId(null);
     setInput(initialPrompt);
     onSeedConsumed?.();
@@ -154,7 +181,7 @@ export function LibraryChat({
       );
     });
     return () => { alive = false; };
-  }, [booksList.length]);
+  }, [everything.length]);
 
   useEffect(() => () => {
     stopRef.current?.abort();
@@ -203,29 +230,30 @@ export function LibraryChat({
   const brainLinks: LibraryBrainLink[] = useMemo(() => {
     const titleById = new Map(booksList.map(b => [b.id, b.title]));
     return links
-      .filter(l => l.status === "accepted")
+      .filter(l => l.status === "accepted" && (!shelf || (titleById.has(l.from) && titleById.has(l.to))))
       .map(l => ({
         from: titleById.get(l.from) || l.from,
         to: titleById.get(l.to) || l.to,
         rel: l.relation,
         note: l.reason,
       }));
-  }, [links, booksList]);
+  }, [links, booksList, shelf]);
 
   const activeModelCount = useMemo(() => brainModels.filter(m => m.books.length > 0).length, [brainModels]);
 
   const buildBrainContext = (spoken = false): LibraryBrainContext => ({
-    books: booksList.map(b => ({ id: b.id, title: b.title, author: b.author, kind: b.kind, tags: b.tags })),
+    books: booksList.map(b => ({ id: b.id, title: b.title, author: b.author, kind: b.kind, tags: b.tags, language: b.language })),
     passages,
     models: brainModels,
     links: brainLinks,
     thoughts,
-    mentors,
+    mentors: shelf ? [] : mentors,
+    shelf,
     skill: activeLens ? { name: activeLens.name, prompt: activeLens.prompt } : null,
     spoken,
+    search: librarySearch(booksList.map(b => ({ id: b.id, title: b.title, author: b.author, kind: b.kind, tags: b.tags, language: b.language }))),
   });
 
-  const activeThread = activeId ? threads.find(x => x.id === activeId) ?? null : null;
   const turns: ModelTurn[] = activeThread?.turns ?? [];
 
   useEffect(() => {
@@ -241,40 +269,43 @@ export function LibraryChat({
 
   async function send(question: string, customTitle?: string) {
     const q = question.trim();
-    if (!q || busy) return;
-    const { activeRoute } = await import("../ai/providers");
-    const r = activeRoute();
-    if (!r) { toast(t("ideas.aiNeedKey")); return; }
-
+    if (!q || busy || stopRef.current) return;
     const ac = new AbortController();
     stopRef.current = ac;
+    if (autoSpeak) wakeVoice();
+    const { activeRoute } = await import("../ai/providers");
+    const r = activeRoute();
+    if (!r) { stopRef.current = null; toast(t("ideas.aiNeedKey")); return; }
+
     stickBottom.current = true;
     setBusy(true);
-    setDraft("");
+    setDraft(""); setFound(null);
     setInput("");
 
     const now = Date.now();
     const baseThread: ModelThread = activeThread ?? newModelThread(
-      customTitle || makeThreadTitle(q, t("studio.libraryTitle")),
+      customTitle || makeThreadTitle(q, title),
+      shelf,
     );
     const userTurn: ModelTurn = { role: "user", content: q, at: now };
     const historyForAi = baseThread.turns
       .filter(x => !x.error && x.content.trim())
-      .map(x => ({ role: x.role, content: x.role === "assistant" ? extractFollowUps(x.content).body : x.content }));
+      .map(x => ({ role: x.role, content: x.role === "assistant" ? namedCites(extractFollowUps(x.content).body, x.sources) : x.content }));
 
     const pendingThread: ModelThread = {
       ...baseThread,
       updatedAt: now,
       turns: [...baseThread.turns, userTurn],
     };
-    setActiveId(pendingThread.id);
+    setActiveId(pendingThread.id); writing.current = pendingThread.id;
+    const gone = () => writing.current !== pendingThread.id; // removed while it was answered: it is not written back
     setThreads(prev => [pendingThread, ...prev.filter(x => x.id !== pendingThread.id)]);
 
     let acc = "";
     let speechQ: import("../ai/speak").SpeechQueue | null = null;
     if (autoSpeak) {
       const sp = await import("../ai/speak");
-      speechQ = sp.createSpeechStream(L);
+      speechQ = sp.createSpeechStream(L, { title: pendingThread.title || t("studio.libraryTitle"), sourceId: `libchat:${pendingThread.id}:${pendingThread.turns.length}` });
     }
 
     try {
@@ -289,16 +320,17 @@ export function LibraryChat({
           if (speechQ && !acc.includes("FOLLOWUPS:")) speechQ.pushDelta(delta);
         },
         ac.signal,
+        found => setFound(found),
       );
       void speechQ?.finish();
       const finished: ModelThread = {
         ...pendingThread,
         updatedAt: Date.now(),
-        turns: [...pendingThread.turns, { role: "assistant", content: answer, at: Date.now() }],
+        turns: [...pendingThread.turns, { role: "assistant", content: answer.text, at: Date.now(), sources: answer.sources }],
       };
+      if (gone()) return;
       const saved = await saveModelThread(LIBRARY_SCOPE, finished);
       setThreads(saved);
-      setActiveId(finished.id);
     } catch (e) {
       speechQ?.cancel();
       const aborted = ac.signal.aborted;
@@ -311,9 +343,9 @@ export function LibraryChat({
         updatedAt: Date.now(),
         turns: [...pendingThread.turns, { role: "assistant", content: partial, at: Date.now(), error: errText }],
       };
+      if (gone()) return;
       const saved = await saveModelThread(LIBRARY_SCOPE, errored);
       setThreads(saved);
-      setActiveId(errored.id);
     } finally {
       stopRef.current = null;
       setDraft("");
@@ -323,7 +355,7 @@ export function LibraryChat({
 
   async function appendSpokenTurn(userText: string, assistantText: string) {
     const now = Date.now();
-    const baseThread: ModelThread = activeThread ?? newModelThread(makeThreadTitle(userText, t("studio.libraryTitle")));
+    const baseThread: ModelThread = activeThread ?? newModelThread(makeThreadTitle(userText, title), shelf);
     const updated: ModelThread = {
       ...baseThread,
       updatedAt: now,
@@ -341,7 +373,7 @@ export function LibraryChat({
   async function branchFrom(turnIdx: number) {
     if (!activeThread || busy) return;
     const sliced = activeThread.turns.slice(0, turnIdx + 1);
-    const forked = newModelThread(`${activeThread.title.slice(0, 38)} (${t("studio.branchTag")})`);
+    const forked = newModelThread(`${activeThread.title.slice(0, 38)} (${t("studio.branchTag")})`, activeThread.shelf);
     forked.turns = sliced;
     const saved = await saveModelThread(LIBRARY_SCOPE, forked);
     setThreads(saved);
@@ -350,7 +382,7 @@ export function LibraryChat({
   }
 
   async function removeThread(tid: string) {
-    if (busy) stopRef.current?.abort();
+    if (busy && writing.current === tid) { writing.current = ""; stopRef.current?.abort(); }
     const { threads: next, removed } = await deleteModelThread(LIBRARY_SCOPE, tid);
     setThreads(next);
     setActiveId(cur => (cur === tid ? (next[0]?.id ?? null) : cur));
@@ -413,10 +445,10 @@ export function LibraryChat({
   }, [userSkills]);
 
   const starters = [
-    { label: t("studio.libSynth"), prompt: t("studio.libSynthPrompt") },
-    { label: t("studio.libDisagree"), prompt: t("studio.libDisagreePrompt") },
-    { label: t("studio.libCouncilStarter"), prompt: t("studio.libCouncilStarterPrompt") },
-    { label: t("studio.libAction"), prompt: t("studio.libActionPrompt") },
+    { label: t("studio.libSynth"), prompt: shelf ? t("shelf.synthPrompt", { name: shelf }) : t("studio.libSynthPrompt") },
+    { label: t("studio.libDisagree"), prompt: shelf ? t("shelf.disagreePrompt", { name: shelf }) : t("studio.libDisagreePrompt") },
+    { label: t("studio.libAction"), prompt: shelf ? t("shelf.actionPrompt", { name: shelf }) : t("studio.libActionPrompt") },
+    { label: t("studio.libTest"), prompt: shelf ? t("shelf.testPrompt", { name: shelf }) : t("studio.libTestPrompt") },
   ];
 
   return (
@@ -427,7 +459,7 @@ export function LibraryChat({
             type="button"
             class="btn small"
             style="flex:1"
-            onClick={() => { if (!busy) { setActiveId(null); setRenaming(false); setSidebarOpen(false); } }}
+            onClick={() => { if (!busy) { setPickedShelf(shelf); setActiveId(null); setRenaming(false); setSidebarOpen(false); } }}
           >
             + {t("studio.newThread")}
           </button>
@@ -437,7 +469,7 @@ export function LibraryChat({
             aria-label={t("reader.close")}
             onClick={() => setSidebarOpen(false)}
           >
-            ✕
+            <Icon d={ICON.close} size={20} />
           </button>
         </div>
 
@@ -457,7 +489,7 @@ export function LibraryChat({
                     onClick={() => { if (!busy) { setActiveId(th.id); setRenaming(false); setSidebarOpen(false); } }}
                   >
                     <span class="libchat-item-title">{th.title || t("studio.untitled")}</span>
-                    <small class="muted">{Math.ceil(th.turns.length / 2)}</small>
+                    <small class="muted">{th.shelf ? `${th.shelf} · ` : ""}{Math.ceil(th.turns.length / 2)}</small>
                   </button>
                 </div>
               );
@@ -490,17 +522,21 @@ export function LibraryChat({
       <div class="libchat-main">
         <header class="libchat-head">
           <div class="libchat-head-left">
-            <button
+            {shelves.names.length > 0 && <label class="chip small scope" title={t("shelf.scope")}><Icon d={ICON.shelf} size={16} /><span>{shelf || t("shelf.everything")}</span><Icon d="M7 10l5 5 5-5" size={14} />
+              <select aria-label={t("shelf.scope")} value={shelf} disabled={busy} onChange={e => { setPickedShelf((e.target as HTMLSelectElement).value); setActiveId(null); setRenaming(false); }}>
+                <option value="">{t("shelf.everything")}</option>{shelves.names.map(n => <option key={n} value={n}>{n}</option>)}
+              </select></label>}
+{threads.length > 0 && <button
               type="button"
               class="chip small libchat-hist-btn"
               onClick={() => setSidebarOpen(o => !o)}
             >
               {t("studio.chatsBtn", { n: threads.length })}
-            </button>
+            </button>}
             <button
               type="button"
               class="chip small libchat-mob-new"
-              onClick={() => { if (!busy) { setActiveId(null); setRenaming(false); } }}
+              onClick={() => { if (!busy) { setPickedShelf(shelf); setActiveId(null); setRenaming(false); } }}
             >
               + {t("studio.newThread")}
             </button>
@@ -510,11 +546,7 @@ export function LibraryChat({
               aria-expanded={showSources}
               onClick={() => setShowSources(s => !s)}
             >
-              {t("studio.networkStats", {
-                books: booksList.length,
-                notes: passages.length,
-                models: activeModelCount || brainModels.length,
-              })}
+              {t("studio.sources")}
             </button>
           </div>
           <div class="row" style="gap:6px;flex-wrap:nowrap">
@@ -538,7 +570,7 @@ export function LibraryChat({
               type="text"
               value={renameVal}
               maxLength={80}
-              autoFocus
+              ref={focusOnce}
               style="flex:1;min-width:0"
               onInput={e => setRenameVal((e.target as HTMLInputElement).value)}
             />
@@ -567,7 +599,7 @@ export function LibraryChat({
               </div>
               <div>
                 <b class="small">{t("studio.srcNetwork", { models: activeModelCount, links: brainLinks.length, thoughts: thoughts.length })}</b>
-                {mentors.length > 0 && (
+                {!shelf && mentors.length > 0 && (
                   <p class="muted small" style="margin:4px 0 0">
                     <b>{t("studio.srcMentors", { n: mentors.length })}</b> {(showAllSrcMentors ? mentors : mentors.slice(0, 8)).join(", ")}
                     {mentors.length > 8 && (
@@ -581,6 +613,11 @@ export function LibraryChat({
                     <button type="button" class="link small" onClick={() => go("/settings#wiser")}>{t("skills.edit")}</button>
                   </p>
                 )}
+                <label class="small libchat-aloud"><input type="checkbox" checked={autoSpeak} onChange={() => {
+                  const next = !autoSpeak; setAutoSpeak(next);
+                  try { localStorage.setItem("vic:libchat:speak", next ? "1" : "0"); } catch { /* ignore */ }
+                  if (!next) void import("../ai/speak").then(m => m.stopSpeaking()).catch(console.warn);
+                }} /> {t("voice.autoSpeak")}</label>
                 <p class="muted small" style="margin:4px 0 0">{t("studio.srcHint")}</p>
               </div>
             </div>
@@ -588,7 +625,6 @@ export function LibraryChat({
         )}
 
         <div class="libchat-lenses" aria-label={t("studio.lensLabel")}>
-          <span class="muted small" style="flex:0 0 auto">{t("studio.lensLabel")}</span>
           {lenses.map(sk => {
             const on = activeLens?.id === sk.id;
             return (
@@ -599,7 +635,7 @@ export function LibraryChat({
                 aria-pressed={on}
                 onClick={() => setActiveLens(cur => (cur?.id === sk.id ? null : sk))}
               >
-                {sk.name}{on ? " ×" : ""}
+                {sk.name}
               </button>
             );
           })}
@@ -614,14 +650,12 @@ export function LibraryChat({
               <p class="muted small">{t("chat.loading")}</p>
             ) : turns.length === 0 && !busy ? (
               <div class="libchat-empty">
-                <span class="studio-badge">{t("studio.brainBadge")}</span>
-                <h2>{t("studio.libraryTitle")}</h2>
-                <p class="muted">{t("studio.brainIntro")}</p>
+                <h2>{title}</h2>
+                <p class="muted">{shelf ? t("shelf.intro", { what: howMany(booksList) }) : t("studio.brainIntro")}</p>
                 <div class="libchat-starters">
                   {starters.map(s => (
                     <button key={s.label} type="button" class="libchat-starter" onClick={() => void send(s.prompt, s.label)}>
                       <b>{s.label}</b>
-                      <span class="muted small">{s.prompt}</span>
                     </button>
                   ))}
                 </div>
@@ -645,20 +679,21 @@ export function LibraryChat({
                           text={parsed.body}
                           booksList={booksList}
                           onOpenBook={bid => go(`/book/${bid}`)}
+                          sources={turn.sources}
                         />
                       )}
                       {parsed.body && (
                         <div class="row ans-tools">
-                          <SpeakControls
+                          <SpeakButton
                             text={parsed.body}
                             lang={L}
                             title={activeThread?.title || t("studio.libraryTitle")}
                             sourceId={`libchat:${activeThread?.id || "new"}:${idx}`}
                           />
-                          <button type="button" class="link small" onClick={() => void saveInsightToWiser(turn.content)}>
-                            ★ {t("studio.saveInsight")}
+                          <button type="button" class="link small" onClick={() => void saveInsightToWiser(namedCites(turn.content, turn.sources))}>
+                            {t("studio.saveInsight")}
                           </button>
-                          <button type="button" class="link small" onClick={() => void copyAnswer(turn.content)}>
+                          <button type="button" class="link small" onClick={() => void copyAnswer(namedCites(turn.content, turn.sources))}>
                             {t("studio.copy")}
                           </button>
                           <button type="button" class="link small" onClick={() => void branchFrom(idx)}>
@@ -677,7 +712,7 @@ export function LibraryChat({
                         </p>
                       )}
                       {isLatest && parsed.followUps.length > 0 && (
-                        <div class="row quickprompts followups" style="margin-top:10px">
+                        <div class="row quickprompts followups">
                           {parsed.followUps.map((fq, fi) => (
                             <button key={fi} type="button" class="chip small" onClick={() => void send(fq)}>
                               {fq}
@@ -691,8 +726,8 @@ export function LibraryChat({
                 {busy && (
                   <div class="turn ai">
                     {draft
-                      ? <RichStudioAnswer text={extractFollowUps(draft).body} booksList={booksList} />
-                      : <p class="muted thinking">{t("studio.thinking")}</p>}
+                      ? <RichStudioAnswer text={extractFollowUps(draft).body} booksList={booksList} sources={found ?? undefined} />
+                      : <p class="muted thinking">{found ? t("studio.reading", { n: found.length, of: new Set(found.map(x => x.book)).size }) : t("studio.searching", { n: booksList.length })}</p>}
                   </div>
                 )}
               </>
@@ -701,12 +736,12 @@ export function LibraryChat({
         </div>
 
         <form class="libchat-composer" onSubmit={e => { e.preventDefault(); void send(input); }}>
-          <div class="libchat-composer-box">
+          <div class="libchat-composer-box askfield">
             <textarea
-              rows={2}
+              rows={1}
               value={input}
               disabled={busy}
-              placeholder={activeLens ? t("studio.usingLens", { name: activeLens.name }) : t("studio.askLibraryPlaceholder")}
+              placeholder={activeLens ? t("studio.usingLens", { name: activeLens.name }) : shelf ? t("shelf.placeholder", { name: shelf }) : t("studio.askLibraryPlaceholder")}
               aria-label={t("chat.question")}
               onInput={e => setInput((e.target as HTMLTextAreaElement).value)}
               onKeyDown={e => {
@@ -716,43 +751,26 @@ export function LibraryChat({
                 }
               }}
             />
-            <div class="row" style="gap:6px;align-items:center">
+            <div class="row">
               <MicButton d={dictation} />
               {canRecord() && (
                 <button
                   type="button"
-                  class="chip small libchat-talk-btn"
+                  class="icon libchat-talk-btn"
+                  aria-label={t("voice.talk")}
                   title={t("studio.talkHint")}
                   onClick={async () => {
-                    if (!VoiceModal) { const m = await import("./voice-chat"); setVoiceModal(() => m.VoiceChat); }
+                    wakeVoice(); if (!VoiceModal) { const m = await import("./voice-chat"); setVoiceModal(() => m.VoiceChat); }
                     setTalking(true);
                   }}
                 >
-                  {t("voice.talk")}
+                  <Icon d={ICON.voice} size={20} />
                 </button>
               )}
-              <button
-                type="button"
-                class={`icon ${autoSpeak ? "on" : ""}`}
-                aria-label={t("voice.autoSpeak")}
-                aria-pressed={autoSpeak}
-                title={t("voice.autoSpeak")}
-                onClick={() => {
-                  const next = !autoSpeak;
-                  setAutoSpeak(next);
-                  try { localStorage.setItem("vic:libchat:speak", next ? "1" : "0"); } catch { /* ignore */ }
-                  if (!next) void import("../ai/speak").then(s => s.stopSpeaking()).catch(console.warn);
-                }}
-              >
-                <svg width="17" height="17" viewBox="0 0 18 18" aria-hidden="true">
-                  <path d="M3 7h3l4-3.5v11L6 11H3z" fill="currentColor" />
-                  <path d="M12.5 6.2a4 4 0 0 1 0 5.6M14.6 4.1a7 7 0 0 1 0 9.8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
-                </svg>
-              </button>
               <span class="grow" />
               {busy
                 ? <button type="button" class="btn ghost small" onClick={() => stopRef.current?.abort()}>{t("chat.stop")}</button>
-                : <button type="submit" class="btn small" disabled={!input.trim()}>{t("tree.askSend")}</button>}
+                : <button type="submit" class="btn send" aria-label={t("tree.askSend")} disabled={!input.trim()}><Icon d={ICON.send} size={20} w={2.2} /></button>}
             </div>
           </div>
         </form>
@@ -762,18 +780,18 @@ export function LibraryChat({
         <VoiceModal
           lang={L}
           custom={{
-            title: t("studio.libraryTitle"),
+            title,
             subtitle: activeLens
               ? activeLens.name
               : t("studio.networkStats", { books: booksList.length, notes: passages.length, models: activeModelCount || brainModels.length }),
             history: turns
               .filter(x => !x.error && x.content.trim())
-              .map(x => ({ role: x.role, content: x.role === "assistant" ? extractFollowUps(x.content).body : x.content })),
+              .map(x => ({ role: x.role, content: x.role === "assistant" ? namedCites(extractFollowUps(x.content).body, x.sources) : x.content })),
             onAsk: async (q, history, onDelta, signal) => {
               const [{ activeRoute }, tiesMod] = await Promise.all([import("../ai/providers"), import("../ai/ties")]);
               const r = activeRoute();
               if (!r) throw new Error(t("ideas.aiNeedKey"));
-              return tiesMod.askLibrary(r.route, r.key, buildBrainContext(true), history, q, L, onDelta, signal);
+              return tiesMod.askLibrary(r.route, r.key, buildBrainContext(true), history, q, L, onDelta, signal).then(a => a.text);
             },
             onTurn: (u, a) => { void appendSpokenTurn(u, a); },
           }}

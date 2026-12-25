@@ -1,0 +1,8 @@
+<resources>
+    <string name="media_channel">Controles de reproducción</string>
+    <string name="media_back">Retroceder 15 segundos</string>
+    <string name="media_forward">Avanzar 15 segundos</string>
+    <string name="media_play">Reproducir</string>
+    <string name="media_pause">Pausar</string>
+    <string name="media_stop">Detener</string>
+</resources>

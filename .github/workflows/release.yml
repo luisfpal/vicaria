@@ -1,5 +1,5 @@
 name: Release
-# A tag like v1.2.1 builds every download: Mac (Apple silicon and Intel), Linux AppImage and .deb, the Android APK,
+# A tag like v1.2.1 builds every download: Mac (Apple silicon and Intel), Linux .deb and .rpm, the Android APK,
 # and latest.json for the desktop updater, then publishes both versioned and stable 1-click filenames on GitHub Releases.
 # Secrets (Settings > Secrets and variables > Actions):
 #   TAURI_SIGNING_PRIVATE_KEY, TAURI_SIGNING_PRIVATE_KEY_PASSWORD   the updater signing key (npx tauri signer generate)
@@ -21,7 +21,7 @@ jobs:
         include:
           - { os: macos-latest, target: aarch64-apple-darwin, arch: aarch64, bundles: "app,dmg" }
           - { os: macos-15-intel, target: x86_64-apple-darwin, arch: x64, bundles: "app,dmg" }
-          - { os: ubuntu-24.04, target: x86_64-unknown-linux-gnu, arch: amd64, bundles: "appimage,deb,rpm" }
+          - { os: ubuntu-24.04, target: x86_64-unknown-linux-gnu, arch: amd64, bundles: "deb,rpm" }
           - { os: windows-latest, target: x86_64-pc-windows-msvc, arch: x64, bundles: "nsis" }
     runs-on: ${{ matrix.os }}
     steps:
@@ -33,7 +33,7 @@ jobs:
       - uses: swatinem/rust-cache@v2
         with: { workspaces: app/src-tauri }
       - if: startsWith(matrix.os, 'ubuntu')
-        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libfuse2t64 rpm
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf rpm
       - run: npm ci
         working-directory: app
       - name: Build
@@ -82,14 +82,13 @@ jobs:
                     cp "$EXE" out/Vicaria_${V}_${{ matrix.arch }}-setup.exe
                     cp "$EXE" out/Vicaria-Windows.exe
                     [ -f "${EXE}.sig" ] && cp "${EXE}.sig" out/Vicaria_${V}_${{ matrix.arch }}-setup.exe.sig ;;
-            *)      cp $B/appimage/*.AppImage out/Vicaria_${V}_${{ matrix.arch }}.AppImage
-                    cp $B/appimage/*.AppImage out/Vicaria-Linux.AppImage
-                    cp $B/appimage/*.AppImage.sig out/Vicaria_${V}_${{ matrix.arch }}.AppImage.sig
-                    cp $B/deb/*.deb out/Vicaria_${V}_${{ matrix.arch }}.deb
+            *)      cp $B/deb/*.deb out/Vicaria_${V}_${{ matrix.arch }}.deb
                     cp $B/deb/*.deb out/Vicaria-Linux.deb
+                    cp $B/deb/*.deb.sig out/Vicaria_${V}_${{ matrix.arch }}.deb.sig
                     RPM=$(find "$B/rpm" -name '*.rpm' | head -1)
                     cp "$RPM" out/Vicaria_${V}_${{ matrix.arch }}.rpm
-                    cp "$RPM" out/Vicaria-Linux.rpm ;;
+                    cp "$RPM" out/Vicaria-Linux.rpm
+                    cp "$RPM.sig" out/Vicaria_${V}_${{ matrix.arch }}.rpm.sig ;;
           esac
       - uses: actions/upload-artifact@v4
         with: { name: "desktop-${{ matrix.arch }}-${{ matrix.os }}", path: out/* }
@@ -137,41 +136,9 @@ jobs:
           [ -n "$AAB" ] && cp "$AAB" out/Vicaria_${V}_android.aab
       - uses: actions/upload-artifact@v4
         with: { name: android, path: out/* }
-  ios:
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with: { node-version: 24, cache: npm, cache-dependency-path: app/package-lock.json }
-      - uses: dtolnay/rust-toolchain@stable
-        with: { targets: "aarch64-apple-ios" }
-      - uses: swatinem/rust-cache@v2
-        with: { workspaces: app/src-tauri }
-      - run: npm ci
-        working-directory: app
-      - name: Build unsigned iPad and iPhone app
-        working-directory: app
-        run: |
-          npx tauri ios init --ci --skip-targets-install
-          # init fills the project with Tauri's own icon; ours have the same names
-          cp src-tauri/icons/ios/*.png src-tauri/gen/apple/Assets.xcassets/AppIcon.appiconset/
-          npx tauri ios build --ci --target aarch64 --no-sign --archive-only
-      - name: Package IPA
-        shell: bash
-        run: |
-          set -e
-          V=$(node -p "require('./app/package.json').version")
-          APP=$(find app/src-tauri/gen/apple/build -name 'Vicaria.app' -type d | head -1)
-          [ -n "$APP" ] || { echo "Vicaria.app not found in iOS archive"; find app/src-tauri/gen/apple/build -maxdepth 5; exit 1; }
-          mkdir -p out tmp-ipa/Payload
-          cp -R "$APP" tmp-ipa/Payload/Vicaria.app
-          (cd tmp-ipa && zip -qr ../out/Vicaria_${V}_ios.ipa Payload)
-          cp out/Vicaria_${V}_ios.ipa out/Vicaria-iOS.ipa
-      - uses: actions/upload-artifact@v4
-        with: { name: ios, path: out/* }
   publish:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [desktop, android, ios]
+    needs: [desktop, android]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

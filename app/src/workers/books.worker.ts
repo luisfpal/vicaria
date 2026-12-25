@@ -2,10 +2,10 @@
 import { around } from "../core/snippet";
 import { serve, progress } from "./rpc";
 import { sameSource, supersede, mergeSameSource } from "../core/same-source";
-import { importBytes, importUnlessTwin, listBooks, reparseIfStale, section, head, readOriginal } from "../core/library";
+import { importBytes, importUnlessTwin, fullerCopy, toFront, listBooks, reparseIfStale, section, head, readOriginal } from "../core/library";
 import { allOps, mergeOps, anchorsMap, resolver, clean, compact } from "../core/ops";
 import { foldMarks } from "../core/marks";
-import { wordHits } from "../core/find";
+import { fold, placesOf } from "../core/find";
 import { bookStats } from "../core/ideas";
 import { buildVocab } from "../core/tags";
 import { sourceOf } from "../wiser/source";
@@ -16,7 +16,9 @@ import { legacyStamp, readLegacy, migrateLegacy, relocateStale, reanchorAll, typ
 import { get, put } from "../core/idb";
 import { zipSync, strToU8 } from "fflate";
 import { writeBackup, readBackup } from "../core/backup";
-import type { Op } from "../core/types";
+import { searchLibrary, forget, type Ask, type Item } from "../ai/library-search";
+import { passages } from "../core/read";
+import { PARSER_VERSION, type Op } from "../core/types";
 import type { LibraryBook } from "../core/read";
 
 // One import at a time: two saves of the same link landing together must not both see it missing.
@@ -24,14 +26,17 @@ let queue: Promise<unknown> = Promise.resolve();
 const one = <T,>(f: () => Promise<T>): Promise<T> => { const r = queue.then(f, f); queue = r.catch(() => {}); return r; };
 
 // A fresh copy of a link already here takes the old copy's place (same-source.ts), so there is only ever one.
-async function added(bytes: Uint8Array, name?: string) {
+// asked: by the reader. What a paired device sent is no decision: said again here, it undid a removal made meanwhile
+async function added(bytes: Uint8Array, name?: string, asked = true) {
   const before = await listBooks();
-  const b = await importBytes(bytes, { name }); await recordAdded(b, before.some(x => x.id === b.id));
-  for (const old of sameSource(b, before)) await supersede(old, b);
+  const b = await importBytes(bytes, { name }); await recordAdded(b, !asked || before.some(x => x.id === b.id));
+  const now = resolver(await allOps()).bookOf({ v: { book: b.id } });
+  for (const other of sameSource(b, before)) { if (other.id !== now) await supersede(other, b); else { await supersede(b, other); return other; } } // an old copy, from a device that still has it
   return b;
 }
 
-const fold = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+const waiting = new Map<string, NonNullable<Awaited<ReturnType<typeof fullerCopy>>>>();
+
 
 // The page calls these by name through workers/rpc.ts; their types (BooksApi) check every call at build time.
 const api = {
@@ -71,40 +76,56 @@ const api = {
     const ops = await allOps();
     return sourceOf(foldMarks(ops, undefined, resolver(ops, await anchorsMap())), await listBooks());
   },
+  // the passages of the whole library that answer a question (ai/library-search.ts)
+  async searchLibrary(items: Item[], ask: Ask) { return searchLibrary(items, ask, passages, async (id, s) => (await section(id, s))?.blocks); },
   async compact() { return compact(); },
-  async trash(id: string) { const b = await get<LibraryBook>("books", id); if (b) await trashBook(b); return listBooks(); },
+  async trash(id: string) { forget(id); const b = await get<LibraryBook>("books", id); if (b) await trashBook(b); return listBooks(); },
   async restoreBook(id: string) { const b = await restoreBook(id, importBytes); return { book: b, books: await listBooks() }; },
   async deleteForever(id: string) { await deleteForever(id); return trashList(); },
   async trashList() { await purgeTrash(); return trashList(); },
-  // make this device match the newest remove and restore of every book (after ops arrive from another device)
-  async applyShelf() {
-    const ops = await allOps();
-    const here = new Set((await listBooks()).map(b => b.id)), trashed = new Set((await trashList()).map(t => t.id));
-    const plan = shelfPlan(shelfStates(ops), here, trashed);
-    for (const id of plan.remove) { const b = await get<LibraryBook>("books", id); if (b) await trashBook(b, false); }
-    for (const id of plan.restore) await restoreBook(id, importBytes, false);
-    return plan;
-  },
-  // after changes arrived from another device: find 0.x quotes and re-read anchors, follow removals and restores
+  // after changes arrived from another device: find 0.x quotes and re-read anchors, then match the newest remove and restore
+  // of every book
   async afterSync() {
     await reanchorAll(); await relocateStale();
-    const ops = await allOps();
+    const ops = await allOps(), r = resolver(ops);
     const here = new Set((await listBooks()).map(b => b.id)), trashed = new Set((await trashList()).map(t => t.id));
-    const plan = shelfPlan(shelfStates(ops), here, trashed);
+    const plan = shelfPlan(shelfStates(ops, r), here, trashed, id => r.bookOf({ v: { book: id } })!);
     for (const id of plan.remove) { const b = await get<LibraryBook>("books", id); if (b) await trashBook(b, false); }
     for (const id of plan.restore) await restoreBook(id, importBytes, false);
     return listBooks();
   },
   async legacyReport() { return (await get<LegacyReport>("kv", "legacy")) || null; },
   async importFile(bytes: ArrayBuffer, name?: string) { await migrate(); return one(() => added(new Uint8Array(bytes), name)); },
-  // a file chosen by the reader: a book whose title and author are already here comes back as a twin, not added
-  async importNew(bytes: ArrayBuffer, name?: string) {
+  async arrived(bytes: ArrayBuffer) { await migrate(); return one(() => added(new Uint8Array(bytes), undefined, false)); },
+  // a file chosen by the reader: a book whose title and author are already here comes back as a twin, not added.
+  // about: the page saved earlier about this very paper or book, which is no copy of it: the file takes its place
+  async importNew(bytes: ArrayBuffer, name?: string, about?: string) {
     await migrate();
     return one(async () => {
       const before = new Set((await listBooks()).map(b => b.id));
-      const r = await importUnlessTwin(new Uint8Array(bytes), { name });
-      if (!r.twin) await recordAdded(r.book, before.has(r.book.id));
-      return r;
+      if (about) {
+        const book = await added(new Uint8Array(bytes), name), page = await get<LibraryBook>("books", about);
+        if (page) await supersede(page, book);
+        return { book, twin: false, here: before.has(book.id) };
+      }
+      const r = await importUnlessTwin(new Uint8Array(bytes), { name }), here = before.has(r.book.id);
+      if (!r.twin) await recordAdded(r.book, here);
+      if (r.old) await supersede(r.old, r.book);
+      return { ...r, here, book: here || r.twin ? await toFront(r.book.id) ?? r.book : r.book };
+    });
+  },
+  async toFront(id: string) { return one(() => toFront(id)); },
+  // an item of an older version, read again when it was opened (ui/reread.ts): is there more of it now? Then it waits here
+  // until the reader has let go of the old copy
+  async fuller(bytes: ArrayBuffer, id: string, asked?: boolean) {
+    const take = await fullerCopy(new Uint8Array(bytes), id, asked); if (take) waiting.set(id, take);
+    return !!take;
+  },
+  async takePlace(id: string) {
+    const take = waiting.get(id); waiting.delete(id);
+    return one(async () => {
+      const r = await take?.(); if (!r) return null;
+      await recordAdded(r.book, false); await supersede(r.old, r.book); return r.book;
     });
   },
   async importUrl(url: string) {
@@ -114,29 +135,39 @@ const api = {
     const buf = new Uint8Array(await r.arrayBuffer());
     return one(() => added(buf));
   },
-  async refresh() {
+  // items an older version read are read again. here: where the reader is in each, as this device remembers it; what comes back
+  // is where those words stand now
+  async refresh(here: Record<string, { section: number; block: number }> = {}) {
     await one(mergeSameSource).catch(e => console.warn("merging copies of one link", e)); // saved twice before the rule
-    const out = [];
-    let reread = false;
-    for (const b of await listBooks()) { const n = await reparseIfStale(b); reread ||= n !== b; out.push(n); }
+    const now: typeof here = {};
+    let reread = false, ops: Op[] | undefined;
+    for (const b of await listBooks()) {
+      if (b.v >= PARSER_VERSION) continue;
+      const { placeIn, carryPlace, placeNow, wordsAt } = await import("../core/keep-place");
+      const place = await placeIn(ops ??= await allOps(), b.id), spot = here[b.id] && await wordsAt(b.id, here[b.id]);
+      if (await reparseIfStale(b) === b) continue;
+      reread = true; if (place) await carryPlace(place);
+      const at = spot && await placeNow(spot); if (at) now[b.id] = at;
+    }
     if (reread) await relocateStale(); // marks made against the old reading of these books
     // quotes from 0.x not yet placed: a placing that was cut short (the app closed, a page reload) resumes here,
     // since nothing else would start it again until another change arrives. Not awaited: the shelf need not wait,
     // and an open book redraws when the anchors land.
     void reanchorAll().catch(() => {});
-    return out;
+    return now;
   },
-  async search(bookId: string, q: string, limit = 200) {
+  async search(bookId: string, q: string, limit = 5000) {
     const h = await head(bookId); if (!h) return [];
     const needle = fold(q.trim()); if (needle.length < 2) return [];
-    const hits: { section: number; block: number; offset: number; before: string; match: string; after: string; title: string }[] = [];
+    const hits: { section: number; block: number; nth: number; offset: number; before: string; match: string; after: string; title: string }[] = [];
     for (const info of h.sectionInfo) {
       const s = await section(bookId, info.idx); if (!s) continue;
-      const title = h.toc.filter(t => t.section <= info.idx).pop()?.title || info.title;
+      // the chapter a paragraph stands in: a file of a book may hold many of them
+      const under = (b: number) => h.toc.filter(t => t.section < info.idx || t.section === info.idx && (t.block <= b || h.meta.format === "pdf")).pop()?.title || info.title;
       s.blocks.forEach((t, b) => {
-        for (const i of wordHits(fold(t), needle)) {
+        let nth = 0, title = ""; for (const { at: i, end } of placesOf(t, needle)) {
           if (hits.length >= limit) break;
-          hits.push({ section: info.idx, block: b, offset: i, ...around(t, i, needle.length), match: t.slice(i, i + needle.length), title });
+          hits.push({ section: info.idx, block: b, nth: nth++, offset: i, ...around(t, i, end - i), match: t.slice(i, end), title: title ||= under(b) });
         }
       });
       if (hits.length >= limit) break;
@@ -150,7 +181,7 @@ const api = {
   },
   async restore(file: Blob) {
     await migrate();
-    const r = await readBackup(file, { book: b => importBytes(b), ops: async ops => (await mergeOps(ops)).length }, (done, total) => progress({ step: "restore", done, total }));
+    const r = await readBackup(file, { book: (b, name) => importBytes(b, { name }), ops: async ops => (await mergeOps(ops)).length }, (done, total) => progress({ step: "restore", done, total }));
     await relocateStale();
     await compact();
     return r;

@@ -35,7 +35,7 @@ const renumber = (name, ch) => {
   writeFileSync(join(x.dir, "sw.js"), readFileSync(join(x.dir, "sw.js"), "utf8").replace(C.version, x.version)); writeFileSync(join(x.dir, "version.txt"), x.version + "\n");
   return x;
 };
-const D = renumber("d", "d"), E = renumber("e", "e");
+const D = renumber("d", "d"), E = renumber("e", "e"), F = renumber("f", "f");
 console.log(`builds A ${A.version}, B ${B.version} (failing migration), C ${C.version}, D ${D.version}`);
 
 let live = A.dir;
@@ -66,8 +66,11 @@ const library = () => p.evaluate(async () => {
   const out = { version: d.version, stores: [...d.objectStoreNames].sort(), ops, books, kv: kvk };
   d.close(); return out;
 });
-const runningBuild = () => p.evaluate(async base => (await (await fetch(base + "/version.txt")).text()).trim(), BASEP);
+// read from the worker's own record: a request through the worker keeps the old one awake, and the switch waits for it
+const runningBuild = () => p.evaluate(async base => { const r = await (await caches.open("vic-meta")).match(base + "/meta"); if (!r) return null; const m = await r.json(); return (m.pinned || m.current).slice(4); }, BASEP);
 const swMeta = () => p.evaluate(async () => { const c = await caches.open("vic-meta"); const r = await c.match("meta"); return r ? r.json() : null; });
+// the app reloads itself after a switch: a visit that lands on that moment is made again
+const visit = u => p.goto(u).catch(e => { if (!/ERR_ABORTED|interrupted/.test(String(e))) throw e; return p.waitForTimeout(1000).then(() => p.goto(u)); });
 const settle = async (want, ms = 30000) => { const t = Date.now(); while (Date.now() - t < ms) { try { if ((await runningBuild()) === want) return true; } catch { /* reloading */ } await p.waitForTimeout(300); } return false; };
 const keptAll = (before, after, label) => {
   const have = new Set(after.ops), lost = before.ops.filter(o => !have.has(o));
@@ -77,7 +80,7 @@ const keptAll = (before, after, label) => {
 };
 
 // ---- 1. build A, with a library ----
-await p.goto(URL0 + "/");
+await visit(URL0 + "/");
 await p.waitForFunction(() => !!navigator.serviceWorker.controller || new Promise(ok => navigator.serviceWorker.addEventListener("controllerchange", () => ok(true))), null, { timeout: 30000 });
 await p.locator('.lib-tools input[type="file"]').setInputFiles("public/classics/meditations.epub");
 await p.waitForURL(/\/book\/[0-9a-f]{16}/, { timeout: 30000 });
@@ -106,7 +109,7 @@ if (!before.ops.some(o => o.includes("Una nota que no se puede perder"))) fail("
 
 // ---- 2. build B: its migration fails, it steps back to A ----
 live = B.dir;
-await p.goto(URL0 + "/"); // the browser checks sw.js on navigation; B installs and switches in at launch
+await visit(URL0 + "/"); // the browser checks sw.js on navigation; B installs and switches in at launch
 const sawB = await settle(B.version, 20000); // B may run only for a moment before stepping back
 const back = await settle(A.version, 30000);
 if (!back) fail(`B: the app did not step back to A (running ${await runningBuild().catch(() => "?")})`);
@@ -116,14 +119,14 @@ if (afterB.version !== before.version) fail(`B: database at v${afterB.version}, 
 if (afterB.stores.includes("test_extra")) fail("B: the failed migration left a store behind");
 keptAll(before, afterB, "B");
 if (!meta?.bad?.includes(B.version)) fail(`B: not remembered as bad (${JSON.stringify(meta)})`);
-await p.goto(URL0 + "/"); await p.waitForTimeout(2000);
+await visit(URL0 + "/"); await p.waitForTimeout(2000);
 if ((await runningBuild()) !== A.version) fail("B: a second launch did not stay on A");
 await p.locator("a.book-card").first().waitFor({ timeout: 10000 }).catch(() => fail("B: no books on the shelf after stepping back"));
 console.log(`B: ${sawB ? "ran, " : ""}${back ? "failed its migration, stepped back to A" : "did NOT step back"}; database v${afterB.version}, ${afterB.ops.length} changes; bad: ${meta?.bad}`);
 
 // ---- 3. build C: the migration works ----
 live = C.dir;
-await p.goto(URL0 + "/");
+await visit(URL0 + "/");
 if (!await settle(C.version, 30000)) fail(`C: did not switch to C (running ${await runningBuild().catch(() => "?")})`);
 await p.waitForTimeout(1500);
 const afterC = await library();
@@ -133,7 +136,7 @@ const snaps = await p.evaluate(async () => { try { const d = await (await naviga
 if (!snaps.some(s => s.startsWith(`v${before.version}-to-v${before.version + 1}-`))) fail(`C: no snapshot before the upgrade (${snaps})`);
 await p.locator("a.book-card").first().waitFor({ timeout: 10000 }).catch(() => fail("C: no books on the shelf"));
 // Settings offers the copy saved before the upgrade; it brings back a change that went missing, and only that
-await p.goto(URL0 + "/settings");
+await visit(URL0 + "/settings");
 const bring = p.locator("button", { hasText: "Bring back anything missing" });
 await bring.waitFor({ timeout: 10000 }).catch(() => fail("C: Settings does not offer the copy saved before the update"));
 if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + "/settings-before-update.png", fullPage: true });
@@ -152,7 +155,7 @@ keptAll(before, await library(), "C restore");
 console.log(`C: upgraded to v${afterC.version}, ${afterC.ops.length} changes kept, snapshot ${snaps.join(", ")}`);
 
 // ---- 4. build D arrives while a note is being written ----
-await p.goto(`${URL0}/book/${id}`);
+await visit(`${URL0}/book/${id}`);
 await p.locator(".prose [data-b]").first().waitFor();
 await waitDrawn(p, x => x.c === "blue");
 await clickMark(p, { c: "blue" });
@@ -167,7 +170,7 @@ await p.waitForTimeout(3000);
 if ((await runningBuild()) !== C.version) fail("D: reloaded while a note was being written");
 if ((await p.locator(".popover.sheet textarea").inputValue().catch(() => "")) !== "Escribiendo mientras llega una versión nueva") fail("D: the note being written was lost");
 await p.locator(".popover.sheet .btn", { hasText: "Done" }).click();
-if (!await settle(D.version, 20000)) fail("D: did not switch after the note was saved");
+if (!await settle(D.version, 8000)) fail("D: did not switch within 8 s of the note being saved");
 await p.waitForTimeout(1000);
 const afterD = await library();
 keptAll(afterC, afterD, "D");
@@ -175,7 +178,7 @@ if (!afterD.ops.some(o => o.includes("Escribiendo mientras llega"))) fail("D: th
 console.log(`D: waited for the note, then switched; ${afterD.ops.length} changes`);
 
 // ---- 5. build E arrives while a note is open, and the reader taps Reload for real ----
-await p.goto(`${URL0}/book/${id}`);
+await visit(`${URL0}/book/${id}`);
 await p.locator(".prose [data-b]").first().waitFor();
 await waitDrawn(p, x => x.c === "yellow");
 await clickMark(p, { c: "yellow" });
@@ -191,6 +194,26 @@ const afterE = await library();
 keptAll(afterD, afterE, "E");
 if (!afterE.ops.some(o => o.includes("Nota cambiada justo antes de recargar"))) fail("E: the open note was not saved before the switch");
 console.log(`E: a real tap on Reload saved the open note, then switched; ${afterE.ops.length} changes`);
+
+// ---- 6. the check cannot reach the site: it says so, never "you have the latest version" ----
+await visit(`${URL0}/settings`); const ask = p.getByRole("button", { name: "Check for updates" });
+await ask.waitFor(); live = F.dir; await ask.click();
+if (!await settle(F.version, 20000)) fail("F: asked for in Settings, it did not switch by itself");
+await p.waitForTimeout(1500); if (await p.locator(".toast button", { hasText: "Reload" }).count()) fail("F: it asks for a second tap");
+await ask.waitFor(); await ask.click();
+await p.locator(".toast", { hasText: "You have the latest version" }).waitFor({ timeout: 8000 }).catch(() => fail("F: up to date, and the check does not say so"));
+await p.locator(".toast", { hasText: "latest version" }).waitFor({ state: "detached", timeout: 15000 }).catch(() => {});
+// ---- 7. an update in the very first session, never reloaded since the app was installed ----
+{ live = A.dir; const c1 = await b.newContext({ viewport: { width: 390, height: 844 } }), p1 = await c1.newPage();
+  await p1.goto(`${URL0}/`); await p1.waitForFunction(() => navigator.serviceWorker.controller, null, { timeout: 30000 });
+  await p1.locator("a[href$='/settings']").first().click(); live = C.dir;
+  await p1.evaluate(() => { window.__old = true; });
+  await p1.getByRole("button", { name: "Check for updates" }).click();
+  await p1.waitForFunction(() => !window.__old, null, { timeout: 30000 }).catch(() => fail("first session: the update was asked for and the page never switched"));
+  await c1.close(); live = F.dir; }
+server.closeAllConnections(); await new Promise(ok => server.close(ok));
+await ask.click();
+await p.locator(".toast", { hasText: "Could not check" }).waitFor({ timeout: 8000 }).catch(() => fail("F: a check that failed does not say so"));
 
 if (errors.length) fail(`page errors: ${errors.join(" | ")}`);
 await b.close(); server.close();

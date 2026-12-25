@@ -2,12 +2,13 @@ import { describe, expect, it, vi } from "vitest";
 
 // discover.tsx imports UI state that touches localStorage and location at load; only the data is under test here.
 vi.mock("../src/ui/state", () => ({ toast: () => {}, fold: (x: string) => x }));
-vi.mock("../src/ui/importer", () => ({ importUrl: async () => {}, importNativeUrl: async () => {}, importFiles: async () => {} }));
+vi.mock("../src/ui/importer", () => ({ importFiles: async () => {} }));
+vi.mock("../src/ui/download", () => ({ importNativeUrl: async () => {} }));
 vi.mock("../src/ui/covers", () => ({ Cover: () => null }));
 
 describe("Discover essay picks", () => {
   it("has only unique, valid HTTPS URLs with titles", async () => {
-    const { ESSAY_PICKS } = await import("../src/ui/discover");
+    const { ESSAY_PICKS } = await import("../src/core/essays");
     expect(ESSAY_PICKS.length).toBeGreaterThanOrEqual(16);
     const seen = new Set<string>();
     for (const [href, title] of ESSAY_PICKS) {
@@ -18,7 +19,7 @@ describe("Discover essay picks", () => {
     }
   });
   it("opens on six essays by six writers, in the list's order", async () => {
-    const { ESSAY_PICKS, firstPicks } = await import("../src/ui/discover");
+    const { ESSAY_PICKS, firstPicks } = await import("../src/core/essays");
     const first = firstPicks(ESSAY_PICKS);
     expect(first.length).toBe(6);
     expect(new Set(first.map(p => p[2])).size).toBe(6);
@@ -60,4 +61,25 @@ describe("Project Gutenberg's own search (native apps)", () => {
     expect(items.find(x => x.key === "55317")).toMatchObject({ title: "The Meditations of the Emperor Marcus Aurelius Antoninus", author: "Emperor of Rome Marcus Aurelius" });
     expect(parseGutenbergOpds("<feed><entry><id>x</id><title>Subjects &amp; more</title></entry></feed>")).toEqual([]);
   });
+});
+
+describe("a page that names no author", () => {
+  it("gets the writer whose site it is, and nobody when several write there", async () => {
+    const { known } = await import("../src/core/essays");
+    expect(known("https://www.paulgraham.com/an-essay-we-do-not-list.html")).toEqual({ author: "Paul Graham" });
+    expect(known("http://paulgraham.com/wealth.html")).toEqual({ title: "How to Make Wealth", author: "Paul Graham" });
+    expect(known("https://en.wikisource.org/wiki/Some_Other_Page")).toEqual({});
+    expect(known("https://example.org/a")).toEqual({});
+  });
+});
+
+it("a shared essay carries its writer too, not only one saved from Discover", async () => {
+  const { fetchArticleEpub } = await import("../src/core/article"), { parseEpub } = await import("../src/core/epub");
+  const page = `<html><head><title>What to Do</title></head><body><p>${"What should one do? That may seem a strange question. ".repeat(20)}</p></body></html>`;
+  const r = await fetchArticleEpub("https://paulgraham.com/do.html", async () => page);
+  expect((await parseEpub(r.bytes, 0)).doc.meta.author).toBe("Paul Graham");
+  // one saved by an older version without its writer gets it when it is read again
+  const { buildArticleEpub } = await import("../src/core/article");
+  const old = buildArticleEpub({ title: "What to Do", author: "", lang: "en", sourceUrl: "https://paulgraham.com/do.html", bodyHtml: "<p>What should one do?</p>", wordCount: 4 });
+  expect((await parseEpub(old, 0)).doc.meta.author).toBe("Paul Graham");
 });

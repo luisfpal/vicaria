@@ -1,12 +1,18 @@
 // Substack, newsletter, and web article extractor -> clean offline EPUB 3 package.
 // Zero new dependencies: reuses htmlparser2 + fflate already bundled for EPUB parsing.
 // Security: strips scripts, forms, iframes, trackers, and remote images; only clean semantic prose remains.
+import { mendLost } from "./lost-letters";
+import { keepPictures, pictureAddress, pictureHtml } from "./pictures";
+import { formatTimestamp } from "./timestamp";
 import { parseDocument, DomUtils } from "htmlparser2";
 import type { AnyNode, Element } from "domhandler";
 import { zipSync, strToU8 } from "fflate";
 import { youtubeIdFromUrl } from "./yt-id";
 import { dropAdReads } from "./spoken";
-import { cuesToHtml, isPodcastEpisodeUrl, notesLines, notesSummary, parseTranscript, pickTranscript, resolveEpisode, spreadTimes, type Cue, type Episode } from "./podcast-source";
+import { cuesToHtml, isPodcastUrl, notesLines, notesSummary, parseTranscript, pickTranscript, pageEpisode, resolveEpisode, spreadTimes, type Cue, type Episode } from "./podcast-source";
+import { known } from "./essays";
+import { neverAnItem } from "./file-link";
+import { xThread, type XPost } from "./x-thread";
 export { youtubeIdFromUrl };
 import type { ContentKind } from "./types";
 
@@ -69,21 +75,32 @@ const DROP_TAGS = new Set([
   "aside", "svg", "canvas", "audio", "video", "source", "figure", "img", "picture",
 ]);
 
-const NOISE_CLASS_RE = /\b(subscribe|subscription|paywall|comments?|comment-list|share-?bar|social|cookie|consent|newsletter|sidebar|related-posts?|recommended|footer|navbar|breadcrumb|promo|banner|modal|popup|like-button|post-ufi|pencraft-button)\b/i;
+const NOISE_CLASS_RE = /\b(subscribe|subscription|comments?|comment-list|share-?bar|social|cookie|consent|newsletter|sidebar|related-posts?|recommended|footer|navbar|breadcrumb|promo|banner|modal|popup|like-button|post-ufi|pencraft-button)\b/i;
 
 const KEEP_TAGS = new Set([
   "h1", "h2", "h3", "h4", "h5", "h6", "p", "blockquote", "ul", "ol", "li",
   "pre", "code", "em", "i", "strong", "b", "u", "s", "sub", "sup", "hr", "br", "a",
 ]);
 
-function isNoise(el: Element): boolean {
+// one picture drawn twice, for wide screens and for narrow ones, of which a page shows one ("s:hidden", "hidden md:block")
+const SOME_WIDTHS = /(?:^|\s)(?:[\w-]+:hidden|hidden(?=\s(?:.*\s)?[\w-]+:(?:block|flex|grid|inline)))(?=\s|$)/;
+const again = (el: Element) => {
+  if (!SOME_WIDTHS.test(el.attribs.class || "")) return false;
+  const was = DomUtils.prevElementSibling(el) as Element | null, pic = (e: Element) => /^(img|picture)$/i.test(e.name) || named(e, "img").length > 0;
+  return !!was && SOME_WIDTHS.test(was.attribs.class || "") && pic(el) && pic(was) && textOf(el) === textOf(was);
+};
+const isNoise = (el: Element) => DROP_TAGS.has(el.name.toLowerCase()) || marked(el);
+// what the page itself marks as not part of the article
+function marked(el: Element): boolean {
   const tag = el.name.toLowerCase();
-  if (DROP_TAGS.has(tag)) return true;
   if (el.attribs.hidden != null || el.attribs["aria-hidden"] === "true") return true;
   const role = (el.attribs.role || "").toLowerCase();
   if (role === "navigation" || role === "banner" || role === "contentinfo" || role === "complementary" || role === "dialog") return true;
+  if (/display\s*:\s*none/i.test(el.attribs.style || "") && DomUtils.textContent(el).length < 3000) return true; // a box the page shows on a click, not an article that waits for its script
   const sig = `${el.attribs.class || ""} ${el.attribs.id || ""}`;
   if (NOISE_CLASS_RE.test(sig) && tag !== "article" && tag !== "main" && tag !== "body") return true;
+  // "paywall" is also what Wired and Tom's Hardware call the article itself: only a short prompt to subscribe is noise
+  if (/paywall/i.test(sig)) { const txt = textOf(el); return txt.length < 400 && /\bsubscri|\bsign (?:in|up)\b|\blog ?in\b/i.test(txt); }
   return false;
 }
 
@@ -112,19 +129,25 @@ function isFurniture(el: Element): boolean {
   if (/^h[1-6]$/.test(tag)) return false; // headings stay, even when they are links
   const txt = textOf(el);
   if (!txt) return false;
-  if (txt.length <= 80 && FURNITURE_RE.test(txt.replace(/[.:!\s]+$/, ""))) return true;
+  if (txt.length <= 80 && FURNITURE_RE.test(txt.replace(/^[\s·•|]+|[.:!\s]+$/g, ""))) return true;
   if (boilerplate(txt)) return true;
   if (txt.length <= 80 && COUNT_RE.test(txt) && linkShare(el) > 0.3) return true;
   if (tag === "ul" || tag === "ol") {
-    const items = el.children.filter(c => isEl(c) && c.name.toLowerCase() === "li") as Element[];
-    return items.length > 0 && items.filter(li => linkShare(li) > 0.7 && textOf(li).length < 120).length / items.length >= 0.6;
+    // a menu, or the page's own contents: short labels, or links into the same page. References, further reading and a
+    // year of posts are links too, and they are the article
+    const items = el.children.filter(c => isEl(c) && c.name.toLowerCase() === "li") as Element[], links = items.filter(li => linkShare(li) > 0.7);
+    if (links.length < items.length * 0.6 || !items.length) return false;
+    const inside = (named(el, "a").filter(a => a.attribs.href)).filter(a => a.attribs.href.startsWith("#")).length;
+    return inside > links.length / 2 || links.reduce((n, li) => n + textOf(li).length, 0) / links.length < 28;
   }
-  return txt.length < 120 && linkShare(el) > 0.7;
+  return tag !== "li" && txt.length < (tag === "p" ? 40 : 120) && linkShare(el) > 0.7; // an item goes or stays with its list
 }
 
 const BLOCK_TAGS = new Set([
   "h1", "h2", "h3", "h4", "h5", "h6", "p", "blockquote", "ul", "ol", "li", "pre", "hr",
 ]);
+
+const BOX_TAGS = new Set(["div", "section", "article", "main", "table", "tr", "caption", "dl", "dt", "dd", "address", "center", "details", "summary"]);
 
 function proseLength(el: Element): number {
   let len = 0;
@@ -150,14 +173,19 @@ function proseLength(el: Element): number {
   return len >= 180 ? len : Math.max(len, looseLen);
 }
 
-function findMainContainer(root: AnyNode[]): Element | null {
+const inside = (el: Element, yes: (e: Element) => boolean): Element | null => { for (let e = el.parent as Element | null; e && isEl(e); e = e.parent as Element | null) if (yes(e)) return e; return null; };
+
+function findMainContainer(root: AnyNode[]): Element[] {
   const all = DomUtils.findAll(n => isEl(n), root) as Element[];
-  // 1. Substack / newsletter specific clean body selectors
-  for (const el of all) {
-    const cls = el.attribs.class || "";
-    if (/\b(available-content|body markup|post-content|entry-content|article-content)\b/i.test(cls)) {
-      if (proseLength(el) >= 180) return el;
-    }
+  // 1. What the site itself calls the body of its article: the longest one, with the other pieces of the same article
+  // (Ars Technica cuts one into several)
+  const named = all.filter(el => /\b(?:available-content|body markup|(?:post|entry|article|story)[-_]*(?:content|body))\b/i.test(el.attribs.class || "") || el.attribs.itemprop === "articleBody");
+  const long = named.map(el => ({ el, n: proseLength(el) })), main = [...long].sort((a, b) => b.n - a.n)[0];
+  if (main && main.n >= 180) {
+    // its other pieces: all in the same <article>; where there is none (Quanta), the long ones in the same part of the page
+    const article = inside(main.el, e => e.name.toLowerCase() === "article"), home = article ?? inside(main.el, e => e.name.toLowerCase() === "main") ?? main.el.parent, body = [main.el];
+    for (const { el, n } of long) if ((article || n >= 180) && inside(el, e => e === home) && !body.some(b => b === el || inside(el, e => e === b) || inside(b, e => e === el))) body.push(el);
+    return named.filter(el => body.includes(el));
   }
   // 2. Semantic <article> or <main>
   const semantic = all.filter(e => {
@@ -170,7 +198,7 @@ function findMainContainer(root: AnyNode[]): Element | null {
     const sc = proseLength(el);
     if (sc > bestScore) { bestScore = sc; best = el; }
   }
-  if (best && bestScore >= 180) return best;
+  if (best && bestScore >= 180) return [best];
 
   // 3. Fallback: best <section>/<div> container by prose density
   for (const el of all) {
@@ -180,7 +208,7 @@ function findMainContainer(root: AnyNode[]): Element | null {
     const sc = proseLength(el);
     if (sc > bestScore) { bestScore = sc; best = el; }
   }
-  return best || (all.find(e => e.name.toLowerCase() === "body") ?? null);
+  return [best || all.find(e => e.name.toLowerCase() === "body")].filter(e => !!e);
 }
 
 // Margin notes (Tufte-style sidenotes, "MarginNote" spans) sit inside a sentence in the page's markup and show in the
@@ -188,10 +216,63 @@ function findMainContainer(root: AnyNode[]): Element | null {
 // a note number where they were, the note itself in an aside the reader opens on a tap (and the voice skips).
 const SIDE_NOTE_RE = /\b(?:side|margin)[-_]?note\b/i;
 
-function serializeClean(nodes: AnyNode[], notes: string[] = []): string {
+// Code as it stands in the page: its lines and its indents, without line numbers and "Copy" buttons
+function codeText(pre: Element): string {
+  let out = "";
+  const walk = (ns: AnyNode[]) => { for (const n of ns) {
+    if (n.type === "text") { out += n.data; continue; }
+    if (!isEl(n) || n.attribs.hidden != null || /^(?:button|style|script|svg)$/i.test(n.name) || /\b(?:gutter|line-?(?:no|nos|numbers?)|lineno|linenos|lnt?|copy(?:-button)?)\b/i.test(n.attribs.class || "")) continue;
+    if (/^br$/i.test(n.name)) { out += "\n"; continue; }
+    walk(n.children);
+    if (/^(?:div|p|li|tr)$/i.test(n.name) && out && !out.endsWith("\n")) out += "\n";
+  } };
+  walk(pre.children);
+  return out.replace(/\r\n?/g, "\n").replace(/\u00a0/g, " ").replace(/^(?:[ \t]*\n)+|\s+$/g, "");
+}
+
+// A formula as it stands in the page, without the TeX it was made from: that would be read as more text
+function mathml(el: Element): string {
+  const tag = el.name.toLowerCase();
+  if (!/^(?:m[a-z]+|semantics|none)$/.test(tag)) return "";
+  const attrs = Object.entries(el.attribs).filter(([k]) => /^(?!on|id$|class$|style$|href$|src$|about$|typeof$)[a-z]+$/.test(k)).map(([k, v]) => ` ${k}="${esc(v)}"`).join("");
+  return `<${tag}${attrs}>${el.children.map(c => c.type === "text" ? esc(c.data) : isEl(c) ? mathml(c) : "").join("")}</${tag}>`;
+}
+
+const named = (el: Element, ...tags: string[]) => DomUtils.findAll(n => isEl(n) && tags.includes(n.name.toLowerCase()), el.children) as Element[];
+
+// A table of facts, not one that places the parts of an old page: rows of short cells, no table inside another
+function dataRows(table: Element): Element[][] | null {
+  if (/^(?:presentation|none)$/.test(table.attribs.role ?? "") || named(table, "table").length) return null;
+  const rows = named(table, "tr").map(tr => tr.children.filter(c => isEl(c) && /^t[dh]$/i.test(c.name)) as Element[]).filter(cells => cells.length);
+  const long = rows.flat().map(c => textOf(c).length), full = (c: Element) => !!textOf(c) || named(c, "img", "math").length > 0;
+  if (linkShare(table) > 0.85 || named(table, "pre").length) return null; // a row of links; code beside its line numbers
+  if (rows.filter(cells => cells.filter(full).length > 1).length < 2 || Math.max(...long) > 600 || long.reduce((a, b) => a + b, 0) / long.length > 200) return null;
+  return rows;
+}
+
+// `base`: the page's address, for the callers that keep its pictures; without it an article is its words
+function serializeClean(nodes: AnyNode[], notes: string[] = [], base = ""): string {
   const out: string[] = [];
   let inlineBuf: string[] = [];
   let blockDepth = 0;
+  // a picture inside a line of text stands after that paragraph
+  let line = 0, waiting: string[] = [], late: Element | null = null;
+  const picture = (img: Element, caption = "") => {
+    const url = pictureAddress(img, base); late = url ? null : img; if (!url) return false;
+    const fig = `<figure>${pictureHtml(url, img.attribs.alt ?? "")}${caption}</figure>`;
+    if (line) waiting.push(fig); else { if (!blockDepth) flushInline(); out.push(fig); }
+    return true;
+  };
+  const table = (el: Element, rows: Element[][]) => {
+    if (!blockDepth) flushInline();
+    const cell = (c: Element) => {
+      const tag = c.name.toLowerCase() === "th" || (c.parent?.parent as Element | null)?.name?.toLowerCase() === "thead" ? "th" : "td";
+      const span = ["colspan", "rowspan"].map(k => /^\d{1,3}$/.test(c.attribs[k] ?? "") && +c.attribs[k] > 1 ? ` ${k}="${c.attribs[k]}"` : "").join("");
+      return `<${tag}${span}>${serializeClean(c.children, notes, base).replace(/^<p>((?:(?!<p>)[\s\S])*)<\/p>$/, "$1")}</${tag}>`;
+    };
+    const cap = named(el, "caption")[0], said = cap && serializeClean(cap.children, notes).replace(/<\/?p>/g, " ").trim();
+    out.push(`<table>${said ? `<caption>${said}</caption>` : ""}${rows.map(cells => `<tr>${cells.map(cell).join("")}</tr>`).join("")}</table>`);
+  };
 
   const flushInline = () => {
     if (!inlineBuf.length) return;
@@ -202,7 +283,7 @@ function serializeClean(nodes: AnyNode[], notes: string[] = []): string {
     for (const chunk of chunks) {
       const cleaned = chunk.replace(/^(?:\s|<br\s*\/>)+|(?:\s|<br\s*\/>)+$/gi, "").trim();
       const plain = cleaned.replace(/<[^>]+>/g, "").replace(/\s+/g, " ").trim();
-      if (plain && !(plain.length <= 80 && FURNITURE_RE.test(plain)) && !boilerplate(plain)) out.push(`<p>${cleaned}</p>`);
+      if (plain && !/^[|·•,;:/-]{1,2}$/.test(plain) && !(plain.length <= 80 && FURNITURE_RE.test(plain.replace(/^[\s·•|]+/, ""))) && !boilerplate(plain)) out.push(`<p>${cleaned}</p>`);
     }
   };
 
@@ -219,16 +300,57 @@ function serializeClean(nodes: AnyNode[], notes: string[] = []): string {
         else if (t.length) push(" ");
         continue;
       }
-      if (!isEl(n) || isNoise(n)) continue;
+      if (!isEl(n)) continue;
       const tag = n.name.toLowerCase();
+      if (base && again(n)) continue;
+      if (base && !marked(n)) {
+        if (tag === "img") { picture(n); continue; }
+        if (tag === "picture") {
+          const img = named(n, "img")[0], other = named(n, "source").map(x => x.attribs.srcset ?? x.attribs["data-srcset"]).filter(Boolean)[0];
+          if (img && !picture(img) && other) picture({ ...img, attribs: { ...img.attribs, srcset: other } } as unknown as Element);
+          continue;
+        }
+        if (tag === "noscript" && late) { const img = named(n, "img")[0]; if (img) picture(img); continue; } // the address a script would have filled in
+        // beside the text, but nothing to the side of it: a portrait, a drawing (Quanta's pages lost all theirs)
+        if (tag === "aside") {
+          const figs = named(n, "figure").filter(f => named(f, "img").length > 0);
+          if (figs.length && textOf(n).length - figs.reduce((k, f) => k + textOf(f).length, 0) < 40) { walk(figs); continue; }
+        }
+        if (tag === "figure") {
+          const cap = named(n, "figcaption")[0], said = cap && serializeClean(cap.children, notes).replace(/^<p>((?:(?!<p>)[\s\S])*)<\/p>$/, "$1");
+          if (cap) DomUtils.removeElement(cap);
+          const at = out.length, was = waiting.length;
+          if (named(n, "img", "table", "pre", "blockquote", "math").length) walk(n.children);
+          if (said && (out.length > at || waiting.length > was)) {
+            const list = waiting.length > was ? waiting : out, last = list.at(-1)!;
+            if (last.endsWith("</figure>") && !last.includes("<figcaption>")) list[list.length - 1] = last.replace(/<\/figure>$/, `<figcaption>${said}</figcaption></figure>`); else list.push(`<p>${said.replace(/<\/?p>/g, " ")}</p>`);
+          }
+          continue;
+        }
+      }
+      if (isNoise(n)) continue;
+      const rows = base && tag === "table" && !line ? dataRows(n) : null;
+      if (rows) { table(n, rows); continue; }
       if ((BLOCK_TAGS.has(tag) || tag === "div" || tag === "section") && isFurniture(n)) continue;
       if (SIDE_NOTE_RE.test(n.attribs.class || "")) {
-        const body = serializeClean(n.children, notes);
+        const body = serializeClean(n.children, notes, base);
         if (body) { const k = notes.length + 1; notes.push(`<aside epub:type="footnote" id="sn${k}">${body}</aside>`); push(`<sup><a epub:type="noteref" href="#sn${k}">${k}</a></sup>`); }
         continue;
       }
+      if (tag === "pre") {
+        const code = codeText(n); if (!code || /^[\d\s]+$/.test(code) && /\d\n+\d/.test(code)) continue; // the numbers of the lines, in a box of their own
+        if (!blockDepth) flushInline();
+        out.push(`<pre>${esc(code)}</pre>`);
+        continue;
+      }
+      if (tag === "math") { push(mathml(n)); continue; }
+      if (tag === "d-math") { const tex = esc(DomUtils.textContent(n)); push("block" in n.attribs ? `$$${tex}$$` : `\\(${tex}\\)`); continue; } // Distill's
       if (!KEEP_TAGS.has(tag)) {
+        // what stands in two boxes of the page, or in two cells, are not one word
+        const box = BOX_TAGS.has(tag) && blockDepth === 0;
+        if (box) flushInline();
         walk(n.children);
+        if (box) flushInline(); else if (/^t[dh]$/.test(tag) || BOX_TAGS.has(tag)) push(" ");
         continue;
       }
       if (tag === "hr") {
@@ -257,9 +379,12 @@ function serializeClean(nodes: AnyNode[], notes: string[] = []): string {
       const emit = tag === "h1" ? "h2" : tag;
       if (isBlock) {
         blockDepth++;
+        const holds = /^(?:p|pre|h[1-6])$/.test(tag);
         out.push(`<${emit}>`);
+        if (holds) line++;
         walk(n.children);
         out.push(`</${emit}>`);
+        if (holds && !--line) { out.push(...waiting); waiting = []; }
         blockDepth--;
       } else {
         push(`<${emit}>`);
@@ -270,17 +395,17 @@ function serializeClean(nodes: AnyNode[], notes: string[] = []): string {
   };
   walk(nodes);
   flushInline();
-  return out.join("").replace(/<(p|li|blockquote|h[2-6])>\s*<\/\1>/g, "").trim();
+  return out.join("").replace(/<a href="[^"]*">\s*<\/a>/g, "").replace(/<(p|li|blockquote|h[2-6])>\s*<\/\1>/g, "").trim();
 }
 
 // A fragment of a page (one chapter of a book, say) as clean, well-formed XHTML: the elements whose class matches
 // `drop` go first (a site's own headers and navigation) with anything hidden, then the same cleaning an article gets.
-export function cleanFragment(html: string, drop?: RegExp): string {
+export function cleanFragment(html: string, drop?: RegExp, base = ""): string {
   const doc = parseDocument(html, { decodeEntities: true });
   const hidden = (n: Element) => /display\s*:\s*none/i.test(n.attribs.style || "");
   for (const e of DomUtils.findAll(n => hidden(n) || !!drop && (drop.test(n.attribs.class || "") || drop.test(n.attribs.id || "")), doc.children) as Element[]) DomUtils.removeElement(e);
   const notes: string[] = [];
-  const body = serializeClean(doc.children, notes);
+  const body = serializeClean(doc.children, notes, base);
   return body + notes.join("");
 }
 
@@ -302,8 +427,10 @@ function jsonLdAuthor(root: AnyNode[]): string {
   for (const s of scripts) {
     try {
       const data = JSON.parse(DomUtils.textContent(s));
-      const arr = Array.isArray(data) ? data : [data];
+      const arr = Array.isArray(data) ? [...data] : [data];
       for (const item of arr) {
+        if (Array.isArray(item?.["@graph"])) arr.push(...item["@graph"]); // what stands in a list of its own is read after the rest
+        if (/review|rating|comment/i.test(String(item?.["@type"] ?? ""))) continue; // a reader who left a review did not write the page
         const a = item?.author;
         if (typeof a === "string" && a.trim()) return a.trim();
         if (a && typeof a.name === "string" && a.name.trim()) return a.name.trim();
@@ -322,13 +449,17 @@ function cleanTitle(raw: string, h1: string, sites: string[]): string {
   const names = sites.filter(Boolean).map(low);
   const parts = raw.split(/\s+[|\u2013\u2014-]\s+|\s*[|\u00b7]\s*/).map(x => x.trim()).filter(Boolean);
   const kept = parts.filter(p => !names.some(n => low(p) === n || low(p).replace(/\s+/g, "") === n.replace(/\s+/g, "")) && !/^(summary|full (essay|text)|transcript|blog|home)\b/i.test(p));
+  // the site's name at the end, longer or shorter than its address says it: "LessWrong", "Project Gutenberg"
+  const label = names.map(n => n.split(".")).filter(n => n.length > 1).map(n => n.at(-2)!).filter(n => n.length > 4), end = low(kept.at(-1) ?? "").replace(/\s+/g, "");
+  if (kept.length > 1 && end.length < 30 && label.some(n => end.includes(n))) kept.pop();
   return (kept.length ? kept.join(" - ") : raw).slice(0, 220).trim() || "Saved article";
 }
 
 // "by Vannevar Bush" near the top of the page: a short run of capitalised words after "by"
 function bylineAuthor(root: AnyNode[]): string {
   const els = DomUtils.findAll(n => isEl(n) && /author|byline/i.test(`${n.attribs.class || ""} ${n.attribs.rel || ""} ${n.attribs.itemprop || ""}`), root) as Element[];
-  for (const el of els) { const t = textOf(el).replace(/^by\s+/i, ""); if (/^[A-Z][\w.'-]+(?:\s+[A-Z][\w.'-]+){1,3}$/.test(t)) return t; }
+  const saysOther = (n: AnyNode | null): boolean => !!n && ((isEl(n) && /review|comment/i.test(`${n.attribs.class || ""} ${n.attribs.id || ""} ${n.attribs["data-testid"] || ""}`)) || saysOther(n.parent as AnyNode | null));
+  for (const el of els) if (!saysOther(el)) { const t = textOf(el).replace(/^by\s+/i, ""); if (/^[A-Z][\w.'-]+(?:\s+[A-Z][\w.'-]+){1,3}$/.test(t)) return t; }
   // a byline is its own short line: "By Name", or a bare "by" followed by the name in its own element; never a "by"
   // inside prose ("discovered by Alan Turing in 1936")
   const name = /^[A-Z][\w.'-]+(?:\s+[A-Z][\w.'-]+){1,3}$/;
@@ -361,55 +492,74 @@ function dropEndMatter(html: string): string {
 // classes matched as whole names: "reference" is a footnote marker, "reference-text" the note itself, which stays
 const MW_FURNITURE = /(?<![\w-])(ws-noexport|ws-header|wsbox-[\w-]+|noprint|mw-editsection|reference|ambox|navbox|headertemplate|hatnote|dablink|pagenum|ws-pagenum|shortdescription|infobox|mw-empty-elt|sistersitebox)(?![\w-])/;
 // a paragraph that advertises rather than says (Paul Graham's essays open with one, and end with a list of
-// translations) is dropped wherever it stands; so is a heading left at the very end with nothing under it
+// translations) is dropped wherever it stands; so is a heading left at the very end with nothing under it. Read from
+// the end: one expression for "the last headings" ran from the first heading to the last, and took all between them
 const PROMOS = [/^Want to start a startup\? Get funded by Y Combinator\.?$/i, /^([A-Z][a-z]+ ){1,2}Translation( ([A-Z][a-z]+ ){1,2}Translation)*$/];
 function dropPromos(html: string): string {
-  return html.replace(/(<h[2-6]\b[^>]*>[\s\S]*?<\/h[2-6]>\s*)+$/, "").replace(/<p\b[^>]*>([\s\S]*?)<\/p>/g, (m, inner: string) => PROMOS.some(r => r.test(inner.replace(/<[^>]+>/g, "").replace(/\s+/g, " ").trim())) ? "" : m);
+  for (let end; (end = /<\/h([2-6])>$/.exec(html = html.trimEnd()));) html = html.slice(0, Math.max(0, html.lastIndexOf(`<h${end[1]}>`)));
+  return html.replace(/<p\b[^>]*>([\s\S]*?)<\/p>/g, (m, inner: string) => PROMOS.some(r => r.test(inner.replace(/<[^>]+>/g, "").replace(/\s+/g, " ").trim())) ? "" : m);
 }
-export function extractArticle(html: string, sourceUrl?: string): ExtractedArticle {
+// a wall in place of the page: it asks for JavaScript, or for proof that a person is reading
+const WALL_RE = /\bjavascript\b.{0,60}\b(?:disabled|required|not available|enabled?)\b|\b(?:enable|activate|turn on|aktiviere|habilita|activa|activez)\b.{0,20}\bjavascript\b|\bautomated check\b|\b(?:are you|you are) (?:a )?(?:human|robot)\b|\byou have been blocked\b|\bunusual traffic\b|\bchecking your browser\b/i;
+// `pictures`: keep them too, by their addresses on the web (keepPictures fetches them), and the tables as tables
+export function extractArticle(html: string, sourceUrl?: string, pictures = false): ExtractedArticle {
+  html = mendLost(html);
   const doc = parseDocument(html, { decodeEntities: true });
+  let base = "";
+  if (pictures && sourceUrl) { const said = (DomUtils.findOne(n => isEl(n) && n.name.toLowerCase() === "base", doc.children, true) as Element | null)?.attribs.href; try { base = new URL(said || "", sourceUrl).href; } catch { base = sourceUrl; } }
   const htmlEl = DomUtils.findOne(n => isEl(n) && n.name.toLowerCase() === "html", doc.children, true) as Element | null;
   const said = ((htmlEl?.attribs.lang || "").split(/[-_]/)[0] || "").toLowerCase().replace(/[^a-z]/g, "");
 
-  const h1 = DomUtils.findOne(n => isEl(n) && n.name.toLowerCase() === "h1", doc.children, true) as Element | null;
   const titleEl = DomUtils.findOne(n => isEl(n) && n.name.toLowerCase() === "title", doc.children, true) as Element | null;
   let host = "";
   if (sourceUrl) {
     try { host = new URL(sourceUrl).hostname.replace(/^www\./, ""); } catch { /* ignore */ }
   }
   const site = metaContent(doc.children, ["og:site_name", "application-name"]);
+  // many sites put their own name in the first h1 ("Lex Fridman" above every episode): the title is another one
+  const bare = (x: string) => x.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+  const siteNames = [site, host, host.split(".")[0]].map(bare).filter(Boolean);
+  const h1 = (DomUtils.findAll(n => isEl(n) && n.name.toLowerCase() === "h1", doc.children) as Element[]).find(e => !siteNames.includes(bare(textOf(e)))) ?? null;
   const rawTitle =
     metaContent(doc.children, ["og:title", "twitter:title"]) ||
     (titleEl ? DomUtils.textContent(titleEl).replace(/\s+/g, " ").trim() : "") ||
     (h1 ? DomUtils.textContent(h1).replace(/\s+/g, " ").trim() : "") ||
     "Saved article";
-  const title = cleanTitle(rawTitle, h1 ? textOf(h1) : "", [site, host, "Substack"]);
-
-  // a person, from the page's metadata or its byline; never the site's domain
-  const person = (x: string) => x && !/^[\w.-]+\.[a-z]{2,}$/i.test(x) && x.toLowerCase() !== host ? x : "";
+  // a person, from the page's metadata or its byline; never the site's domain, or the address of a profile
+  const wikiName = host.match(/(?:^|\.)wiki([a-z]+)\.org$/)?.[1];
+  const person = (said: string) => {
+    const x = said.replace(/^by\s+/i, "");
+    if (wikiName && /wikimedia/i.test(x)) return `Wiki${wikiName}`;
+    return x && !/^[\w.-]+\.[a-z]{2,}$|:\/\/|^\//i.test(x) && x.toLowerCase() !== host ? x : "";
+  };
   const author = (
-    person(metaContent(doc.children, ["author", "article:author", "parsely-author", "twitter:creator"]).replace(/^@/, "")) ||
+    person(metaContent(doc.children, ["author", "article:author", "parsely-author"])) ||
     person(jsonLdAuthor(doc.children)) ||
     person(bylineAuthor(doc.children)) ||
     person(site) ||
+    person(metaContent(doc.children, ["twitter:creator"]).replace(/^@/, "")) || // an account's name, when the page names nobody
     ""
   ).slice(0, 140);
+
+  const title = cleanTitle(rawTitle, h1 ? textOf(h1) : "", [site, host, author, "Substack"]);
 
   // a MediaWiki page (Wikisource, Wikipedia): its content block, without the wiki's own furniture (the header
   // template, "[edit]", hatnotes, page numbers, navigation boxes). A Wikisource essay began "From Wikisource For works
   // with similar titles..." until 2026-12-09.
-  const wiki = DomUtils.findOne(n => isEl(n) && /\bmw-parser-output\b/.test(n.attribs.class || ""), doc.children, true) as Element | null;
+  // The longest one: a star or a lock in the page's corner is such a block too, and comes first
+  const wiki = (DomUtils.findAll(n => isEl(n) && /\bmw-parser-output\b/.test(n.attribs.class || ""), doc.children) as Element[])
+    .map(e => ({ e, n: DomUtils.textContent(e).length })).sort((a, b) => b.n - a.n)[0]?.e;
   if (wiki) {
-    const body = cleanFragment(DomUtils.getOuterHTML(wiki), MW_FURNITURE);
+    const body = cleanFragment(DomUtils.getOuterHTML(wiki), MW_FURNITURE, base);
     const wc = DomUtils.textContent(parseDocument(body)).split(/\s+/).filter(Boolean).length;
     if (wc >= 15) return { title, author, lang: said || guessLang(DomUtils.textContent(parseDocument(body))), sourceUrl, bodyHtml: dropPromos(body), wordCount: wc };
   }
   const main = findMainContainer(doc.children);
   let notes: string[] = [];
-  let bodyHtml = main ? serializeClean(main.children, notes) : "";
+  let bodyHtml = main.map(el => serializeClean(el.children, notes, base)).join("");
   // old pages (no body, no article, text between bare <p> tags): read the whole document
   if (bodyHtml.replace(/<[^>]+>/g, " ").split(/\s+/).filter(Boolean).length < 60) {
-    const wholeNotes: string[] = [], whole = serializeClean(doc.children, wholeNotes);
+    const wholeNotes: string[] = [], whole = serializeClean(doc.children, wholeNotes, base);
     if (whole.length > bodyHtml.length) { bodyHtml = whole; notes = wholeNotes; }
   }
   bodyHtml = dropPromos(dropEndMatter(bodyHtml)) + notes.join("");
@@ -417,9 +567,14 @@ export function extractArticle(html: string, sourceUrl?: string): ExtractedArtic
   bodyHtml = bodyHtml.replace(new RegExp(`^<h2>${esc(title).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}</h2>`), "");
   const plainText = DomUtils.textContent(parseDocument(bodyHtml)).replace(/\s+/g, " ").trim();
   const wordCount = plainText ? plainText.split(/\s+/).length : 0;
-  if (wordCount < 15) {
-    throw new ArticleError("noText");
-  }
+  // the page names a place for its article and leaves it empty: a script fills it in the browser. What was left, the thanks
+  // and the list of authors, was saved as if it were the article (a paper on distill.pub, 1,857 words). An essay that has an
+  // empty <article> beside it, a card for a script to fill, is still an essay
+  const places: Element[] = [], seek = (ns: AnyNode[]) => { for (const n of ns) if (isEl(n) && !isNoise(n)) { if (/^(d-)?article$/i.test(n.name) || n.attribs.itemprop === "articleBody") places.push(n); else seek(n.children); } };
+  seek(doc.children);
+  const unbuilt = places.length > 0 && (wordCount < 400 || places.some(e => !/^article$/i.test(e.name))) && places.every(e => !textOf(e).trim() && !DomUtils.findOne(n => /^(img|picture|video|table)$/i.test(n.name), [e], true));
+  const wall = unbuilt || wordCount < 150 && WALL_RE.test(plainText);
+  if (wordCount < 15 || wall) throw new ArticleError(wall ? "closed" : "noText");
   return { title, author, lang: said || guessLang(plainText), sourceUrl, bodyHtml, wordCount };
 }
 
@@ -553,19 +708,6 @@ export function xStatusFromUrl(url: string): { user: string; id: string; isArtic
   } catch { return null; }
 }
 
-// One key per thing a link points at, so the same post, video or page shared again (other host spelling, tracking
-// parameters, a trailing slash) is recognised before anything is fetched.
-export function sourceKey(url: string): string {
-  const raw = url.trim(), full = /^[a-z]+:\/\//i.test(raw) ? raw : `https://${raw}`;
-  const yt = youtubeIdFromUrl(full); if (yt) return `yt:${yt}`;
-  const x = xStatusFromUrl(full); if (x) return `x:${x.id}`;
-  try {
-    const u = new URL(full);
-    const keep = [...u.searchParams].filter(([k]) => !/^(utm_.*|fbclid|gclid|mc_[a-z]+|ref|ref_src|s|t|si|igsh|share)$/i.test(k)).sort();
-    return u.hostname.toLowerCase().replace(/^(www|m|mobile)\./, "") + u.pathname.replace(/\/+$/, "") + (keep.length ? "?" + new URLSearchParams(keep) : "");
-  } catch { return raw; }
-}
-
 export interface XArticleBlock {
   type?: string;
   text?: string;
@@ -690,12 +832,6 @@ export function parseDescriptionChapters(desc: string): VideoChapter[] {
   return out.length >= 2 ? out : [];
 }
 
-export function formatTimestamp(sec: number): string {
-  const s = Math.max(0, Math.floor(sec));
-  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), r = s % 60;
-  return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${String(r).padStart(2, "0")}` : `${m}:${String(r).padStart(2, "0")}`;
-}
-
 export function youtubeXmlToArticle(
   xml: string,
   meta: { title: string; author: string; lang: string; sourceUrl: string; chapters?: VideoChapter[]; images?: ArticleImage[]; timestamps?: boolean },
@@ -759,7 +895,7 @@ export function youtubeXmlToArticle(
 
 // Detect the language of a short title + description (e.g. a YouTube video) so caption track selection never falls
 // back to an alphabetically-first unrelated language like Arabic on a Spanish video.
-function detectVideoLang(title?: string, description?: string): string {
+export function detectVideoLang(title?: string, description?: string): string {
   const sample = `${title || ""} ${description || ""}`.trim();
   if (!sample) return "";
   // A script names the language only when it carries a real share of the letters: one credit line in another
@@ -802,9 +938,13 @@ export function pickCaptionTrack(tracks: CaptionTrack[], hint?: CaptionPickHint)
     return written.find(t => base(t.languageCode) === l) || asrTracks.find(t => base(t.languageCode) === l);
   };
 
-  // Auto captions are made from the audio itself, so their language is the spoken one.
-  const spoken = base(asrTracks[0]?.languageCode);
-  if (spoken) return forLang(spoken) || asrTracks[0];
+  // A single auto-caption track is generated from the video's original speech. When YouTube serves multiple
+  // ASR tracks (auto-dubbed videos, often sorted alphabetically starting with "ar"), match the title/description
+  // or default audio track first so a Spanish or English video never picks Arabic.
+  if (asrTracks.length === 1) {
+    const spoken = base(asrTracks[0].languageCode);
+    if (spoken) return forLang(spoken) || asrTracks[0];
+  }
 
   const textLang = detectVideoLang(hint?.title, hint?.description);
   if (textLang) {
@@ -828,11 +968,11 @@ export function pickCaptionTrack(tracks: CaptionTrack[], hint?: CaptionPickHint)
 }
 
 // Why a link could not be saved, as a code the screens turn into the reader's language (core holds no strings).
-export type ArticleProblem = "noText" | "empty" | "noCaptions" | "https" | "media" | "video" | "x" | "noEpisode";
+export type ArticleProblem = "noText" | "empty" | "file" | "noCaptions" | "https" | "media" | "video" | "x" | "noEpisode" | NonNullable<ReturnType<typeof neverAnItem>>;
 export class ArticleError extends Error { constructor(public problem: ArticleProblem) { super(problem); } }
 // the Android client version YouTube's player API is asked as (src-tauri native_youtube_player)
 export const YOUTUBE_CLIENT = "20.10.38";
-export const isMediaUrl = (url: string) => !!youtubeIdFromUrl(url) || isPodcastEpisodeUrl(url);
+export const isMediaUrl = (url: string) => !!youtubeIdFromUrl(url) || isPodcastUrl(url);
 
 export interface AudioStreamPick { url: string; mime: string; bitrate: number }
 
@@ -852,7 +992,7 @@ export function pickAudioStreamUrl(playerJson: {
   return { url: best.url!, mime: best.mimeType || "audio/mp4", bitrate: best.bitrate ?? 0 };
 }
 
-export interface SavedLink { title: string; bytes: Uint8Array; filename: string; sourceKind: "youtube" | "podcast" | "x" | "essay"; watchOnly?: boolean; needsTranscript?: boolean }
+export interface SavedLink { title: string; bytes: Uint8Array; filename: string; sourceKind: "youtube" | "podcast" | "x" | "essay"; watchOnly?: boolean; needsTranscript?: boolean; lang?: string }
 
 const slugOf = (title: string, fallback: string) => title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 48) || fallback;
 
@@ -863,8 +1003,9 @@ async function podcastEpub(
   url: string,
   fetchText: (u: string) => Promise<string>,
   opts: { fetchFeed?: (u: string) => Promise<string>; transcribePodcast?: (ep: Episode) => Promise<Cue[]>; fetchBytes?: (u: string) => Promise<Uint8Array | null> },
+  known?: Episode,
 ): Promise<SavedLink> {
-  const ep = await resolveEpisode(url, { text: fetchText, feed: opts.fetchFeed });
+  const ep = known ?? await resolveEpisode(url, { text: fetchText, feed: opts.fetchFeed });
   if (!ep) throw new ArticleError("noEpisode");
   const chapters = parseDescriptionChapters(notesLines(ep.notesHtml));
   let cues: Cue[] = [];
@@ -898,6 +1039,139 @@ async function podcastEpub(
   return { title: art.title, bytes: buildArticleEpub(art), filename: `${slugOf(art.title, "podcast-episode")}.epub`, sourceKind: "podcast", needsTranscript: !cues.length };
 }
 
+const figure = (p: { href: string; alt: string }) => `<figure><img src="${esc(p.href)}" alt="${esc(p.alt)}"/></figure>`;
+// a long first line gives its first sentence as the title, or as many whole words as fit
+const postTitle = (line: string) => line.length <= 100 ? line : /^.{12,100}?[.!?\u2026](?=\s)/u.exec(line)?.[0] ?? `${line.slice(0, 97).replace(/\s+\S*$/, "")}\u2026`;
+
+// A post on X as one item: the whole thread its author wrote, or an answer to somebody with the words it answers
+async function savePost(shared: { user: string; id: string; isArticle?: boolean }, clean: string, fetchText: (u: string) => Promise<string>, describeImages?: (imgs: { mime: string; bytes: Uint8Array }[], context: string, lang: string) => Promise<string[]>): Promise<SavedLink> {
+  const thread = await xThread(shared.user, shared.id, fetchText);
+  if (!thread) throw new ArticleError("x");
+  const { posts, answers } = thread, tw = posts[0], alone = posts.length === 1;
+  const isArticle = !!(tw.article?.content?.blocks?.length || tw.article?.title || shared.isArticle);
+  // whichever post was shared, the item is the thread, named by its first
+  const sourceUrl = !tw.id || tw.id === shared.id ? clean : `https://x.com/${tw.author!.screen_name}/status/${tw.id}`;
+
+  // Download photos / carousel slides (and X Article cover) into the EPUB so they work 100% offline.
+  // Optimize pbs.twimg.com URLs to compressed medium JPEGs (~50-80 KB instead of 1-2 MB raw PNGs) for mobile storage.
+  const optimizeXImgUrl = (raw: string): string => {
+    try {
+      const u = new URL(raw);
+      if (/^pbs\.twimg\.com$/i.test(u.hostname) && u.pathname.startsWith("/media/")) {
+        u.pathname = u.pathname.replace(/\.(png|jpe?g|webp)$/i, "");
+        u.searchParams.set("format", "jpg");
+        u.searchParams.set("name", "medium");
+        return u.toString();
+      }
+    } catch { /* keep original */ }
+    return raw;
+  };
+  const imgs: NonNullable<ExtractedArticle["images"]> = [];
+  const fetchImg = async (url: string, idx: number, alt: string, cover: boolean) => {
+    if (typeof fetch === "undefined" || !/^https:\/\//i.test(url)) return null;
+    try {
+      const res = await fetch(optimizeXImgUrl(url));
+      if (!res.ok) return null;
+      const buf = new Uint8Array(await res.arrayBuffer());
+      if (!buf.length || buf.length > 4 * 1024 * 1024) return null;
+      const mime = (res.headers.get("content-type") || "image/jpeg").split(";")[0].trim();
+      const ext = mime.includes("png") ? "png" : mime.includes("webp") ? "webp" : "jpg";
+      const href = `img-${idx}.${ext}`;
+      imgs.push({ id: `img${idx}`, href, mime, bytes: buf, cover });
+      return { href, alt, mime, bytes: buf };
+    } catch { return null; }
+  };
+  const photosOf = (p: XPost) => { const all = (p.media?.all || []).filter(m => m.type === "photo" && m.url); return all.length ? all : (p.media?.photos || []).filter(m => m.url); };
+
+  // an address that X shortened stands for the post's own picture or quote; any other is a link, shown as its site
+  const lines = (s = "") => s.replace(/https?:\/\/t\.co\/\S+/g, "").split(/\n+/).map(x => x.trim()).filter(Boolean);
+  const linked = (s: string) => s.split(/(https?:\/\/[^\s<>"]*[^\s<>".,;:!?)\]])/).map((x, i) => i % 2 ? `<a href="${esc(x)}">${esc(x.replace(/^https?:\/\/(?:www\.)?|[/?#].*$/g, ""))}</a>` : esc(x)).join("");
+  // "2/ I run everything in the cloud", then the tip itself: a thread written in chapters. Elsewhere the number stays a number
+  const COUNT = /^(\d{1,3})\/\d{0,3}\s+/, counted = !alone && posts.filter(p => COUNT.test(lines(p.text)[0] ?? "")).length > 1;
+  const number = (x: string, n: number) => x.replace(COUNT, (all, k: string) => counted && (+k === n || +k === n + 1) ? `${k}. ` : all);
+  const headed = (p: XPost) => { const l = lines(p.text); return l.length > 1 && l[0].length <= 110 && /^\d{1,3}\s*[/.)]/.test(l[0]); }, chapters = posts.filter(headed).length > 2;
+  const words = (p: XPost, n: number) => lines(p.text).map((x, i) => i ? `<p>${linked(x)}</p>` : chapters && headed(p) ? `<h2>${linked(number(x, n))}</h2>` : `<p>${linked(number(x, n))}</p>`);
+
+  const firstLine = number((tw.text || "").replace(/https?:\/\/\S+/g, "").split(/\n/)[0] ?? "", 0).replace(/^1\. /, "").replace(/(?:[\s:]|🧵|👇|⬇️)+$/u, "").trim();
+  const title = tw.article?.title || (firstLine.length >= 6 ? postTitle(firstLine) : `Post by @${tw.author?.screen_name ?? shared.user}`);
+
+  // a video cannot live in the EPUB: its still, stored like a photo, and a link to watch it on X ("Starship flight
+  // videos" quoted four launch videos and imported as one line of text, the videos gone without a trace)
+  const videosOf = async (p: XPost, url: string, from: number) => {
+    const out: string[] = [];
+    for (const [k, v] of (p.media?.all || []).filter(m => m.type === "video" || m.type === "gif").slice(0, 8).entries()) {
+      const still = v.thumbnail_url ? await fetchImg(v.thumbnail_url, from + k, "", false) : null;
+      if (still) out.push(figure(still));
+      const len = v.duration ? ` · ${formatTimestamp(Math.round(v.duration))}` : "";
+      out.push(`<p><a href="${esc(url)}">▶ ${v.type === "gif" ? "GIF" : "Video"}${len}</a></p>`);
+    }
+    return out;
+  };
+  // somebody else's post, with its author's name
+  const quoted = async (q: XPost, from: number) => {
+    const pics: string[] = [];
+    for (const [k, m] of photosOf(q).slice(0, 8).entries()) { const got = await fetchImg(m.url!, from + k, m.altText || "", false); if (got) pics.push(figure(got)); }
+    pics.push(...await videosOf(q, q.url || sourceUrl, from + 10));
+    const name = q.author?.name || (q.author?.screen_name ? `@${q.author.screen_name}` : "");
+    const said = q.article?.content?.blocks?.length ? xArticleBlocksToHtml(q.article.content.blocks) : lines(q.text).map(x => `<p>${linked(x)}</p>`).join("\n");
+    return said || pics.length ? `<blockquote>${name ? `<p><strong>${esc(name)}</strong></p>` : ""}${said}${pics.join("")}</blockquote>` : "";
+  };
+
+  const postHtml = async (p: XPost, n: number): Promise<string[]> => {
+    const parts: string[] = [], at = n * 1000, article = p.article; // the numbers of a post's pictures start here
+    if (article?.content?.blocks?.length) {
+      // pictures inside the article, downloaded like the cover so the article reads offline
+      const { blocks, entityMap } = article.content, urlOf = new Map((article.media_entities || []).map(m => [String(m.media_id), m.media_info?.original_img_url || ""]));
+      const got = new Map<string, { href: string; alt: string }>();
+      for (const [k, id] of xArticleMediaIds(blocks, entityMap).filter(id => urlOf.get(id)).slice(0, 24).entries()) {
+        const pic = await fetchImg(urlOf.get(id)!, at + 100 + k, "", false);
+        if (pic) got.set(id, pic);
+      }
+      parts.push(xArticleBlocksToHtml(blocks, entityMap, id => got.get(id) ?? null));
+    } else if (article?.preview_text) parts.push(...article.preview_text.split(/\n+/).map(x => x.trim()).filter(Boolean).map(x => `<p>${esc(x)}</p>`));
+    else parts.push(...words(p, n));
+
+    const coverUrl = article?.cover_media?.media_info?.original_img_url;
+    if (coverUrl) { const got = await fetchImg(coverUrl, at, article?.title || "", !n); if (got) parts.unshift(figure(got)); }
+
+    const photos = photosOf(p).slice(0, 24), slides: { href: string; alt: string; mime: string; bytes: Uint8Array }[] = [];
+    for (let k = 0; k < photos.length; k += 6) {
+      const batch = await Promise.all(photos.slice(k, k + 6).map((m, j) => fetchImg(m.url!, at + 1 + k + j, m.altText || `Slide ${k + j + 1}`, !coverUrl && !n && !k && !j)));
+      for (const got of batch) if (got) slides.push(got);
+    }
+    // the pictures of a post with hardly a word are its words; beside a written one, in a thread, they are only looked at
+    let captions: string[] = [];
+    if (slides.length && describeImages && (alone || (p.text ?? "").length < 140)) {
+      try { captions = await describeImages(slides.map(s => ({ mime: s.mime, bytes: s.bytes })), title, p.lang || "en"); } catch { captions = []; }
+    }
+    for (const [k, s] of slides.entries()) {
+      // the picture is the content; its words wait folded under it (search, Ask and Listen use them, a tap shows them):
+      // printed under every slide they read as the post twice, the second time worse ("How to Use / Leverage / ealth")
+      parts.push(figure(s));
+      const paras = (captions[k] || "").split(/\n\s*\n/).map(x => x.replace(/\s+/g, " ").trim()).filter(Boolean);
+      if (paras.length) parts.push(`<div epub:type="imgtext">${paras.map(x => `<p>${esc(x)}</p>`).join("")}</div>`);
+    }
+    parts.push(...await videosOf(p, n ? p.url || sourceUrl : sourceUrl, at + 300));
+    if (p.quote) parts.push(await quoted(p.quote, at + 400));
+    return parts;
+  };
+
+  const parts = answers ? [await quoted(answers, 900)] : [];
+  for (const [n, p] of posts.entries()) parts.push(...await postHtml(p, n));
+  // a post's first line is its title: the heading said it, the body said it again (often with a colon before slides)
+  const bare = (x: string) => x.replace(/<[^>]+>/g, "").replace(/(?:[\s:.…!?]|🧵|👇|⬇️)+$/u, "").trim().toLowerCase();
+  if (!isArticle && parts.length > 1 && parts[0].startsWith("<p>") && bare(parts[0]) === bare(esc(title))) parts.shift();
+  const bodyHtml = parts.filter(Boolean).join("\n");
+  if (!bodyHtml.trim()) throw new ArticleError("x");
+  const plain = DomUtils.textContent(parseDocument(bodyHtml)).replace(/\s+/g, " ").trim();
+  const bytes = buildArticleEpub({
+    title, sourceUrl, bodyHtml, author: tw.author?.name || `@${shared.user}`, lang: guessLang(plain || title), wordCount: plain.split(/\s+/).filter(Boolean).length,
+    kind: isArticle ? "article" : "post", platform: "X", ...(imgs.length ? { images: imgs } : {}),
+  });
+  const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 48) || "x-post";
+  return { title, bytes, filename: `${slug}.epub`, sourceKind: "x" };
+}
+
 // Link ingestion: X post/thread, Substack, or web essay -> clean EPUB bytes. General import is text-first, so
 // YouTube and Spotify links are refused unless a caller opts in with `allowMedia` (a dedicated media flow).
 export async function fetchArticleEpub(
@@ -907,7 +1181,7 @@ export async function fetchArticleEpub(
   // describeImages: optional Vision AI hook to transcribe slides/figures into searchable, highlightable <figcaption> text
   // transcribeAudio: optional zero-API-key on-device Whisper transcription from InnerTube audio stream
   // transcribeVideo: optional Gemini native YouTube video understanding fallback (logged-in CLI or API key)
-  // fetchBytes: optional binary fetcher to embed YouTube thumbnails as EPUB covers
+  // fetchBytes: optional binary fetcher, for the pictures of an article and for YouTube thumbnails as EPUB covers
   // allowWatchOnly: save a watch-first distraction-free video card with title/chapters/overview even when no transcript is available yet
   opts: {
     allowMedia?: boolean;
@@ -925,8 +1199,10 @@ export async function fetchArticleEpub(
 ): Promise<SavedLink> {
   const clean = cleanTrackingUrl(rawUrl);
   if (!/^https:\/\//i.test(clean)) throw new ArticleError("https");
+  const never = (u: string) => { const what = neverAnItem(u); if (what) throw new ArticleError(what); };
+  never(clean);
   if (youtubeIdFromUrl(clean) && !opts.player && !opts.transcribeVideo && !opts.allowWatchOnly) throw new ArticleError("video");
-  if (isPodcastEpisodeUrl(clean)) {
+  if (isPodcastUrl(clean)) {
     if (!opts.allowMedia) throw new ArticleError("media");
     return podcastEpub(clean, fetchText, opts);
   }
@@ -1063,184 +1339,23 @@ export async function fetchArticleEpub(
     art.kind = "video";
     art.platform = "YouTube";
     const slug = art.title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 48) || "youtube-video";
-    return { title: art.title, bytes: buildArticleEpub(art), filename: `${slug}.epub`, sourceKind: "youtube", watchOnly };
+    return { title: art.title, bytes: buildArticleEpub(art), filename: `${slug}.epub`, sourceKind: "youtube", watchOnly, lang: art.lang };
   }
 
   const xPost = xStatusFromUrl(clean);
-  if (xPost) {
-    interface FxTweet {
-      text?: string;
-      author?: { name?: string; screen_name?: string };
-      article?: {
-        title?: string;
-        preview_text?: string;
-        cover_media?: { media_info?: { original_img_url?: string } };
-        content?: { blocks?: XArticleBlock[]; entityMap?: unknown };
-        media_entities?: { media_id?: string; media_info?: { original_img_url?: string } }[];
-      };
-      quote?: FxTweet;
-      lang?: string;
-      media?: { all?: { type?: string; url?: string; altText?: string; thumbnail_url?: string; duration?: number }[]; photos?: { url?: string; altText?: string }[] };
-      url?: string;
-    }
-    const raw = await fetchText(`https://api.fxtwitter.com/${xPost.user}/status/${xPost.id}`);
-    const j = JSON.parse(raw) as { tweet?: FxTweet };
-    const tw = j?.tweet;
-    if (!tw) throw new ArticleError("x");
-
-    const isArticle = !!(tw.article?.content?.blocks?.length || tw.article?.title || xPost.isArticle);
-    const parts: string[] = [];
-    const articleBody = tw.article?.content?.blocks?.length ? tw.article.content : null;
-
-    // Download photos / carousel slides (and X Article cover) into the EPUB so they work 100% offline.
-    // Optimize pbs.twimg.com URLs to compressed medium JPEGs (~50-80 KB instead of 1-2 MB raw PNGs) for mobile storage.
-    const optimizeXImgUrl = (raw: string): string => {
-      try {
-        const u = new URL(raw);
-        if (/^pbs\.twimg\.com$/i.test(u.hostname) && u.pathname.startsWith("/media/")) {
-          u.pathname = u.pathname.replace(/\.(png|jpe?g|webp)$/i, "");
-          u.searchParams.set("format", "jpg");
-          u.searchParams.set("name", "medium");
-          return u.toString();
-        }
-      } catch { /* keep original */ }
-      return raw;
-    };
-    const imgs: NonNullable<ExtractedArticle["images"]> = [];
-    const fetchImg = async (url: string, idx: number, alt: string, cover: boolean) => {
-      if (typeof fetch === "undefined" || !/^https:\/\//i.test(url)) return null;
-      try {
-        const res = await fetch(optimizeXImgUrl(url));
-        if (!res.ok) return null;
-        const buf = new Uint8Array(await res.arrayBuffer());
-        if (!buf.length || buf.length > 4 * 1024 * 1024) return null;
-        const mime = (res.headers.get("content-type") || "image/jpeg").split(";")[0].trim();
-        const ext = mime.includes("png") ? "png" : mime.includes("webp") ? "webp" : "jpg";
-        const href = `img-${idx}.${ext}`;
-        imgs.push({ id: `img${idx}`, href, mime, bytes: buf, cover });
-        return { href, alt };
-      } catch { return null; }
-    };
-
-    if (articleBody) {
-      // pictures inside the article, downloaded like the cover so the article reads offline
-      const urlOf = new Map((tw.article?.media_entities || []).map(m => [String(m.media_id), m.media_info?.original_img_url || ""]));
-      const got = new Map<string, { href: string; alt: string }>();
-      const ids = xArticleMediaIds(articleBody.blocks!, articleBody.entityMap).filter(id => urlOf.get(id)).slice(0, 24);
-      for (const [k, id] of ids.entries()) {
-        const pic = await fetchImg(urlOf.get(id)!, 100 + k, "", false);
-        if (pic) got.set(id, pic);
-      }
-      parts.push(xArticleBlocksToHtml(articleBody.blocks!, articleBody.entityMap, id => got.get(id) ?? null));
-    } else if (tw.article?.preview_text) {
-      parts.push(...tw.article.preview_text.split(/\n+/).map(p => p.trim()).filter(Boolean).map(p => `<p>${esc(p)}</p>`));
-    } else if (tw.text) {
-      const cleaned = tw.text.replace(/https?:\/\/t\.co\/\S+/g, "").trim();
-      if (cleaned) parts.push(...cleaned.split(/\n{2,}|\n/).map(p => p.trim()).filter(Boolean).map(p => `<p>${esc(p)}</p>`));
-    }
-
-    const coverUrl = tw.article?.cover_media?.media_info?.original_img_url;
-    if (coverUrl) {
-      const got = await fetchImg(coverUrl, 0, tw.article?.title || "", true);
-      if (got) parts.unshift(`<figure><img src="${esc(got.href)}" alt="${esc(got.alt)}"/></figure>`);
-    }
-
-    const photos = (
-      (tw.media?.all || []).filter(m => m.type === "photo" && m.url).length
-        ? (tw.media?.all || []).filter(m => m.type === "photo" && m.url)
-        : (tw.media?.photos || []).filter(m => m.url)
-    ).slice(0, 24);
-    const slideEntries: { href: string; alt: string; mime: string; bytes: Uint8Array }[] = [];
-    for (let k = 0; k < photos.length; k += 6) {
-      const batch = await Promise.all(
-        photos.slice(k, k + 6).map(async (m, j) => {
-          const got = await fetchImg(m.url!, imgs.length + j + 1, m.altText || `Slide ${k + j + 1}`, !coverUrl && k === 0 && j === 0);
-          if (!got) return null;
-          const stored = imgs.find(im => im.href === got.href);
-          return stored ? { ...got, mime: stored.mime, bytes: stored.bytes } : null;
-        }),
-      );
-      for (const got of batch) if (got) slideEntries.push(got);
-    }
-
-    const firstLine = (tw.text || "").replace(/https?:\/\/\S+/g, "").split(/\n/)[0]?.replace(/:\s*$/, "").trim() || "";
-    const title = tw.article?.title || (firstLine.length >= 6 ? firstLine.slice(0, 100) : `Post by @${xPost.user}`);
-
-    let captions: string[] = [];
-    if (slideEntries.length > 0 && opts.describeImages) {
-      try {
-        captions = await opts.describeImages(slideEntries.map(s => ({ mime: s.mime, bytes: s.bytes })), title, tw.lang || "en");
-      } catch { captions = []; }
-    }
-    for (let k = 0; k < slideEntries.length; k++) {
-      const s = slideEntries[k];
-      const cap = (captions[k] || "").trim();
-      // the picture, then its words as ordinary paragraphs: read aloud, searched and marked like the rest of the post
-      // the picture is the content; its words wait folded under it (search, Ask and Listen use them, a tap shows them):
-      // printed under every slide they read as the post twice, the second time worse ("How to Use / Leverage / ealth")
-      parts.push(`<figure><img src="${esc(s.href)}" alt="${esc(s.alt)}"/></figure>`);
-      const paras = cap.split(/\n\s*\n/).map(x => x.replace(/\s+/g, " ").trim()).filter(Boolean);
-      if (paras.length) parts.push(`<div epub:type="imgtext">${paras.map(x => `<p>${esc(x)}</p>`).join("")}</div>`);
-    }
-
-    // a video cannot live in the EPUB: its still, stored like a photo, and a link to watch it on X ("Starship flight
-    // videos" quoted four launch videos and imported as one line of text, the videos gone without a trace)
-    let pic = 300;
-    const videosOf = async (t: FxTweet, url: string) => {
-      const out: string[] = [];
-      for (const v of (t.media?.all || []).filter(m => m.type === "video" || m.type === "gif").slice(0, 8)) {
-        const still = v.thumbnail_url ? await fetchImg(v.thumbnail_url, pic++, "", false) : null;
-        if (still) out.push(`<figure><img src="${esc(still.href)}" alt=""/></figure>`);
-        const len = v.duration ? ` · ${formatTimestamp(Math.round(v.duration))}` : "";
-        out.push(`<p><a href="${esc(url)}">▶ ${v.type === "gif" ? "GIF" : "Video"}${len}</a></p>`);
-      }
-      return out;
-    };
-    parts.push(...await videosOf(tw, clean));
-
-    if (tw.quote) {
-      const qUrl = tw.quote.url || clean;
-      const qPics: string[] = [];
-      for (const m of (tw.quote.media?.all || []).filter(m => m.type === "photo" && m.url).slice(0, 8)) {
-        const got = await fetchImg(m.url!, pic++, m.altText || "", false);
-        if (got) qPics.push(`<figure><img src="${esc(got.href)}" alt="${esc(got.alt)}"/></figure>`);
-      }
-      qPics.push(...await videosOf(tw.quote, qUrl));
-      const qAuthor = tw.quote.author?.name || (tw.quote.author?.screen_name ? `@${tw.quote.author.screen_name}` : "");
-      const qBody = tw.quote.article?.content?.blocks?.length
-        ? xArticleBlocksToHtml(tw.quote.article.content.blocks)
-        : (tw.quote.text || "").replace(/https?:\/\/t\.co\/\S+/g, "").trim().split(/\n+/).filter(Boolean).map(p => `<p>${esc(p)}</p>`).join("\n");
-      if (qBody) {
-        parts.push(`<blockquote>${qAuthor ? `<p><strong>${esc(qAuthor)}</strong></p>` : ""}${qBody}${qPics.join("")}</blockquote>`);
-      } else if (qPics.length) parts.push(`<blockquote>${qPics.join("")}</blockquote>`);
-    }
-
-    // a post's first line is its title: the heading said it, the body said it again (often with a colon before slides)
-    const bare = (x: string) => x.replace(/<[^>]+>/g, "").replace(/[\s:.…!?]+$/u, "").trim().toLowerCase();
-    if (!isArticle && parts.length > 1 && parts[0].startsWith("<p>") && bare(parts[0]) === bare(esc(title))) parts.shift();
-    const bodyHtml = parts.filter(Boolean).join("\n");
-    if (!bodyHtml.trim()) throw new ArticleError("x");
-    const author = tw.author?.name || `@${xPost.user}`;
-    const plain = DomUtils.textContent(parseDocument(bodyHtml)).replace(/\s+/g, " ").trim();
-    const art: ExtractedArticle = {
-      title,
-      author,
-      lang: guessLang(plain || title),
-      sourceUrl: clean,
-      bodyHtml,
-      wordCount: plain.split(/\s+/).filter(Boolean).length,
-      kind: isArticle ? "article" : "post",
-      platform: "X",
-      ...(imgs.length ? { images: imgs } : {}),
-    };
-    const bytes = buildArticleEpub(art);
-    const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 48) || "x-post";
-    return { title: art.title, bytes, filename: `${slug}.epub`, sourceKind: "x" };
-  }
+  if (xPost) return savePost(xPost, clean, fetchText, opts.describeImages);
 
   const html = await fetchText(clean);
-  const art = extractArticle(html, clean);
+  if (/^(%PDF-|PK\x03\x04)/.test(html) || /[\0-\x08]/.test(html.slice(0, 1000))) throw new ArticleError("file"); // its bytes are not a text to read
+  never(/<link\b[^>]*\brel=["']?canonical\b[^>]*>/i.exec(html)?.[0].match(/\bhref=["']?([^"'\s>]+)/i)?.[1] ?? ""); // a short address says what it is only here
+  const ep = opts.fetchFeed ? await pageEpisode(html, clean, { text: fetchText, feed: opts.fetchFeed }) : null;
+  if (ep) return podcastEpub(clean, fetchText, opts, ep);
+  const art = extractArticle(html, clean, !!opts.fetchBytes), it = known(clean);
+  if (it.title) art.title = it.title;
+  if (it.title || !art.author) art.author = it.author ?? "";
   art.kind = "article";
+  if (/mathjax|katex|<d-math/i.test(html)) art.bodyHtml = await (await import("./tex")).drawTex(art.bodyHtml).catch(() => art.bodyHtml);
+  if (opts.fetchBytes) { const kept = await keepPictures(art.bodyHtml, opts.fetchBytes); art.bodyHtml = kept.html; art.images = kept.images; }
   const bytes = buildArticleEpub(art);
   const slug = art.title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 48) || "essay";
   return { title: art.title, bytes, filename: `${slug}.epub`, sourceKind: "essay" };

@@ -10,6 +10,7 @@ import { canRecord, record, transcribe, warmDictation, type Recording } from "..
 import { progressOf, startModel, checkModels } from "../models/client";
 import { isNativeStt, initNativeStt, nativeSttProgress, startNativeStt } from "../models/native-stt";
 import { voiceSupport, voiceMode, installVoice, listen, voiceError, type Rec } from "../ai/voice";
+import { hush } from "../core/sound";
 import { toast } from "./state";
 import { t } from "../core/i18n";
 
@@ -41,15 +42,18 @@ export function useDictation(o: { text: string; setText: (f: (prev: string) => s
   const [listening, setListening] = useState(false);
   const taking = useRef<Recording | null>(null);
   const rec = useRef<Rec | null>(null);
+  const back = useRef(() => {}); // what was playing goes on when the reader has finished speaking
+  const over = () => { back.current(); back.current = () => {}; };
   useEffect(() => { if (nativeStt) void initNativeStt().then(() => { if (nativeSttProgress().status === "done") warmDictation(); }); }, [nativeStt]);
   // leaving the screen stops the microphone
-  useEffect(() => () => { rec.current?.stop(); void taking.current?.stop().catch(() => {}); }, []);
+  useEffect(() => () => { rec.current?.stop(); void taking.current?.stop().catch(() => {}); over(); }, []);
   const append = (text: string) => o.setText(prev => (prev ? prev.replace(/\s*$/, " ") : "") + text);
 
   async function viaWhisper() {
     if (taking.current) {
       const r = taking.current; taking.current = null; setListening(false); toast(t("chat.writingItDown"));
-      try { const text = await transcribe(await r.stop(), "auto", lang); if (text) append(text); else toast(t("chat.nothingHeard")); }
+      const samples = r.stop(); void samples.finally(over).catch(() => {});
+      try { const text = await transcribe(await samples, "auto", lang); if (text) append(text); else toast(t("chat.nothingHeard")); }
       catch { toast(t("chat.dictationFailed")); }
       o.done?.(); return;
     }
@@ -68,8 +72,9 @@ export function useDictation(o: { text: string; setText: (f: (prev: string) => s
         await startModel("speech", true); toast(t("chat.dictationGetting")); return;
       }
     }
+    back.current = hush();
     try { taking.current = await record(); setListening(true); }
-    catch { toast(t("chat.micDenied")); }
+    catch { over(); toast(t("chat.micDenied")); }
   }
 
   async function toggle() {
@@ -82,10 +87,11 @@ export function useDictation(o: { text: string; setText: (f: (prev: string) => s
       if (!(await installVoice(lang))) { toast(t("chat.dictationInstallFailed")); return; }
       mode = { kind: "local", install: false };
     }
+    back.current = hush();
     const base = o.text ? o.text.replace(/\s*$/, " ") : "";
     rec.current = listen(lang, mode, {
       text: tx => o.setText(() => base + tx),
-      end: err => { setListening(false); rec.current = null; if (err && err !== "aborted") toast(voiceError(err)); o.done?.(); },
+      end: err => { setListening(false); rec.current = null; over(); if (err && err !== "aborted") toast(voiceError(err)); o.done?.(); },
     });
     setListening(!!rec.current);
   }

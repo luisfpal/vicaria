@@ -1,6 +1,7 @@
 // Personal Captures (Clips): phrases, quotes, own thoughts, and gallery images (including bulk imports of hundreds
 // of photos at once). Lives cleanly inside Places without polluting the Library, Books shelf, or Reading progress,
 // while feeding phrases & extracted image ideas into Library Brain and Daily Review.
+import { Icon, ICON } from "./icons";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { t, lang } from "../core/i18n";
 import { allOps, onOp } from "../core/ops";
@@ -36,6 +37,7 @@ import { onDoc } from "../core/docs";
 import { ReviewDeck } from "./review-deck";
 import { TagChips, TagFilter } from "./tagbar";
 import { MicButton, useDictation } from "./mic";
+import { SpeakButton } from "./speak-controls";
 import { go, toast } from "./state";
 
 const PAGE_SIZE = 48;
@@ -199,7 +201,7 @@ function ClipLightbox({
       <div class="clip-modal">
         <div class="clip-modal-head">
           <b>{t("clips.detailTitle")}</b>
-          <button type="button" class="icon" aria-label={t("reader.close")} onClick={onClose}>×</button>
+          <button type="button" class="icon" aria-label={t("reader.close")} onClick={onClose}><Icon d={ICON.close} size={20} /></button>
         </div>
         <div class="clip-modal-body">
           {clip.img && (
@@ -387,7 +389,6 @@ export function ClipsView({
 
   // Active clip lightbox + speaking state + multi-select batch mode + drag/drop + Serendipity Revisit
   const [selected, setSelected] = useState<Thought | null>(null);
-  const [speakingId, setSpeakingId] = useState<string | null>(null);
   const [selecting, setSelecting] = useState(false);
   const [pickedIds, setPickedIds] = useState<Set<string>>(() => new Set());
   const [batchTag, setBatchTag] = useState("");
@@ -461,7 +462,6 @@ export function ClipsView({
   useEffect(() => () => {
     impAbort.current?.abort();
     ocrAbort.current?.abort();
-    void import("../ai/speak").then(s => s.stopSpeaking()).catch(() => {});
   }, []);
 
   const vocab = useMemo(
@@ -673,22 +673,6 @@ export function ClipsView({
     toast(t("clips.deleted"));
   }
 
-  async function toggleSpeak(clip: Thought) {
-    if (!clip.text.trim()) return;
-    const sp = await import("../ai/speak");
-    if (speakingId === clip.id && sp.isSpeaking()) {
-      sp.stopSpeaking();
-      setSpeakingId(null);
-      return;
-    }
-    setSpeakingId(clip.id);
-    try {
-      await sp.speakMarkdown(clip.text, lang, { title: clip.by || t("clips.tab"), sourceId: clip.id });
-    } finally {
-      setSpeakingId(cur => (cur === clip.id ? null : cur));
-    }
-  }
-
   function togglePick(id: string) {
     setPickedIds(prev => {
       const next = new Set(prev);
@@ -773,11 +757,7 @@ export function ClipsView({
               </div>
               {!selecting && !c.img && c.text && (
                 <div class="row clip-card-acts">
-                  <button type="button" class="icon clip-mini-ico" aria-label={speakingId === c.id ? t("voice.stop") : t("voice.listen")} title={speakingId === c.id ? t("voice.stop") : t("voice.listen")} onClick={() => void toggleSpeak(c)}>
-                    {speakingId === c.id
-                      ? <svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true"><rect x="3.5" y="3.5" width="9" height="9" rx="1.5" fill="currentColor" /></svg>
-                      : <svg width="14" height="14" viewBox="0 0 18 18" aria-hidden="true"><path d="M3 7h3l4-3.5v11L6 11H3z" fill="currentColor" /><path d="M12.5 6.2a4 4 0 0 1 0 5.6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" /></svg>}
-                  </button>
+                  <SpeakButton bare cls="icon clip-mini-ico" text={c.text} lang={lang} title={c.by || t("clips.tab")} author={c.from} sourceId={`clip:${c.id}`} />
                   <button
                     type="button"
                     class="link small"
@@ -874,7 +854,7 @@ export function ClipsView({
                   if (singleImgRef.current) singleImgRef.current.value = "";
                 }}
               >
-                ×
+                <Icon d={ICON.close} size={20} />
               </button>
             </div>
           )}

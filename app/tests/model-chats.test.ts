@@ -82,6 +82,18 @@ describe("persistent multi-thread Mental Model & Library Studio chats", () => {
     ]);
   });
 
+  it("finds the follow-ups a model wrote one after another on one line, and never shows the marker", () => {
+    // DeepSeek's answer about a selection in "Superlinear Returns", 2026-12-24, printed raw under the answer
+    const line = extractFollowUps('It means the two are not proportional [0.1].\n\nFOLLOWUPS: How do the two causes, exponential growth and thresholds, produce this curve? Why does Graham say this is a feature of the world rather than of capitalism? What does he mean by a "step function" in returns?');
+    expect(line.body).toBe("It means the two are not proportional [0.1].");
+    expect(line.followUps).toEqual([
+      "How do the two causes, exponential growth and thresholds, produce this curve?",
+      "Why does Graham say this is a feature of the world rather than of capitalism?",
+      'What does he mean by a "step function" in returns?',
+    ]);
+    for (const half of ["FOLLOWUPS:", "FOLLOWUPS: How", "**FOLLOWUPS:**"]) expect(extractFollowUps(`The answer.\n\n${half}`)).toEqual({ body: "The answer.", followUps: [] });
+  });
+
   it("detects short bilingual English and Spanish turns accurately for natural voice switching", () => {
     expect(detectTextLang("¿Por qué falla?", "en")).toBe("es");
     expect(detectTextLang("Sí, claro, dime más sobre esto.", "en")).toBe("es");
@@ -113,7 +125,7 @@ describe("persistent multi-thread Mental Model & Library Studio chats", () => {
       return new Response(new Uint8Array([1, 2, 3, 4]), { status: 200, headers: { "content-type": "audio/mpeg" } });
     }) as unknown as typeof fetch;
 
-    const blob = await synthesizeCloudTts("Hola, this switches languages smoothly.", 1.05, "cedar", undefined, mockFetch);
+    const blob = await synthesizeCloudTts("Hola, this switches languages smoothly.", "cedar", undefined, mockFetch);
     expect(blob?.size).toBe(4);
     expect(sentBody.model).toBe("gpt-4o-mini-tts");
     expect(sentBody.voice).toBe("cedar");
@@ -121,7 +133,7 @@ describe("persistent multi-thread Mental Model & Library Studio chats", () => {
 
     // Failed API call returns null cleanly so caller falls back to offline voice
     const failFetch = vi.fn(async () => new Response("err", { status: 429 })) as unknown as typeof fetch;
-    expect(await synthesizeCloudTts("Hello", 1.0, "marin", undefined, failFetch)).toBeNull();
+    expect(await synthesizeCloudTts("Hello", "marin", undefined, failFetch)).toBeNull();
     vi.unstubAllGlobals();
   });
 

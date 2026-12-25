@@ -93,7 +93,7 @@ for (const [n, q, want] of [
 }
 // a chapter card, made from the whole chapter and checked by the app's own rules
 {
-  await p.getByRole("button", { name: "More", exact: true }).click().catch(() => {}); await p.getByRole("radio", { name: "Chapter card" }).click();
+  await p.locator(".panel").getByRole("button", { name: "Options", exact: true }).click().catch(() => {}); await p.getByRole("radio", { name: "Chapter card" }).click();
   t0 = Date.now();
   await p.getByRole("button", { name: "Make the card" }).click();
   const ans = p.locator(".cardview .answer");

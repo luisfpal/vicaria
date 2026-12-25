@@ -4,6 +4,7 @@
 // bar, read along, the chapter close), then Wiser's lesson and the share sheet. Seeded profile. Run it at --phone and
 // --desktop, --dark and light; look at every picture.
 import { voiceTap, seededBook } from "../lib/senses.mjs";
+import { option, tool } from "../../e2e/engine.mjs";
 
 const rows = [];
 let bar = null, sayWord = null;
@@ -28,15 +29,15 @@ export default async ({ page, ctx, base, shot, words, note }) => {
   // inside a book
   const book = seededBook("Meditations");
   const open = async () => { await page.goto(`${base}/book/${book}`); await page.locator("[data-b]").first().waitFor(); await page.waitForTimeout(600); };
-  const panel = async (label, name) => tryDo(name, async () => { await open(); await page.getByRole("button", { name: label, exact: true }).first().click(); await page.waitForTimeout(900); await snap(name, ".panel"); });
+  const panel = async (label, name) => tryDo(name, async () => { await open(); await tool(page, label); await page.waitForTimeout(900); await snap(name, ".panel"); });
   await tryDo("reader", async () => { await open(); await snap("reader", ".prose"); });
   await panel("Contents", "panel-contents");
   await tryDo("panel-search", async () => { await open(); await page.keyboard.press("/"); await page.locator(".search input").fill("anger"); await page.waitForTimeout(1200); await snap("panel-search", ".panel"); });
   await panel("Marks", "panel-marks");
   await panel("Text settings", "panel-text");
   await panel("Ask about this book", "panel-ask");
-  for (const tab of ["Chapter card", "Podcast"]) await tryDo(`ask-${tab}`, async () => { await open(); await page.getByRole("button", { name: "Ask about this book" }).click(); await page.waitForTimeout(700); await page.getByRole("button", { name: "More", exact: true }).click(); await page.getByRole("radio", { name: tab }).click(); await page.waitForTimeout(1200); await snap(`ask-${tab.toLowerCase().replace(/ /g, "-")}`, ".panel"); });
-  await tryDo("translate-menu", async () => { await open(); await page.getByRole("button", { name: "Translate chapter" }).click(); await snap("translate-menu"); });
+  for (const tab of ["Chapter card", "Podcast"]) await tryDo(`ask-${tab}`, async () => { await open(); await page.getByRole("button", { name: "Ask about this book" }).click(); await page.waitForTimeout(700); await page.locator(".panel").getByRole("button", { name: "Options", exact: true }).click(); await page.getByRole("radio", { name: tab }).click(); await page.waitForTimeout(1200); await snap(`ask-${tab.toLowerCase().replace(/ /g, "-")}`, ".panel"); });
+  await tryDo("translate-menu", async () => { await open(); await page.locator(".rbar > button").last().click(); await page.locator(".sh-row", { hasText: "Translate chapter" }).click(); await snap("translate-menu"); });
   const select = async () => { const p = page.locator("p[data-b]").nth(4); await p.scrollIntoViewIfNeeded(); await p.dblclick({ position: { x: 40, y: 10 } }); await page.locator(".seltools").waitFor({ timeout: 4000 }); };
   await tryDo("selection", async () => { await open(); await select(); await snap("selection"); });
   await tryDo("lookup", async () => {
@@ -50,8 +51,8 @@ export default async ({ page, ctx, base, shot, words, note }) => {
   await tryDo("note-draft", async () => { await open(); await select(); await page.locator(".seltools button", { hasText: "Note" }).click(); await snap("note-draft"); });
   await tryDo("mark-sheet", async () => { await open(); await select(); await page.locator(".seltools .sw").first().click(); await page.waitForTimeout(500); const p = page.locator("p[data-b]").nth(4); await p.click({ position: { x: 40, y: 10 } }); await page.locator(".popover.sheet").waitFor({ timeout: 4000 }); await snap("mark-sheet"); });
   await tryDo("footnote", async () => { await open(); const n = page.locator("a.nref").first(); await n.scrollIntoViewIfNeeded(); await n.click(); await page.waitForTimeout(600); await snap("footnote"); });
-  await tryDo("listen-bar", async () => { await open(); await page.getByRole("button", { name: "Listen", exact: true }).first().click(); await page.waitForTimeout(5000); await snap("listen-bar"); bar = { rows: await page.evaluate(() => new Set([...document.querySelectorAll(".listenbar > button, .listenbar > .lleft")].map(e => (r => Math.round((r.top + r.height / 2) / 12))(e.getBoundingClientRect()))).size) }; });
-  await tryDo("read-along", async () => { await open(); await page.getByRole("button", { name: "Listen", exact: true }).first().click(); await page.waitForTimeout(2000); await page.getByRole("button", { name: /Read the sentence aloud yourself/ }).click(); await page.waitForTimeout(2500); await snap("read-along"); });
+  await tryDo("listen-bar", async () => { await open(); await page.getByRole("button", { name: "Listen", exact: true }).first().click(); await page.waitForTimeout(5000); await snap("listen-bar"); bar = { rows: await page.evaluate(() => new Set([...document.querySelectorAll(".pl-keys > button")].map(e => (r => Math.round((r.top + r.height / 2) / 12))(e.getBoundingClientRect()))).size) }; });
+  await tryDo("read-along", async () => { await open(); await page.getByRole("button", { name: "Listen", exact: true }).first().click(); await page.waitForTimeout(2000); await option(page, "Read along"); await page.waitForTimeout(2500); await snap("read-along"); });
   await tryDo("chapter-end", async () => { await open(); await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight)); await page.waitForTimeout(1200); await snap("chapter-end"); });
   await tryDo("share", async () => { await page.goto(base + "/wiser"); await page.waitForTimeout(1500); await page.getByRole("button", { name: "Share" }).first().click(); await page.waitForTimeout(900); await snap("share"); });
   note("every-view", rows);

@@ -35,6 +35,15 @@ describe("retrieval", () => {
     const ctx = contextFor(book, "what does this mean", { mode: "chapter", upTo: { section: 3, block: 0 }, selection: { section: 1, block: 3, text: "piety and beneficence" } });
     expect(ctx[0].id).toBe("1:0"); expect(ctx.map(p => p.id)).toContain("1:2");
   });
+  it("a question about a selection gets the text around it, not the chapter", () => {
+    const long = Array.from({ length: 30 }, (_, i) => P(1, i * 2, i === 3 ? "Socrates was a stonemason of Athens." : i === 20 ? "It is the custom, says Socrates, to doubt the river." : `Paragraph ${i} on the custom and the river.`));
+    const at = { section: 1, block: 40, text: "the custom, says Socrates, to doubt the river" };
+    const sent = (q: string) => contextFor(long, q, { mode: "chapter", whole: true, selection: at }, ["1:10"]).map(p => p.b0);
+    expect(sent("What does this mean?")).toEqual([6, 38, 40, 42]); // its own, its neighbours, and where Socrates was introduced
+    expect(sent("¿Qué significa esta frase?")).toEqual([6, 38, 40, 42]);
+    expect(sent("Who was the stonemason?")).toContain(6);
+    expect(sent("How does this connect to the rest of the chapter?")).toHaveLength(30);
+  });
   it("keeps only citations of passages that were sent", () => {
     const sent = new Set(book.slice(0, 2).map(cite));
     expect(splitCites("He learned morals [1.0]. Also piety [1.2, 9.9]. Made up [7.1].", sent)).toEqual([

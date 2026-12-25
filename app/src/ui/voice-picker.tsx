@@ -25,7 +25,10 @@ import {
   onNativeTts,
   setStudioVoice,
 } from "../models/native-tts";
-import { activeVoiceLabel, getSpeakRate, setSpeakRate, speakMarkdown, SPEAK_RATES, stopSpeaking } from "../ai/speak";
+import { activeVoiceLabel, speakMarkdown } from "../ai/speak";
+import { MAX_RATE, MIN_RATE, setVoiceRate, voiceRate } from "../models/voice";
+import { fmtRate } from "../core/sound";
+import { use } from "./state";
 
 export function VoicePickerButton({ compact = false }: { compact?: boolean }) {
   const [open, setOpen] = useState(false);
@@ -56,7 +59,7 @@ export function VoicePickerButton({ compact = false }: { compact?: boolean }) {
   const cloudVoice = getCloudVoice();
   const geminiVoice = getGeminiVoice();
   const studioVoice = getStudioVoice();
-  const rate = getSpeakRate();
+  const rate = use(voiceRate);
   const label = activeVoiceLabel();
 
   const pickOpenAi = (id: string) => {
@@ -81,7 +84,6 @@ export function VoicePickerButton({ compact = false }: { compact?: boolean }) {
   const preview = (e: Event, fn: () => void) => {
     e.stopPropagation();
     fn();
-    stopSpeaking();
     void speakMarkdown(t("studio.voiceSample"), "en");
   };
 
@@ -107,18 +109,10 @@ export function VoicePickerButton({ compact = false }: { compact?: boolean }) {
         <div class="vpick-pop" role="menu" aria-label={t("studio.voiceChoose")}>
           <div class="vpick-head">
             <b>{t("studio.voiceChoose")}</b>
-            <div class="row" style="gap:4px">
-              {SPEAK_RATES.map(r => (
-                <button
-                  key={r}
-                  type="button"
-                  class={`chip small ${Math.abs(rate - r) < 0.02 ? "on" : ""}`}
-                  style="padding:2px 7px;font-size:11.5px"
-                  onClick={() => { setSpeakRate(r); bump(n => n + 1); }}
-                >
-                  {r}×
-                </button>
-              ))}
+            <div class="vpick-rate" role="group" aria-label={t("listen.speed")}>
+              <button type="button" class="icon" aria-label={t("sound.slower")} disabled={rate <= MIN_RATE} onClick={() => setVoiceRate(rate - 0.05)}>−</button>
+              <output>{fmtRate(rate)}×</output>
+              <button type="button" class="icon" aria-label={t("sound.faster")} disabled={rate >= MAX_RATE} onClick={() => setVoiceRate(rate + 0.05)}>+</button>
             </div>
           </div>
 

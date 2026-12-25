@@ -2,6 +2,7 @@
 // low-latency voice chat powered by native Whisper STT + book-grounded LLM streaming + Supertonic 3 studio voice.
 // Tap the orb at any time to interrupt (barge-in) or send early.
 import "../core/i18n-more";
+import { Icon, ICON } from "./icons";
 import { kindOf } from "../core/kinds";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { activeRoute, AiError } from "../ai/providers";
@@ -10,6 +11,7 @@ import { passages as readPassages } from "../core/read";
 import type { Scope } from "../ai/retrieve";
 import { transcribe, warmDictation } from "../ai/whisper";
 import { createSpeechStream, recordUtteranceVad, stopSpeaking, type SpeechQueue } from "../ai/speak";
+import { hush } from "../core/sound";
 import { t } from "../core/i18n";
 import { VoicePickerButton } from "./voice-picker";
 
@@ -187,8 +189,9 @@ export function VoiceChat(p: VoiceChatProps) {
 
   useEffect(() => {
     alive.current = true;
+    const back = hush(); // an episode in the background would be heard as the reader's question
     void loop();
-    return () => { alive.current = false; stopAll(); };
+    return () => { alive.current = false; stopAll(); back(); };
   }, []);
 
   // Tap orb: while listening -> finish turn immediately; while speaking/thinking -> barge in and listen now
@@ -220,7 +223,7 @@ export function VoiceChat(p: VoiceChatProps) {
         </div>
         <div class="row" style="gap:6px;flex-wrap:nowrap">
           <VoicePickerButton />
-          <button type="button" class="icon" aria-label={t("reader.close")} onClick={() => { stopAll(); p.onClose(); }}>×</button>
+          <button type="button" class="icon" aria-label={t("reader.close")} onClick={() => { stopAll(); p.onClose(); }}><Icon d={ICON.close} size={20} /></button>
         </div>
       </div>
       <div class="vchat-body">

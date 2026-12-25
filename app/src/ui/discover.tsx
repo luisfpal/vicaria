@@ -1,12 +1,14 @@
 import "../core/i18n-more";
-import { readSlidesWithProgress } from "./read-slides";
 import "../core/i18n-reader";
 import { articleProblem } from "./article-problem";
 import { useState, useRef, useEffect } from "preact/hooks";
 import { Cover } from "./covers";
-import { importNativeUrl, importFiles } from "./importer";
+import { importNativeUrl } from "./download";
+import { importFiles } from "./importer";
 import { toast, fold, library, go, use } from "./state";
 import { t, lang } from "../core/i18n";
+import { ESSAY_PICKS, firstPicks } from "../core/essays";
+import { linksIn } from "../core/same-source";
 
 // Standard Ebooks keeps in-app search and download for its Patrons Circle (standardebooks.org/feeds): Vicaria
 // links to its site, where the reader downloads as on any web page, and never reads its pages itself.
@@ -191,7 +193,7 @@ function LocalBookCard() {
 
 // A hundred essays read as a calm list by writer, not a cloud of chips: a filter, each writer's titles under the
 // name, and a check on the ones already in the library
-function EssayList(p: { busy: boolean; save: (href: string, title: string, author: string) => void }) {
+function EssayList(p: { busy: boolean; save: (href: string) => void }) {
   const [q, setQ] = useState("");
   const have = new Set(use(library).map(b => b.sourceUrl).filter(Boolean));
   const f = fold(q.trim());
@@ -207,7 +209,7 @@ function EssayList(p: { busy: boolean; save: (href: string, title: string, autho
         <section key={author}>
           <h3>{author}</h3>
           {items.map(([href, title]) => (
-            <button key={href} type="button" class="essay" disabled={p.busy} onClick={() => p.save(href, title, author)}>
+            <button key={href} type="button" class="essay" disabled={p.busy} onClick={() => p.save(href)}>
               <span>{title}</span>{have.has(href) && <span class="have" aria-label={t("discover.essaySaved")}>✓</span>}
             </button>
           ))}
@@ -217,107 +219,6 @@ function EssayList(p: { busy: boolean; save: (href: string, title: string, autho
   );
 }
 
-// Essays almost anyone can read and gain from, by people with a record behind them (Bezos's letters, Munger's talks,
-// Jorgenson, Housel, Graham): no programming, machine learning or other specialist pieces (Karpathy, Gwern and Dijkstra
-// were taken out for that). Each one was imported through extractArticle before it went in.
-// the first look shows one essay from each of six writers (in list order, the list put five Bezos letters first)
-export const firstPicks = (picks: [string, string, string][]) => { const seen = new Set<string>(); return picks.filter(([, , a]) => !seen.has(a) && !!seen.add(a)).slice(0, 6); };
-export const ESSAY_PICKS: [string, string, string][] = [
-  ["https://www.aboutamazon.com/news/company-news/amazons-original-1997-letter-to-shareholders", "1997 Letter to Shareholders", "Jeff Bezos"],
-  ["https://www.aboutamazon.com/news/company-news/2016-letter-to-shareholders", "2016 Letter to Shareholders", "Jeff Bezos"],
-  ["https://www.aboutamazon.com/news/company-news/2017-letter-to-shareholders", "2017 Letter to Shareholders", "Jeff Bezos"],
-  ["https://www.aboutamazon.com/news/company-news/2018-letter-to-shareholders", "2018 Letter to Shareholders", "Jeff Bezos"],
-  ["https://www.aboutamazon.com/news/company-news/2020-letter-to-shareholders", "2020 Letter to Shareholders", "Jeff Bezos"],
-  ["https://jamesclear.com/great-speeches/2005-stanford-commencement-address-by-steve-jobs", "Stanford Commencement Address", "Steve Jobs"],
-  ["https://www.codusoperandi.com/posts/increasing-your-luck-surface-area", "Increasing Your Luck Surface Area", "Jason Roberts"],
-  ["https://www.navalmanack.com/almanack-of-naval-ravikant/how-to-get-lucky", "How to Get Lucky", "Naval Ravikant"],
-  ["https://www.ejorgenson.com/blog/who-do-you-have-to-become-to-win", "Who Do You Have to Become to Win?", "Eric Jorgenson"],
-  ["https://www.ejorgenson.com/blog/power-law-mantras", "Three Mantras for a Power Law Life", "Eric Jorgenson"],
-  ["https://www.ejorgenson.com/blog/seven-legends-of-leverage", "Seven Legends of Leverage", "Eric Jorgenson"],
-  ["https://www.ejorgenson.com/blog/preferential-attachment", "Why Winners Keep Winning", "Eric Jorgenson"],
-  ["https://www.ejorgenson.com/blog/average-is-awful", "Average Is Awful", "Eric Jorgenson"],
-  ["https://www.ejorgenson.com/blog/you-are-five-layers", "You Are Five Layers", "Eric Jorgenson"],
-  ["https://www.ejorgenson.com/blog/doing-elegant-work", "Doing Elegant Work", "Eric Jorgenson"],
-  ["https://www.berkshirehathaway.com/letters/1987.html", "1987 Chairman's Letter (Mr. Market)", "Warren Buffett"],
-  ["https://fs.blog/great-talks/a-lesson-on-worldly-wisdom/", "A Lesson on Elementary Worldly Wisdom", "Charlie Munger"],
-  ["https://jamesclear.com/great-speeches/2007-usc-law-school-commencement-address-by-charlie-munger", "2007 USC Law Commencement Address", "Charlie Munger"],
-  ["https://jamesclear.com/great-speeches/this-is-water-by-david-foster-wallace", "This Is Water", "David Foster Wallace"],
-  ["https://en.wikisource.org/wiki/Moral_letters_to_Lucilius/Letter_1", "On Saving Time", "Seneca"],
-  ["https://paulgraham.com/vb.html", "Life is Short", "Paul Graham"],
-  ["https://paulgraham.com/procrastination.html", "Good and Bad Procrastination", "Paul Graham"],
-  ["https://paulgraham.com/top.html", "The Top Idea in Your Mind", "Paul Graham"],
-  ["https://collabfund.com/blog/ideas-that-changed-my-life/", "Ideas That Changed My Life", "Morgan Housel"],
-  ["https://collabfund.com/blog/the-three-sides-of-risk/", "The Three Sides of Risk", "Morgan Housel"],
-  ["https://collabfund.com/blog/little-ways-the-world-works/", "Little Ways the World Works", "Morgan Housel"],
-  ["https://jamesclear.com/continuous-improvement", "Continuous Improvement", "James Clear"],
-  ["https://fs.blog/first-principles/", "First Principles", "Shane Parrish"],
-  ["https://waitbutwhy.com/2018/04/picking-career.html", "How to Pick a Career", "Tim Urban"],
-  ["https://pmarchive.com/guide_to_personal_productivity.html", "Guide to Personal Productivity", "Marc Andreessen"],
-  ["https://sive.rs/obvious", "Obvious to You. Amazing to Others.", "Derek Sivers"],
-  ["https://paulgraham.com/greatwork.html", "How to Do Great Work", "Paul Graham"],
-  ["https://blog.samaltman.com/how-to-be-successful", "How To Be Successful", "Sam Altman"],
-  ["https://fs.blog/mental-models/", "Mental Models", "Shane Parrish"],
-  ["https://www.cs.virginia.edu/~robins/YouAndYourResearch.html", "You and Your Research", "Richard Hamming"],
-  ["https://nav.al/rich", "How to Get Rich", "Naval Ravikant"],
-  ["https://en.wikisource.org/wiki/Essays:_First_Series/Self-Reliance", "Self-Reliance", "Ralph Waldo Emerson"],
-  ["https://paulgraham.com/love.html", "How to Do What You Love", "Paul Graham"],
-  ["https://waitbutwhy.com/2015/12/the-tail-end.html", "The Tail End", "Tim Urban"],
-  ["https://fs.blog/great-talks/psychology-human-misjudgment/", "Psychology of Human Misjudgment", "Charlie Munger"],
-  ["https://paulgraham.com/wealth.html", "How to Make Wealth", "Paul Graham"],
-  ["https://kk.org/thetechnium/1000-true-fans/", "1,000 True Fans", "Kevin Kelly"],
-  ["https://calteches.library.caltech.edu/51/2/CargoCult.htm", "Cargo Cult Science", "Richard Feynman"],
-  ["https://www.w3.org/History/1945/vbush/vbush-all.shtml", "As We May Think", "Vannevar Bush"],
-  ["https://www.orwellfoundation.com/the-orwell-foundation/orwell/essays-and-other-works/politics-and-the-english-language/", "Politics and the English Language", "George Orwell"],
-  ["https://paulgraham.com/ds.html", "Do Things that Don't Scale", "Paul Graham"],
-  ["https://paulgraham.com/makersschedule.html", "Maker's Schedule, Manager's Schedule", "Paul Graham"],
-  ["https://paulgraham.com/disagree.html", "How to Disagree", "Paul Graham"],
-  ["https://paulgraham.com/identity.html", "Keep Your Identity Small", "Paul Graham"],
-  ["https://paulgraham.com/read.html", "The Need to Read", "Paul Graham"],
-  ["https://paulgraham.com/think.html", "How to Think for Yourself", "Paul Graham"],
-  ["https://paulgraham.com/taste.html", "Taste for Makers", "Paul Graham"],
-  ["https://paulgraham.com/startupideas.html", "How to Get Startup Ideas", "Paul Graham"],
-  ["https://paulgraham.com/superlinear.html", "Superlinear Returns", "Paul Graham"],
-  ["https://paulgraham.com/foundermode.html", "Founder Mode", "Paul Graham"],
-  ["https://paulgraham.com/nerds.html", "Why Nerds are Unpopular", "Paul Graham"],
-  ["https://paulgraham.com/cities.html", "Cities and Ambition", "Paul Graham"],
-  ["https://paulgraham.com/mean.html", "Mean People Fail", "Paul Graham"],
-  ["https://paulgraham.com/useful.html", "How to Write Usefully", "Paul Graham"],
-  ["https://blog.samaltman.com/the-days-are-long-but-the-decades-are-short", "The Days Are Long But The Decades Are Short", "Sam Altman"],
-  ["https://blog.samaltman.com/productivity", "Productivity", "Sam Altman"],
-  ["https://blog.samaltman.com/idea-generation", "Idea Generation", "Sam Altman"],
-  ["https://darioamodei.com/machines-of-loving-grace", "Machines of Loving Grace", "Dario Amodei"],
-  ["https://nav.al/seek-wealth", "Seek Wealth, Not Money or Status", "Naval Ravikant"],
-  ["https://nav.al/specific-knowledge", "Arm Yourself With Specific Knowledge", "Naval Ravikant"],
-  ["https://collabfund.com/blog/the-psychology-of-money/", "The Psychology of Money", "Morgan Housel"],
-  ["https://collabfund.com/blog/how-this-all-happened/", "How This All Happened", "Morgan Housel"],
-  ["https://collabfund.com/blog/getting-wealthy-vs-staying-wealthy/", "Getting Wealthy vs. Staying Wealthy", "Morgan Housel"],
-  ["https://collabfund.com/blog/tails-you-win/", "Tails, You Win", "Morgan Housel"],
-  ["https://waitbutwhy.com/2015/01/artificial-intelligence-revolution-1.html", "The AI Revolution: The Road to Superintelligence", "Tim Urban"],
-  ["https://waitbutwhy.com/2013/10/why-procrastinators-procrastinate.html", "Why Procrastinators Procrastinate", "Tim Urban"],
-  ["https://waitbutwhy.com/2015/11/the-cook-and-the-chef-musks-secret-sauce.html", "The Cook and the Chef: Musk's Secret Sauce", "Tim Urban"],
-  ["https://waitbutwhy.com/2014/05/fermi-paradox.html", "The Fermi Paradox", "Tim Urban"],
-  ["https://waitbutwhy.com/2014/02/pick-life-partner.html", "How to Pick Your Life Partner", "Tim Urban"],
-  ["https://patrickcollison.com/fast", "Fast", "Patrick Collison"],
-  ["https://patrickcollison.com/advice", "Advice", "Patrick Collison"],
-  ["https://kk.org/thetechnium/scenius-or-comm/", "Scenius, or Communal Genius", "Kevin Kelly"],
-  ["https://www.notboring.co/p/the-great-online-game", "The Great Online Game", "Packy McCormick"],
-  ["https://www.orwellfoundation.com/the-orwell-foundation/orwell/essays-and-other-works/why-i-write/", "Why I Write", "George Orwell"],
-  ["https://www.orwellfoundation.com/the-orwell-foundation/orwell/essays-and-other-works/shooting-an-elephant/", "Shooting an Elephant", "George Orwell"],
-  ["https://www.kalzumeus.com/2012/01/23/salary-negotiation/", "Salary Negotiation: Make More Money, Be More Valued", "Patrick McKenzie"],
-  ["https://meltingasphalt.com/crony-beliefs/", "Crony Beliefs", "Kevin Simler"],
-  ["https://meltingasphalt.com/ads-dont-work-that-way/", "Ads Don't Work That Way", "Kevin Simler"],
-  ["https://www.benkuhn.net/hard/", "Impact, agency, and taste", "Ben Kuhn"],
-  ["https://blog.rootsofprogress.org/why-did-we-wait-so-long-for-the-bicycle", "Why Did We Wait So Long for the Bicycle?", "Jason Crawford"],
-  ["https://sive.rs/hellyeah", "No Yes. Either HELL YEAH! or No.", "Derek Sivers"],
-  ["https://sive.rs/ff", "The First Follower", "Derek Sivers"],
-  ["https://guzey.com/personal/what-should-you-do-with-your-life/", "What Should You Do with Your Life?", "Alexey Guzey"],
-  ["https://fs.blog/chestertons-fence/", "Chesterton's Fence: A Lesson in Second-Order Thinking", "Shane Parrish"],
-  ["https://fs.blog/inversion/", "Inversion: The Crucial Thinking Skill Nobody Ever Taught You", "Shane Parrish"],
-  ["https://www.berkshirehathaway.com/letters/1983.html", "1983 Chairman's Letter (Owner's Manual)", "Warren Buffett"],
-  ["https://moores.samaltman.com/", "Moore's Law for Everything", "Sam Altman"],
-  ["https://danwang.co/definite-optimism-as-human-capital/", "Definite Optimism as Human Capital", "Dan Wang"],
-  ["https://nabeelqu.co/understanding", "How to Understand Things", "Nabeel Qureshi"],
-];
 const FIRST_PICKS = firstPicks(ESSAY_PICKS);
 
 function ArticleCard() {
@@ -335,69 +236,12 @@ function ArticleCard() {
     await importFiles([file], true, false, true);
   }
 
-  async function errandOr(link: string) {
-    if (!(await (await import("./errands")).sendErrand(link))) toast(t("errands.pairFirst"), { ms: 9000 });
-  }
-
-  async function fetchText(targetUrl: string): Promise<string> {
-    if (isNative()) {
-      const { invoke } = await import("@tauri-apps/api/core");
-      return await invoke<string>("native_fetch_text", { url: targetUrl });
-    }
-    return (await import("../core/web-fetch")).webFetchText(targetUrl);
-  }
-
-  async function saveUrl(overrideUrl?: string, known?: { title: string; author: string }) {
-    const clean = (overrideUrl ?? url).trim();
-    if (!clean || busy) return;
-    if (!/^https:\/\//i.test(clean)) {
-      toast(t("discover.httpsOnly"));
-      return;
-    }
-    setBusy(true);
-    try {
-      const mod = await import("../core/article");
-      // 1) YouTube videos: 4-tier zero-API-key pipeline (InnerTube captions -> local Whisper audio -> Gemini -> Watch-first)
-      if (mod.isMediaUrl(clean)) {
-        const yt = !!mod.youtubeIdFromUrl(clean);
-        // a podcast episode: its audio, notes and transcript come from the show's feed, which only the apps can read
-        // a podcast's feed and audio, and a video's words, are what a paired phone or computer fetches for the web app
-        if (!yt && !isNative()) { await errandOr(clean); if (!overrideUrl) setUrl(""); return; }
-        const r = yt ? await (await import("./video-import")).fetchVideoEpub(clean) : await (await import("./podcast-import")).fetchPodcastEpub(clean);
-        await importArticleBytes(r.title, r.bytes);
-        if (r.watchOnly && !isNative()) void (await import("./errands")).sendErrand(clean);
-        if (!overrideUrl) setUrl("");
-        return;
-      }
-      // 2) X / Twitter post, X Article, quote post, or photo carousel (with Vision slide transcription when configured)
-      const xPost = mod.xStatusFromUrl(clean);
-      if (xPost) {
-        const r = await mod.fetchArticleEpub(clean, fetchText, {
-          describeImages: (imgs, ctx, l) => readSlidesWithProgress(imgs, ctx, l),
-        });
-        await importArticleBytes(r.title, r.bytes);
-        if (!overrideUrl) setUrl("");
-        return;
-      }
-      // 3) Substack, newsletters, or any public essay
-      const html = await fetchText(clean);
-      const art = mod.extractArticle(html, clean);
-      // the built-in list knows each essay's real title and author better than any page's metadata
-      if (known) { art.title = known.title; art.author = known.author; }
-      // saved before: open that one instead of keeping two
-      const norm = (x: string) => fold(x || "").replace(/[^a-z0-9]+/g, " ").trim();
-      const twin = library.get().find(b => norm(b.title) === norm(art.title) && norm(b.author) === norm(art.author));
-      if (twin) { toast(t("discover.alreadySaved")); go(`/book/${twin.id}`); return; }
-      await importArticleBytes(art.title, mod.buildArticleEpub(art));
-      if (!overrideUrl) setUrl("");
-    } catch (e) {
-      const msg = articleProblem(e);
-      if (!isNative() && /failed to fetch|cors|network|load failed|HTTP 4|HTTP 5/i.test(msg)) {
-        if (!(await (await import("./errands")).sendErrand(clean))) { setPasteMode(true); toast(t("discover.artCorsHint"), { ms: 7000 }); }
-      } else {
-        toast(t("discover.couldNotAdd", { title: clean, error: msg }), { ms: 7000 });
-      }
-    } finally { setBusy(false); }
+  // every link, wherever it is pasted, goes through the one list that survives closing the app (inbox.ts)
+  async function saveUrl(link = url) {
+    const links = linksIn(link);
+    if (!links.length) { toast(t("discover.httpsOnly")); return; }
+    if (link === url) setUrl("");
+    await import("./inbox").then(i => i.receive(links)).catch(e => { console.warn("add", e); toast(t("reader.saveFailed")); });
   }
 
   async function savePasted() {
@@ -414,25 +258,16 @@ function ArticleCard() {
   }
 
   return (
+    <>
     <aside class="aacard artcard">
       <div class="row" style="justify-content:space-between">
-        <b>{t(isNative() ? "discover.artCardTitleApp" : "discover.artCardTitle")}</b>
+        <b>{t("discover.artCardTitle")}</b>
         <button type="button" class="link small" onClick={() => setPasteMode(!pasteMode)}>{t("discover.artPasteToggle")}</button>
       </div>
       <form class="row" onSubmit={e => { e.preventDefault(); void saveUrl(); }}>
-        <input type="url" class="grow" placeholder={t("discover.artLinkPlaceholder")} aria-label={t("discover.artLinkLabel")} value={url} onInput={e => setUrl((e.target as HTMLInputElement).value)} disabled={busy} />
+        <input type="text" inputMode="url" class="grow" placeholder={t("discover.artLinkPlaceholder")} aria-label={t("discover.artLinkLabel")} value={url} onInput={e => setUrl((e.target as HTMLInputElement).value)} disabled={busy} />
         <button class="btn" disabled={busy || !url.trim()}>{busy ? t("discover.artSaving") : t("discover.artSaveLink")}</button>
       </form>
-      <div class="row essay-picks">
-        <span class="muted small">{t("discover.essayPicks")}</span>
-        {!showAllEssays && FIRST_PICKS.map(([href, title, author]) => (
-          <button key={href} type="button" class="chip small" disabled={busy} onClick={() => void saveUrl(href, { title, author })}>{title}</button>
-        ))}
-        <button type="button" class="link small" aria-expanded={showAllEssays} onClick={() => setShowAllEssays(v => !v)}>
-          {showAllEssays ? t("tags.fewer") : `+${ESSAY_PICKS.length - 6}`}
-        </button>
-      </div>
-      {showAllEssays && <EssayList busy={busy} save={(href, title, author) => void saveUrl(href, { title, author })} />}
       {pasteMode && (
         <form class="artpaste" onSubmit={e => { e.preventDefault(); void savePasted(); }}>
           <div style="display:flex;flex-direction:column;gap:8px">
@@ -447,6 +282,13 @@ function ArticleCard() {
         </form>
       )}
     </aside>
+    <section class="essay-picks" aria-label={t("discover.essayPicks")}>
+      <div class="essay-head"><h3 class="src">{t("discover.essayPicks")}</h3>
+        <button type="button" class="link small" aria-expanded={showAllEssays} onClick={() => setShowAllEssays(v => !v)}>{showAllEssays ? t("tags.fewer") : t("discover.essaysAll", { n: ESSAY_PICKS.length })}</button></div>
+      {showAllEssays ? <EssayList busy={busy} save={href => void saveUrl(href)} />
+        : <div class="essay-cards">{FIRST_PICKS.map(([href, title, author]) => <button key={href} type="button" class="essay" disabled={busy} onClick={() => void saveUrl(href)}><b>{title}</b><small>{author}</small></button>)}</div>}
+    </section>
+    </>
   );
 }
 
@@ -478,7 +320,6 @@ export function Discover() {
   return (
     <section class="page discover">
       <h1>{t("discover.title")}</h1>
-      <p class="muted">{t("discover.intro")}</p>
       <form onSubmit={e => { e.preventDefault(); if (q.trim()) run(q.trim()); }}>
         <input ref={input} type="search" enterkeyhint="search" placeholder={t("discover.searchPlaceholder")} aria-label={t("discover.searchLabel")} value={q} onInput={e => setQ((e.target as HTMLInputElement).value)} />
       </form>
@@ -488,7 +329,7 @@ export function Discover() {
         <>
           <h3 class="src">{t("discover.suggestedReadings")}</h3>
           <div class="dgrid">{SUGGESTED_READINGS.map(item => <Card key={`${item.src}:${item.key}`} x={item} />)}</div>
-          <p class="muted">{t("discover.seMore")} <a href={`${SE}/ebooks`} target="_blank" rel="noopener">standardebooks.org</a></p>
+          <p class="muted">{t("discover.intro")} {t("discover.seMore")} <a href={`${SE}/ebooks`} target="_blank" rel="noopener">standardebooks.org</a></p>
         </>
       ) : (
         <>

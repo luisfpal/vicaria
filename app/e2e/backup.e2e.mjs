@@ -13,10 +13,8 @@ await a.locator('.lib-tools input[type="file"]').setInputFiles("public/classics/
 await a.waitForURL(/\/book\/[0-9a-f]{16}/, { timeout: 30000 });
 await a.goto(BASE + "/"); await a.locator(".book-card").first().waitFor();
 await a.getByRole("button", { name: /New shelf/ }).click();
-await a.getByRole("textbox", { name: "Shelf name" }).fill("Stoics"); await a.keyboard.press("Enter");
-await a.locator(".card-more").first().click();
-await a.locator(".lookup-sheet .chip", { hasText: "Stoics" }).click();
-await a.locator(".lookup-sheet .icon").first().click();
+await a.getByRole("textbox", { name: "Shelf name" }).fill("Stoics"); await a.locator(".picks .sh-row").first().click();
+await a.locator(".shelfsheet .btn").click(); await a.locator(".sheetwrap").waitFor({ state: "detached" });
 const shelfCount = p => p.locator(".shelf-bar .chip", { hasText: "Stoics" }).innerText().catch(() => "");
 if (!/Stoics \(1\)/.test(await shelfCount(a))) fail(`shelf not made on the first profile: ${await shelfCount(a)}`);
 await a.waitForTimeout(800); // the shelf's ops are written
@@ -29,7 +27,7 @@ if (!logged.some(o => o.k === "doc" && o.v.key === "shelves")) fail("the backup 
 const ctxB = await b.newContext(); const p = await ctxB.newPage(); p.on("pageerror", e => errors.push("B: " + String(e)));
 await p.goto(BASE + "/settings"); await p.locator("#backup").waitFor(); await p.waitForTimeout(1500); // the page has started
 await p.locator('#backup input[type="file"]').setInputFiles(zip);
-await p.locator(".toast span").first().waitFor({ timeout: 60000 }); const restoredSays = await p.locator(".toast span").first().innerText(); if (!/Restored|restaurad/i.test(restoredSays)) fail(`restore said: ${restoredSays}`);
+await p.locator(".toast p").first().waitFor({ timeout: 60000 }); const restoredSays = await p.locator(".toast p").first().innerText(); if (!/Restored|restaurad/i.test(restoredSays)) fail(`restore said: ${restoredSays}`);
 await p.goto(BASE + "/"); await p.locator(".book-card").first().waitFor({ timeout: 30000 }); await p.waitForTimeout(1500);
 if (!/Stoics \(1\)/.test(await shelfCount(p))) fail(`shelf missing after restore: "${await shelfCount(p)}"`);
 await p.reload(); await p.locator(".book-card").first().waitFor(); await p.waitForTimeout(1500);

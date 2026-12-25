@@ -157,7 +157,15 @@ for (const [label, viewport] of [["desktop", { width: 1280, height: 860 }], ["ph
     if (!found) fail("desktop: no picture found in the test book");
     else {
       const img = p.locator(".prose img").filter({ hasNot: p.locator("xpath=ancestor::a") }).first();
-      await img.scrollIntoViewIfNeeded(); await img.click();
+      // a tap shows it large; Back closes the picture and not the book; the wheel makes it larger where it is
+      const large = p.locator(".picview"), zoom = () => p.locator(".pv-stage").getAttribute("data-zoom").then(Number);
+      await img.scrollIntoViewIfNeeded(); await img.click(); await large.waitFor({ timeout: 5000 });
+      await p.goBack(); await large.waitFor({ state: "detached", timeout: 3000 }).catch(() => fail("desktop: Back did not close the picture"));
+      if (!p.url().includes(bid)) fail("desktop: Back left the book instead of closing the picture");
+      await img.click(); await large.waitFor({ timeout: 5000 }); await p.waitForTimeout(300);
+      const b = await p.locator(".pv-it").boundingBox(); await p.mouse.move(b.x + b.width / 2, b.y + b.height / 2); await p.mouse.wheel(0, -600);
+      if (!(await zoom() > 2)) fail(`desktop: the wheel left the picture at ${await zoom()}`);
+      await p.mouse.dblclick(b.x + b.width / 2, b.y + b.height / 2); await p.waitForTimeout(350); if (await zoom() !== 1) fail(`desktop: two taps left it at ${await zoom()}`);
       await p.getByRole("button", { name: "Ask about this picture" }).click();
       await p.locator(".askimgs img").waitFor({ timeout: 5000 }).catch(() => fail("desktop: the book's picture was not attached"));
       await p.getByLabel("Question").fill("What does this picture show?");
@@ -175,7 +183,7 @@ for (const [label, viewport] of [["desktop", { width: 1280, height: 860 }], ["ph
     mode = "ok";
     await p.goto(`${BASE}/book/${id}?s=3&b=0`); await p.locator(".prose [data-b]").first().waitFor();
     await p.getByRole("button", { name: "Ask about this book" }).click();
-    await p.getByRole("button", { name: "More", exact: true }).click().catch(() => {}); await p.getByRole("radio", { name: "Chapter card" }).click();
+    await p.locator(".panel").getByRole("button", { name: "Options", exact: true }).click().catch(() => {}); await p.getByRole("radio", { name: "Chapter card" }).click();
     await chipsOneRow(p, `${label} card`);
     await p.getByRole("button", { name: "Make the card" }).click();
     await p.locator(".cardview .answer", { hasText: "Expect difficult people" }).waitFor({ timeout: 10000 }).catch(() => fail(`${label}: the card was not shown`));
@@ -185,7 +193,7 @@ for (const [label, viewport] of [["desktop", { width: 1280, height: 860 }], ["ph
     const n = calls.length;
     await p.reload(); await p.locator(".prose [data-b]").first().waitFor();
     await p.getByRole("button", { name: "Ask about this book" }).click();
-    await p.getByRole("button", { name: "More", exact: true }).click().catch(() => {}); await p.getByRole("radio", { name: "Chapter card" }).click();
+    await p.locator(".panel").getByRole("button", { name: "Options", exact: true }).click().catch(() => {}); await p.getByRole("radio", { name: "Chapter card" }).click();
     await p.locator(".cardview .answer", { hasText: "Expect difficult people" }).waitFor({ timeout: 10000 }).catch(() => fail(`${label}: the card was not kept`));
     if (calls.length !== n) fail(`${label}: the kept card was asked for again`);
   }
@@ -232,6 +240,45 @@ for (const avail of ["downloadable", "unavailable"]) {
     if (!st?.local) fail(`dictation did not ask for on-device recognition (${JSON.stringify(st)})`);
     console.log(`dictation: language installed on first use, on-device (${st.lang}), words in the box`);
   }
+  await ctx.close();
+}
+// an article is one page with several headings: a passage and a mark carry the heading they are under, not the one on the screen
+{
+  const ctx = await b.newContext({ viewport: { width: 1280, height: 860 }, serviceWorkers: "block" }), p = await ctx.newPage(), cors = { "access-control-allow-origin": "*", "access-control-allow-headers": "*", "access-control-allow-methods": "POST, OPTIONS" }; let said = "";
+  const part = (h, n) => `<h2>${h}</h2>${Array.from({ length: n }, (_, i) => `<p>${h} number ${i}. A long enough sentence about the garden, so that the reader takes it for the text of a page and not for its menu, and one more after it to fill the lines.</p>`).join("")}`;
+  await ctx.route("https://essays.example/**", r => r.fulfill({ status: 200, headers: cors, contentType: "text/html", body: `<!doctype html><html><head><title>The Garden</title></head><body><article><h1>The Garden</h1>${part("Soil", 30)}${part("Water", 30)}${part("Harvest", 30)}</article></body></html>` }));
+  await ctx.route(API, r => { if (r.request().method() === "OPTIONS") return r.fulfill({ status: 204, headers: cors });
+    const text = String(JSON.parse(r.request().postData()).messages.at(-1).content), id = [...text.matchAll(/^\[(\d+\.\d+)\]/gm)].map(m => m[1]).filter(x => x.split(".")[1] > 3).sort((a, b) => a.split(".")[1] - b.split(".")[1])[0];
+    said = text.split(`[${id}]`)[1]?.split(/^\[\d+\.\d+\]/m)[0].match(/Soil number \d+/g)?.at(-1) ?? ""; // the last paragraph of that passage
+    return r.fulfill({ status: 200, headers: cors, contentType: "text/event-stream", body: `data: ${JSON.stringify({ choices: [{ delta: { content: id ? `It begins with the soil, and ends with ${said} [${id}].` : "OK" } }] })}\n\ndata: [DONE]\n\n` }); });
+  await p.goto(BASE + "/"); await p.locator('.lib-tools input[type="file"]').setInputFiles("public/classics/meditations.epub"); await p.waitForURL(/\/book\//);
+  await p.goto(BASE + "/settings#ai"); await p.getByLabel("Provider").selectOption({ label: "DeepSeek" }); await p.getByLabel("DeepSeek API key").fill("sk-mock-not-a-real-key"); await p.getByRole("button", { name: "Add key" }).click(); await p.getByText("DeepSeek accepted the key.").waitFor();
+  await p.goto(BASE + "/"); await p.getByRole("button", { name: "Add", exact: true }).click(); await p.locator("textarea").first().fill("https://essays.example/garden"); await p.getByRole("button", { name: "Save link" }).click();
+  await p.locator("a.book-card, .prose h1").filter({ hasText: "The Garden" }).first().click(); await p.getByText("Soil number 1.").waitFor();
+  const word = await p.evaluate(() => { const n = document.createTreeWalker([...document.querySelectorAll(".prose p")].find(x => x.textContent.startsWith("Soil number 1.")), 4).nextNode(), r = document.createRange(); r.setStart(n, 0); r.setEnd(n, 4); const q = r.getBoundingClientRect(); return { x: q.x + q.width / 2, y: q.y + q.height / 2 }; });
+  await p.mouse.dblclick(word.x, word.y); await p.getByRole("button", { name: "Word (purple)" }).click();
+  await p.evaluate(() => scrollTo(0, document.body.scrollHeight)); await p.waitForTimeout(700);
+  await p.getByRole("button", { name: "Marks", exact: true }).click(); const where = await p.locator(".marks small").filter({ hasText: /[a-z]/i }).first().textContent({ timeout: 5000 }).catch(() => "nothing");
+  if (!/^Soil/.test(where)) fail(`a mark under "Soil" says "${where}"`);
+  await p.locator(".panel .ptop .icon").last().click(); await p.getByRole("button", { name: "Ask about this article" }).click(); await p.getByLabel("Question").fill("What is said of soil number 3 in the whole article?"); await p.getByLabel("Question").press("Enter");
+  const chip = await p.locator("button.cite").first().textContent({ timeout: 10000 }).catch(() => "no citation");
+  if (!/^Soil/.test(chip)) fail(`a passage under "Soil" is cited as "${chip}"`);
+  // scrolling past the end of the answer does not move the article behind it: the reader's place would be lost
+  { await p.setViewportSize({ width: 390, height: 844 }); await p.waitForTimeout(400); const y = () => p.evaluate(() => scrollY); await p.evaluate(() => scrollTo(0, 1500)); await p.waitForTimeout(300); const y0 = await y();
+    for (const at of [300, 700]) { await p.mouse.move(195, at); for (let i = 0; i < 6; i++) { await p.mouse.wheel(0, 500); await p.waitForTimeout(80); } }
+    await p.waitForTimeout(400); if (await y() !== y0) fail(`the article moved behind the open panel (${y0} -> ${await y()})`); }
+  // on a phone the way back leaves the text free while the reader goes on, and returns with a small move up
+  await p.setViewportSize({ width: 390, height: 844 }); await p.waitForTimeout(400);
+  await p.locator("button.cite").first().click(); const back = p.locator(".rtitle .rback"); await back.waitFor({ timeout: 4000 }).catch(() => fail("no way back after a jump"));
+  // a passage joins several paragraphs: the one the answer speaks of opens, not the first of them
+  await p.waitForTimeout(600); const opened = await p.evaluate(() => [...document.querySelectorAll(".prose [data-b]")].find(e => e.getBoundingClientRect().top > 40)?.textContent.slice(0, 16));
+  if (!said || !opened?.startsWith(`${said}.`)) fail(`an answer about "${said}" opened "${opened}"`);
+  const free = up => p.waitForFunction(u => { const r = document.querySelector(".rback")?.getBoundingClientRect(); return r && (r.bottom <= 0) === u; }, up, { timeout: 3000 });
+  await p.waitForTimeout(800); await p.mouse.move(195, 400); await p.mouse.wheel(0, 400); await free(true).catch(() => fail("the way back stays over the text"));
+  await p.mouse.wheel(0, -120); await free(false).catch(() => fail("the way back does not return"));
+  if (process.env.VIC_SHOTS) await p.screenshot({ path: `${process.env.VIC_SHOTS}/ask-back.png` });
+  await p.waitForTimeout(400); const y1 = await p.evaluate(() => scrollY); await back.click(); await p.waitForTimeout(900);
+  if (await p.evaluate(() => scrollY) === y1) fail("the way back does not go back");
   await ctx.close();
 }
 await b.close();

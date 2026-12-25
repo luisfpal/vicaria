@@ -5,6 +5,7 @@ import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import { unzipSync, zipSync, strToU8 } from "fflate";
 import { importBytes, importUnlessTwin, listBooks, twinKey } from "../src/core/library";
+import { buildArticleEpub } from "../src/core/article";
 
 const file = (p: string) => new Uint8Array(readFileSync(new URL(p, import.meta.url)));
 // the same book in a different file: repacked with one more entry, so its bytes (and id) differ
@@ -27,5 +28,12 @@ describe("twins", () => {
     const different = await importUnlessTwin(file("../../tests/corpus/pg132.epub"));
     expect(different.twin).toBe(false);
     expect((await listBooks()).length).toBe(before + 1);
+  });
+  it("a thread on X takes the place of a copy that has only its first post, and is a twin of one that has less", async () => {
+    const post = (words: number) => buildArticleEpub({ title: "How I use the engine", author: "Ada", lang: "en", sourceUrl: "https://x.com/ada/status/1", bodyHtml: `<p>${"word ".repeat(words)}</p>`, wordCount: words, kind: "post", platform: "X" });
+    const cut = (await importUnlessTwin(post(40))).book, whole = await importUnlessTwin(post(400));
+    expect(whole).toMatchObject({ twin: false, old: { id: cut.id } }); expect(whole.book.id).not.toBe(cut.id);
+    const { supersede } = await import("../src/core/same-source"); await supersede(whole.old!, whole.book);
+    expect(await importUnlessTwin(post(300))).toMatchObject({ twin: true, book: { id: whole.book.id } });
   });
 });

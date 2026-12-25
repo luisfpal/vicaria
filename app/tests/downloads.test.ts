@@ -96,6 +96,25 @@ describe("downloads", () => {
     const d = new Downloads(st, srv.f, () => {}); d.start(model); await until(d, "voice-en", ["done"]);
     await d.remove(model); expect(st.files.size).toBe(0); expect((await d.check(model)).status).toBe("idle");
   });
+  // a server whose next piece comes when the test says so
+  const slow = () => {
+    let send!: (b: Uint8Array) => void, asked = 0;
+    const f = async () => { asked++; return new Response(new ReadableStream<Uint8Array>({ start(c) { send = b => c.enqueue(b); } }), { status: 200 }); };
+    return { f, send: (b: Uint8Array) => send(b), asked: () => asked };
+  };
+  it("a model removed while it downloads does not come back with the next piece", async () => {
+    const st = memStore(), srv = slow(), d = new Downloads(st, srv.f, () => {}, 500);
+    d.start(model); await until(d, "voice-en", ["downloading"]);
+    srv.send(bytes(1000)); await new Promise(r => setTimeout(r, 20)); expect(st.files.get(nameOf(A))).toHaveLength(1000);
+    await d.remove(model); srv.send(bytes(300)); await new Promise(r => setTimeout(r, 20));
+    expect(st.files.size).toBe(0); expect(d.get("voice-en")).toMatchObject({ status: "idle", got: 0 });
+  });
+  it("paused and at once resumed, it goes on", async () => {
+    const st = memStore(), srv = slow(), d = new Downloads(st, srv.f, () => {}, 500);
+    d.start(model); await until(d, "voice-en", ["downloading"]);
+    d.pause("voice-en"); d.start(model); expect(d.get("voice-en")!.status).toBe("queued");
+    srv.send(bytes(100)); await until(d, "voice-en", ["downloading"]); expect(srv.asked()).toBe(2);
+  });
   it("waits for Wi-Fi only when the browser says the connection is metered", () => {
     expect(shouldWait(undefined)).toBe(false); expect(shouldWait({ type: "wifi" })).toBe(false);
     expect(shouldWait({ type: "cellular" })).toBe(true); expect(shouldWait({ saveData: true })).toBe(true);

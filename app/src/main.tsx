@@ -7,7 +7,7 @@ import { webInstallGate } from "./web-install";
 
 declare const __WEB_INSTALL__: boolean;
 
-applyPrefs();
+applyPrefs(); matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => applyPrefs()); // the phone goes dark in the evening, and so does the app
 const root = document.getElementById("app")!;
 // the Pages build runs only from the Home Screen (web-install.ts); every other build has the gate compiled out
 const gate = __WEB_INSTALL__ ? webInstallGate({ ua: navigator.userAgent, platform: navigator.platform, touch: navigator.maxTouchPoints, lang: navigator.language || "",

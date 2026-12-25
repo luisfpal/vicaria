@@ -1,6 +1,7 @@
 #[cfg(desktop)]
 mod ai_cli;
 mod siwc;
+mod video_page;
 #[cfg(target_os = "ios")]
 mod ios;
 mod web_rag;
@@ -63,7 +64,7 @@ use futures_util::StreamExt;
 use tauri::{ipc::Response, AppHandle, Emitter, Manager};
 
 const MAX_BOOK_BYTES: usize = 150 * 1024 * 1024;
-const MAX_ARTICLE_BYTES: usize = 5 * 1024 * 1024;
+const MAX_ARTICLE_BYTES: usize = 20 * 1024 * 1024; // some pages carry all their pictures and data inside: 6.4 MB for one paper on the web
 
 fn is_public_ipv4(ip: Ipv4Addr) -> bool {
     let o = ip.octets();
@@ -126,10 +127,6 @@ fn validate_public_https_url(url: &reqwest::Url) -> Result<(), String> {
     Ok(())
 }
 
-fn build_safe_client() -> Result<reqwest::Client, String> {
-    build_client_from(None)
-}
-
 fn build_client_from(bind: Option<std::net::IpAddr>) -> Result<reqwest::Client, String> {
     build_client_with(bind, 5, 30)
 }
@@ -157,13 +154,19 @@ fn build_client_with(bind: Option<std::net::IpAddr>, max_redirects: usize, timeo
 }
 
 async fn safe_fetch_limited(url: &str, max_bytes: usize) -> Result<Vec<u8>, String> {
+    Ok(safe_fetch_typed(url, max_bytes).await?.0)
+}
+
+// A page takes seconds, a scanned book minutes on a phone's connection: what ends a download is silence, not its length
+const SILENCE: Duration = Duration::from_secs(30);
+
+async fn safe_fetch_typed(url: &str, max_bytes: usize) -> Result<(Vec<u8>, String), String> {
     let parsed = reqwest::Url::parse(url).map_err(|_| "Invalid URL.".to_string())?;
     validate_public_https_url(&parsed)?;
-    let client = build_safe_client()?;
-    let resp = client
-        .get(parsed)
-        .send()
+    let client = build_client_with(None, 5, if max_bytes > MAX_ARTICLE_BYTES { 900 } else { 120 })?;
+    let resp = tokio::time::timeout(SILENCE, client.get(parsed).send())
         .await
+        .map_err(|_| "download failed: no answer".to_string())?
         .map_err(|e| format!("download failed: {e}"))?;
     if !resp.status().is_success() {
         return Err(format!("HTTP {}", resp.status().as_u16()));
@@ -173,16 +176,51 @@ async fn safe_fetch_limited(url: &str, max_bytes: usize) -> Result<Vec<u8>, Stri
             return Err("File is too large.".into());
         }
     }
+    let kind = resp.headers().get("content-type").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
     let mut out = Vec::new();
     let mut stream = resp.bytes_stream();
-    while let Some(chunk) = stream.next().await {
+    while let Some(chunk) = tokio::time::timeout(SILENCE, stream.next()).await.map_err(|_| "read response: it stopped".to_string())? {
         let data = chunk.map_err(|e| format!("read response: {e}"))?;
         if out.len().saturating_add(data.len()) > max_bytes {
             return Err("File is too large.".into());
         }
         out.extend_from_slice(&data);
     }
-    Ok(out)
+    Ok((unpacked(out, max_bytes)?, kind))
+}
+
+// Amazon, among others, now and then sends a page compressed though nobody asked for that, and its bytes became an
+// article of strange signs. Unpacked it keeps to the same limit.
+fn unpacked(bytes: Vec<u8>, max_bytes: usize) -> Result<Vec<u8>, String> {
+    use std::io::Read;
+    if !bytes.starts_with(&[0x1f, 0x8b]) {
+        return Ok(bytes);
+    }
+    let mut out = Vec::new();
+    match flate2::read::MultiGzDecoder::new(&bytes[..]).take(max_bytes as u64 + 1).read_to_end(&mut out) {
+        Ok(_) if out.len() > max_bytes => Err("File is too large.".into()),
+        Ok(_) => Ok(out),
+        Err(_) => Ok(bytes),
+    }
+}
+
+// A page in the letters it was written in, as a browser decides it: what the server says, then UTF-8 if it is that, then
+// what the page says, then Windows-1252 (paulgraham.com says nothing, and its dashes and quotes came out as a box)
+fn page_text(bytes: &[u8], kind: &str) -> String {
+    let named = |s: &str| {
+        let low = s.to_ascii_lowercase();
+        let at = low.find("charset=").map(|i| i + 8).or_else(|| low.find("encoding=").map(|i| i + 9))?;
+        let name = low[at..].trim_start_matches(['"', '\'', ' ']).split(|c: char| !(c.is_ascii_alphanumeric() || "-_:".contains(c))).next()?;
+        encoding_rs::Encoding::for_label(name.as_bytes())
+    };
+    let said = named(kind);
+    if said.is_none_or(|e| e == encoding_rs::UTF_8) {
+        if let Ok(s) = std::str::from_utf8(bytes) {
+            return s.to_string();
+        }
+    }
+    let head = String::from_utf8_lossy(&bytes[..bytes.len().min(2048)]).into_owned();
+    said.or_else(|| named(&head)).unwrap_or(encoding_rs::WINDOWS_1252).decode(bytes).0.into_owned()
 }
 
 // Queued files opened via OS file associations ("Open with Vicaria") or CLI arguments.
@@ -209,6 +247,13 @@ fn queue_path(app: &AppHandle, path: PathBuf) {
         g.insert(name.clone(), path);
     }
     let _ = app.emit("native-incoming-file", name);
+}
+
+// the .epub and .pdf files of a command line; a relative name counts from the folder it was typed in
+fn queue_args(app: &AppHandle, args: impl Iterator<Item = String>, cwd: &Path) {
+    for arg in args {
+        queue_path(app, cwd.join(arg));
+    }
 }
 
 fn incoming_dirs(app: &AppHandle) -> Vec<PathBuf> {
@@ -410,8 +455,8 @@ fn refusal_of(text: &str) -> String {
 
 #[tauri::command]
 async fn native_fetch_text(url: String) -> Result<String, String> {
-    let bytes = safe_fetch_limited(&url, MAX_ARTICLE_BYTES).await?;
-    Ok(String::from_utf8_lossy(&bytes).into_owned())
+    let (bytes, kind) = safe_fetch_typed(&url, MAX_ARTICLE_BYTES).await?;
+    Ok(page_text(&bytes, &kind))
 }
 
 #[tauri::command]
@@ -686,11 +731,17 @@ fn watch_youtube(app: AppHandle, id: String, start: u64, title: String) -> Resul
     if id.len() != 11 || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
         return Err("not a YouTube video id".into());
     }
-    if let Some(old) = app.get_webview_window("watch") { let _ = old.close(); }
     *WATCH_LAST.lock().unwrap() = start;
     *WATCH_ENDED.lock().unwrap() = false;
     let t = if start > 0 { format!("&t={start}s") } else { String::new() };
     let url: tauri::Url = format!("https://www.youtube.com/watch?v={id}{t}").parse().map_err(|e| format!("{e}"))?;
+    // the window that is open goes on to this video: a second one of its name cannot be made while the first closes
+    if let Some(old) = app.get_webview_window("watch") {
+        old.navigate(url).map_err(|e| format!("{e}"))?;
+        let _ = old.set_title(if title.trim().is_empty() { "YouTube" } else { &title });
+        let _ = old.set_focus();
+        return Ok(());
+    }
     let nav = app.clone();
     let win = tauri::WebviewWindowBuilder::new(&app, "watch", tauri::WebviewUrl::External(url))
         .title(if title.trim().is_empty() { "YouTube".to_string() } else { title })
@@ -708,11 +759,10 @@ fn watch_youtube(app: AppHandle, id: String, start: u64, title: String) -> Resul
                 }
                 return false;
             }
-            // only YouTube's and Google's own pages load here (consent, sign-in); other links open in the browser
+            // only YouTube's and Google's own pages load here (consent, sign-in). The rest is not sent to the browser: this
+            // also asks about the frames of an ad, and WebKitGTK opened one of them in another app (2026-12-23)
             let host = u.host_str().unwrap_or("");
-            let ok = u.scheme() == "https" && (host == "youtube.com" || host.ends_with(".youtube.com") || host == "google.com" || host.ends_with(".google.com"));
-            if !ok && (u.scheme() == "https" || u.scheme() == "http") { let _ = siwc::open_external(u.as_str()); }
-            ok
+            u.scheme() == "https" && (host == "youtube.com" || host.ends_with(".youtube.com") || host == "google.com" || host.ends_with(".google.com"))
         })
         .build()
         .map_err(|e| format!("{e}"))?;
@@ -733,9 +783,25 @@ fn watch_youtube(_id: String, _start: u64, _title: String) -> Result<(), String>
     Err("the phone plays it in its own overlay".into())
 }
 
+#[tauri::command]
+async fn video_page() -> Result<String, String> {
+    video_page::address().await
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let builder = tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    // must come first: a second copy hands over its files and ends here
+    #[cfg(any(windows, target_os = "linux"))]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
+        queue_args(app, args.into_iter().skip(1), Path::new(&cwd));
+        if let Some(w) = app.get_webview_window("main") {
+            let _ = w.unminimize();
+            let _ = w.show();
+            let _ = w.set_focus();
+        }
+    }));
+    let builder = builder
         .plugin(tauri_plugin_process::init())
         .invoke_handler(tauri::generate_handler![
             native_list_incoming,
@@ -761,6 +827,7 @@ pub fn run() {
             openrouter_cancel,
             open_external_url,
             watch_youtube,
+            video_page,
             native_tts_status,
             native_tts_download,
             native_tts_pause,
@@ -793,12 +860,7 @@ pub fn run() {
                 )?;
             }
             // Pick up any .epub / .pdf passed on the command line (Linux/desktop "Open with")
-            for arg in std::env::args().skip(1) {
-                let p = Path::new(&arg);
-                if p.is_file() {
-                    queue_path(app.handle(), p.to_path_buf());
-                }
-            }
+            queue_args(app.handle(), std::env::args().skip(1), Path::new(""));
             Ok(())
         })
         .build(tauri::generate_context!())
@@ -829,6 +891,28 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn a_page_is_read_in_its_own_letters() {
+        let page_text = super::page_text;
+        assert_eq!(page_text(b"independent-mindedness \x97 at", "text/html"), "independent-mindedness \u{2014} at");
+        assert_eq!(page_text("caf\u{e9} \u{2014}".as_bytes(), "text/html"), "caf\u{e9} \u{2014}");
+        assert_eq!(page_text(b"caf\xe9", "text/html; charset=ISO-8859-1"), "caf\u{e9}");
+        assert_eq!(page_text(b"<meta charset=\"shift_jis\">\x93\xfa\x96\x7b", ""), "<meta charset=\"shift_jis\">\u{65e5}\u{672c}");
+        assert_eq!(page_text(b"<?xml version=\"1.0\" encoding='iso-8859-2'?>\xb3", ""), "<?xml version=\"1.0\" encoding='iso-8859-2'?>\u{142}");
+        // one broken byte in a page that says UTF-8 costs that letter, not the page
+        assert_eq!(page_text(b"<meta charset=utf-8>\xe2\x80\x94 \xff", ""), "<meta charset=utf-8>\u{2014} \u{fffd}");
+    }
+
+    #[test]
+    fn a_page_sent_squeezed_is_unpacked_and_never_past_the_limit() {
+        use std::io::Write;
+        let gz = |b: &[u8]| { let mut e = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default()); e.write_all(b).unwrap(); e.finish().unwrap() };
+        assert_eq!(unpacked(gz(b"<html>Atomic Habits</html>"), 1000).unwrap(), b"<html>Atomic Habits</html>");
+        assert_eq!(unpacked(b"%PDF-1.7".to_vec(), 1000).unwrap(), b"%PDF-1.7");
+        assert_eq!(unpacked(vec![0x1f, 0x8b, 1, 2, 3], 1000).unwrap(), [0x1f, 0x8b, 1, 2, 3]); // not one after all
+        assert!(unpacked(gz(&vec![b'a'; 5000]), 1000).is_err());
+    }
 
     #[test]
     fn youtube_player_takes_only_a_video_id_and_a_version() {

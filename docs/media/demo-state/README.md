@@ -3,7 +3,8 @@
 The launch screenshots in `docs/media` are taken from a library that looks like a few weeks of real use: 29 free
 books from [Standard Ebooks](https://standardebooks.org), 83 highlights in six named colours, notes, sticky notes,
 bookmarks, loved places, reading positions, tags that link books across authors, 45 Ask conversations with real
-DeepSeek answers and citations, 8 chapter cards, three saved thoughts and two lessons.
+DeepSeek answers and citations, 8 chapter cards, three saved thoughts and two lessons. Beside the books stand three
+essays saved by link, a podcast episode and a video; both are NASA's, whose pictures are free to show.
 
 | File | What it is |
 |---|---|

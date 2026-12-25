@@ -2,7 +2,7 @@ import "fake-indexeddb/auto";
 import { describe, it, expect, beforeEach } from "vitest";
 import fc from "fast-check";
 import { foldMarks, invariantProblem, validAnchor, COLORS, NOTE_MAX, type Mark } from "../src/core/marks";
-import { createMark, updateMark, setNote, addTag, removeTag, removeMark, restoreMark, MarkError } from "../src/core/marks-io";
+import { createMark, markWords, updateMark, setNote, addTag, removeTag, removeMark, restoreMark, MarkError } from "../src/core/marks-io";
 import { clean, hlcSend, hlcReceive, hlcReset, hlcState, newer, allOps, bookOps, mergeOps } from "../src/core/ops";
 import type { Anchor, Op } from "../src/core/types";
 
@@ -158,6 +158,15 @@ describe("marks: writing", () => {
     expect(foldMarks(await bookOps("bookA"), "bookA")[0].gone).toBe(false);
     expect(foldMarks(await bookOps("bookB"), "bookB")).toEqual([]);
     expect((await allOps()).every(o => !("bk" in o))).toBe(true);
+  });
+  it("the same words marked again stay one mark, with the new colour, tag or note", async () => {
+    const now = async () => foldMarks((await allOps()).filter(o => o.v.book === "twice"), "twice").filter(m => !m.gone);
+    await markWords("twice", [], A(2), { color: "yellow", style: "underline" });
+    await markWords("twice", await now(), A(2), { color: "purple", style: "fill" }, { tags: ["stoic"] });
+    await markWords("twice", await now(), A(2), {}, { note: "Why?" });
+    expect(await now()).toMatchObject([{ color: "purple", style: "fill", tags: ["stoic"], note: "Why?" }]);
+    await markWords("twice", await now(), A(3), { color: "green" }); await markWords("twice", await now(), A(2), {}, { note: "Another thought" });
+    expect((await now()).map(m => m.note)).toEqual(expect.arrayContaining(["Why?", undefined, "Another thought"]));
   });
   it("refuses a note over 64 KiB, a bookmark on a passage, and a sticky without text", async () => {
     await expect(createMark("b", { at: A(1), color: "yellow" }, { note: "é".repeat(NOTE_MAX / 2 + 1) })).rejects.toThrow(MarkError);

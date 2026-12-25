@@ -12,7 +12,8 @@ export interface ListenMark {
 
 const PREFIX = "vicaria.listen:";
 export const SMART_REWIND_SEC = 10;
-export const SMART_REWIND_AWAY_MS = 20_000;
+// Always rewind 10 seconds on pause-resume or reopen so the listener reloads context immediately.
+export const SMART_REWIND_AWAY_MS = 0;
 
 export function saveListenMark(mark: ListenMark): void {
   if (!mark.bookId) return;
@@ -59,24 +60,19 @@ export function skipBySeconds(
   currentIdx: number,
   rate: number,
   deltaSec: number,
+  into = 0, // seconds of the current sentence already heard
 ): number {
   if (!utterances.length) return 0;
   const clamped = Math.max(0, Math.min(utterances.length - 1, currentIdx));
   if (deltaSec === 0) return clamped;
-  const target = Math.abs(deltaSec);
-  let acc = 0;
-  if (deltaSec < 0) {
-    let idx = clamped;
-    while (idx > 0 && acc < target) {
-      idx--;
-      acc += estimateSeconds(utterances[idx].text, rate);
-    }
-    return idx;
-  }
-  let idx = clamped;
-  while (idx < utterances.length - 1 && acc < target) {
-    acc += estimateSeconds(utterances[idx].text, rate);
-    idx++;
+  // the sentence that begins nearest to the asked moment, counted from where the voice is and not from where its sentence
+  // began: with long sentences 10 seconds back were 30
+  const step = deltaSec < 0 ? -1 : 1, want = deltaSec < 0 ? -deltaSec - into : deltaSec + into;
+  let idx = clamped, acc = 0;
+  while (idx + step >= 0 && idx + step < utterances.length) {
+    const more = estimateSeconds(utterances[step < 0 ? idx - 1 : idx].text, rate);
+    if ((idx !== clamped || step < 0 && into >= 3) && acc - step * into >= Math.abs(deltaSec) / 2 && Math.abs(acc + more - want) > Math.abs(acc - want)) break;
+    acc += more; idx += step;
   }
   return idx;
 }
@@ -89,13 +85,21 @@ export function computeSmartRewind(
   rate: number,
   awayMs: number,
   rewindSec = SMART_REWIND_SEC,
+  into = 0,
 ): { index: number; rewound: boolean } {
   if (!utterances.length) return { index: 0, rewound: false };
   const idx = Math.max(0, Math.min(utterances.length - 1, savedIdx));
   if (idx === 0 || awayMs < SMART_REWIND_AWAY_MS) return { index: idx, rewound: false };
-  const back = skipBySeconds(utterances, idx, rate, -rewindSec);
+  const back = skipBySeconds(utterances, idx, rate, -rewindSec, into);
   return { index: back, rewound: back < idx };
 }
+
+// the place in an episode is kept by its file (without the query, which ad trackers change on every request)
+export const podKey = (url: string) => {
+  let h = 5381;
+  for (const c of url.split("?")[0]) h = ((h * 33) ^ c.charCodeAt(0)) >>> 0;
+  return `pod:${h.toString(36)}`;
+};
 
 // Persisted YouTube video playback position + Audible/Brave-style 10-second smart rewind after a break.
 const YT_POS_PREFIX = "vic:yt:pos:";
@@ -123,15 +127,21 @@ export function saveVideoPos(videoId: string, sec: number): void {
   } catch { /* ignore */ }
 }
 
-export function computeVideoResume(
-  saved: { sec: number; updatedAt: number } | null,
-  now = Date.now(),
+export function rewindOnResume(
+  currentSec: number,
   rewindSec = SMART_REWIND_SEC,
 ): { sec: number; rewound: boolean } {
-  if (!saved || saved.sec < 2) return { sec: 0, rewound: false };
-  const away = Math.max(0, now - saved.updatedAt);
-  if (away >= SMART_REWIND_AWAY_MS && saved.sec > rewindSec + 2) {
-    return { sec: Math.max(0, Math.floor(saved.sec) - rewindSec), rewound: true };
-  }
-  return { sec: Math.floor(saved.sec), rewound: false };
+  if (!Number.isFinite(currentSec) || currentSec <= 1) return { sec: Math.max(0, Math.floor(currentSec || 0)), rewound: false };
+  const floored = Math.floor(currentSec);
+  const sec = Math.max(0, floored - rewindSec);
+  return { sec, rewound: sec < floored };
+}
+
+export function computeVideoResume(
+  saved: { sec: number; updatedAt: number } | null,
+  _now = Date.now(),
+  rewindSec = SMART_REWIND_SEC,
+): { sec: number; rewound: boolean } {
+  if (!saved || saved.sec <= 1) return { sec: 0, rewound: false };
+  return rewindOnResume(saved.sec, rewindSec);
 }

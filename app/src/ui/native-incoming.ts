@@ -1,16 +1,21 @@
-import { go, library, toast } from "./state";
+import { go, toast } from "./state";
 import { importFiles } from "./importer";
 import { t } from "../core/i18n";
-import { importSharedClips, isClipImageFile, mimeForIncomingName, saveSharedPhraseClip } from "./share-intake";
+import { importSharedClips, mimeForIncomingName, saveSharedPhraseClip, showClips } from "./share-intake";
+import { isClipImageFile } from "./intake";
 
 interface AndroidIncomingBridge {
   listFiles(): string;
   fileSize(name: string): number;
   readChunkBase64(name: string, offset: number, length: number): string;
   consumeFile(name: string): void;
-  popUrls(): string;
-  popClips?(): string;
+  // links and phrases stay with the phone until the page says it has written them down
+  urls(): string;
+  gotUrls(json: string): void;
+  clips(): string;
+  gotClips(json: string): void;
   popErrors(): string;
+  wanted(): string; // what is to be shown: a link whose "Open" was tapped on the share card, "*" for a file; asked once
 }
 
 function readAndroidIncomingFile(bridge: AndroidIncomingBridge, name: string): File | null {
@@ -30,100 +35,125 @@ function readAndroidIncomingFile(bridge: AndroidIncomingBridge, name: string): F
   return new File(parts as BlobPart[], name, { type: mimeForIncomingName(name) });
 }
 
-// a link a paired iPad or iPhone could not save itself (ui/errands.ts): saved here, quietly unless it fails
-export async function saveErrand(url: string): Promise<boolean> {
-  const { sourceKey, youtubeIdFromUrl } = await import("../core/article");
-  const key = sourceKey(url);
-  // a video may be here without its words (the web app saved it watch-only): fetched again, the copy with them wins
-  if (!youtubeIdFromUrl(url) && library.get().some(b => b.sourceUrl && sourceKey(b.sourceUrl) === key)) return true;
-  const f = await fetchShared(url);
-  if (f) await importFiles([f], false, false, true);
-  return !!f;
-}
+// an episode's own web page is the episode (podcast-source.ts pageEpisode)
+const fetchFeed = async (u: string) => (await import("./podcast-import")).fetchFeed(u);
 
-async function importSharedUrl(url: string) {
-  // shared again: open the copy we have at once; fetch (and read its pictures) only if the reader asks to replace it
-  const { sourceKey } = await import("../core/article");
-  const key = sourceKey(url), have = library.get().find(b => b.sourceUrl && sourceKey(b.sourceUrl) === key);
-  if (have) {
-    go(`/book/${have.id}`);
-    const { offerReplace } = await import("./twin-replace");
-    offerReplace(() => fetchShared(url), have);
-    return;
+// A link to a file is the file, and so is a page that stands for one (file-link.ts); every other page is an article.
+async function fileOrPage(url: string, bytes: (u: string) => Promise<ArrayBuffer>, page: () => Promise<File>): Promise<File> {
+  const [{ fileLink }, { ArticleError }] = await Promise.all([import("../core/file-link"), import("../core/article")]);
+  const file = async (u: string) => {
+    const buf = await bytes(u), head = String.fromCharCode(...new Uint8Array(buf.slice(0, 5)));
+    const ext = head === "%PDF-" ? "pdf" : head.startsWith("PK") ? "epub" : "";
+    const name = new URL(u).pathname.split("/").pop()!.replace(/\.(pdf|epub|epub3\.images)$/i, "").replace(/(%[0-9a-f]{2})+/gi, " ") || "file";
+    return ext ? new File([buf], `${name}.${ext}`, { type: ext === "pdf" ? "application/pdf" : "application/epub+zip" }) : null;
+  };
+  const at = fileLink(url);
+  // with no file at the address (404), the page is what there is; a browser refused by the site needs another device, and
+  // a connection that broke is tried again: the page about a paper must not take the paper's place
+  const f = at && await file(at).catch(e => { if (!/^HTTP 4/.test(String((e as Error)?.message ?? e))) throw e; return null; });
+  if (f) return f;
+  try { return await page(); } catch (e) {
+    const f = e instanceof ArticleError && e.problem === "file" ? await file(url) : null;
+    if (f) return f; throw e;
   }
-  const f = await fetchShared(url);
-  if (f) await importFiles([f], true, false, true);
 }
 
-async function fetchShared(url: string): Promise<File | null> {
-  const id = toast(t("importer.adding", { name: url.replace(/^https?:\/\//, "").slice(0, 40) }), { sticky: true });
+// What the web app cannot read by itself, a paired phone or computer saves; with none, the reader is told what to do
+class NotHere extends Error { final = true; }
+async function fetchOnWeb(url: string): Promise<File | null> {
+  const [{ fetchArticleEpub, youtubeIdFromUrl, isMediaUrl, ArticleError }, { webFetchText }, { sendErrand }, { neverAnItem }] = await Promise.all([import("../core/article"), import("../core/web-fetch"), import("./errands"), import("../core/file-link")]);
+  const epub = (r: { bytes: Uint8Array; filename: string }) => new File([r.bytes as BlobPart], r.filename, { type: "application/epub+zip" });
+  if (youtubeIdFromUrl(url)) { const r = await (await import("./video-import")).fetchVideoEpub(url); if (r.watchOnly) void sendErrand(url); return epub(r); }
   try {
-    const [{ fetchArticleEpub, youtubeIdFromUrl, isMediaUrl }, { invoke }] = await Promise.all([import("../core/article"), import("@tauri-apps/api/core")]);
-    const fetchBytes = async (u: string) => {
-      try { return new Uint8Array(await invoke<ArrayBuffer>("native_fetch_bytes", { url: u })); } catch { return null; }
-    };
-    const { bytes, filename } = youtubeIdFromUrl(url)
-      ? await (await import("./video-import")).fetchVideoEpub(url)
-      : isMediaUrl(url) ? await (await import("./podcast-import")).fetchPodcastEpub(url)
-      : await fetchArticleEpub(url, u => invoke<string>("native_fetch_text", { url: u }), {
-        fetchBytes,
-        describeImages: (imgs, ctx, l) => import("./read-slides").then(m => m.readSlidesWithProgress(imgs, ctx, l)),
-      });
-    return new File([bytes as BlobPart], filename, { type: "application/epub+zip" });
+    if (isMediaUrl(url)) return epub(await (await import("./podcast-import")).fetchPodcastEpub(url));
+    return await fileOrPage(url, async u => { const r = await fetch(u); if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.arrayBuffer(); },
+      async () => epub(await fetchArticleEpub(url, webFetchText, { fetchBytes: async u => (await import("./smaller")).webPicture(u), fetchFeed, describeImages: (imgs, ctx, l) => import("./read-slides").then(m => m.readSlidesWithProgress(imgs, ctx, l)) })));
   } catch (e) {
-    const { articleProblem } = await import("./article-problem");
-    toast(articleProblem(e), { ms: 7000 });
-    return null;
-  } finally {
-    const { dismiss } = await import("./state");
-    dismiss(id);
+    if (navigator.onLine === false || e instanceof ArticleError && neverAnItem(url)) throw e; // kept, and tried again with a connection; or no device could save it
+    console.warn("link", url, e);
+    if (await sendErrand(url)) return null;
+    throw new NotHere(t("errands.pairFirst"));
   }
+}
+
+// The item a link stands for, fetched with the app's own network. Null: a paired device saves it. Quiet: nobody asked for it
+// just now, so no words are read out of its pictures, which costs money
+export async function fetchShared(url: string, quiet = false): Promise<File | null> {
+  if (!("__TAURI_INTERNALS__" in window)) return fetchOnWeb(url);
+  const [{ fetchArticleEpub, youtubeIdFromUrl, isMediaUrl }, { invoke }] = await Promise.all([import("../core/article"), import("@tauri-apps/api/core")]);
+  const epub = (r: { bytes: Uint8Array; filename: string }) => new File([r.bytes as BlobPart], r.filename, { type: "application/epub+zip" });
+  if (youtubeIdFromUrl(url)) return epub(await (await import("./video-import")).fetchVideoEpub(url));
+  if (isMediaUrl(url)) return epub(await (await import("./podcast-import")).fetchPodcastEpub(url));
+  const bytes = (u: string) => invoke<ArrayBuffer>("native_fetch_bytes", { url: u });
+  return fileOrPage(url, bytes, async () => epub(await fetchArticleEpub(url, u => invoke<string>("native_fetch_text", { url: u }), {
+    fetchBytes: u => bytes(u).then(async b => (await import("./smaller")).smaller(new Uint8Array(b)), () => null), fetchFeed,
+    ...(quiet ? {} : { describeImages: (imgs: Parameters<typeof import("./read-slides").readSlidesWithProgress>[0], ctx: string, l: string) => import("./read-slides").then(m => m.readSlidesWithProgress(imgs, ctx, l)) }),
+  })));
 }
 
 // Pick up EPUB/PDF files and shared URLs handed to Vicaria via OS "Open with Vicaria" or Android Share.
-let checkingIncoming = false;
+// A file is taken from the phone's folder only after it was added, so nothing is lost when the app is closed meanwhile;
+// one that stopped the app twice is given up.
+let checking = false, more = false;
+const triedKey = (name: string) => `vic:incoming:${name}`;
+function giveUp(name: string): boolean {
+  const n = Number(localStorage.getItem(triedKey(name)) || 0);
+  if (n >= 2) return true;
+  localStorage.setItem(triedKey(name), String(n + 1));
+  return false;
+}
 export async function pickupNativeIncoming() {
-  if (checkingIncoming || typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) return;
-  checkingIncoming = true;
-  try {
-    const bridge = (window as unknown as { VicariaIncoming?: AndroidIncomingBridge }).VicariaIncoming;
-    const files: File[] = [];
-    const seen = new Set<string>();
-    if (bridge) {
-      try {
-        const errs = JSON.parse(bridge.popErrors() || "[]") as string[];
-        for (const msg of errs) toast(msg, { ms: 7000 });
-      } catch { /* ignore */ }
-      try {
-        const names = JSON.parse(bridge.listFiles() || "[]") as string[];
-        for (const name of names) {
-          const f = readAndroidIncomingFile(bridge, name);
-          bridge.consumeFile(name);
-          if (f) { files.push(f); seen.add(name); }
-        }
-      } catch { /* ignore */ }
-      try {
-        const urls = JSON.parse(bridge.popUrls() || "[]") as string[];
-        for (const url of urls) void importSharedUrl(url);
-      } catch { /* ignore */ }
-      try {
-        const texts = JSON.parse(bridge.popClips?.() || "[]") as string[];
-        for (const txt of texts) void saveSharedPhraseClip(txt, { navigate: true });
-      } catch { /* ignore */ }
+  if (typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) return;
+  if (checking) { more = true; return; }
+  checking = true;
+  try { do { more = false; await pickup(); } while (more); }
+  catch (e) { console.warn("incoming", e); }
+  finally { checking = false; }
+}
+// a file the reader opened, or whose "Open" was tapped, is shown; one only shared goes to the library in silence, and is
+// remembered in case "Open" is tapped after it got there
+let showFile = false, lastAt: (() => void) | null = null;
+async function pickup() {
+  const bridge = (window as unknown as { VicariaIncoming?: AndroidIncomingBridge }).VicariaIncoming;
+  const files: File[] = [], taken: string[] = [];
+  if (bridge) {
+    const no = JSON.parse(bridge.popErrors() || "[]") as string[];
+    const inbox = await import("./inbox");
+    const urls = bridge.urls();
+    if (urls !== "[]") { await inbox.receive(JSON.parse(urls) as string[], { quiet: true }); bridge.gotUrls(urls); }
+    else inbox.again(); // opened again: what was left goes on
+    const wanted = bridge.wanted(), clip = wanted === "clips";
+    if (wanted === "*") showFile = true; else if (wanted && !clip) await inbox.show(wanted);
+    const clips = bridge.clips();
+    if (clips !== "[]") {
+      for (const txt of JSON.parse(clips) as string[]) await saveSharedPhraseClip(txt, { navigate: false });
+      bridge.gotClips(clips);
     }
-    const { invoke } = await import("@tauri-apps/api/core");
-    const names = await invoke<string[]>("native_list_incoming").catch(() => [] as string[]);
-    for (const name of names) {
-      if (seen.has(name)) continue;
-      try {
-        const buf = await invoke<ArrayBuffer>("native_read_incoming", { name });
-        files.push(new File([buf], name, { type: mimeForIncomingName(name) }));
-      } catch { /* skip unreadable */ }
+    if (clip) showClips();
+    for (const name of JSON.parse(bridge.listFiles() || "[]") as string[]) {
+      if (giveUp(name)) { no.push(t("importer.couldNotAdd", { name, error: "" }).replace(/[:\s]+$/, ".")); bridge.consumeFile(name); localStorage.removeItem(triedKey(name)); continue; }
+      const f = readAndroidIncomingFile(bridge, name);
+      taken.push(name);
+      if (f) files.push(f);
     }
-    const imageFiles = files.filter(isClipImageFile);
-    const bookFiles = files.filter(f => !isClipImageFile(f));
-    if (imageFiles.length) await importSharedClips(imageFiles, { navigate: !bookFiles.length });
-    if (bookFiles.length) await importFiles(bookFiles, true);
-  } catch { /* ignore */ }
-  finally { checkingIncoming = false; }
+    if (no.length) toast(no.join("\n"), { ms: 8000 });
+  }
+  const { invoke } = await import("@tauri-apps/api/core");
+  const names = await invoke<string[]>("native_list_incoming").catch(() => [] as string[]);
+  for (const name of names) {
+    if (taken.includes(name)) continue;
+    try {
+      const buf = await invoke<ArrayBuffer>("native_read_incoming", { name });
+      files.push(new File([buf], name, { type: mimeForIncomingName(name) }));
+    } catch { /* skip unreadable */ }
+  }
+  const imageFiles = files.filter(isClipImageFile);
+  const bookFiles = files.filter(f => !isClipImageFile(f));
+  const show = showFile || !bridge;
+  if (files.length) showFile = false;
+  if (imageFiles.length) { await importSharedClips(imageFiles, { navigate: show && !bookFiles.length }); lastAt = showClips; }
+  if (bookFiles.length) { const b = await importFiles(bookFiles, show); lastAt = () => go(b ? `/book/${b.id}` : "/"); }
+  if (showFile && lastAt) { showFile = false; lastAt(); }
+  for (const name of taken) { bridge!.consumeFile(name); localStorage.removeItem(triedKey(name)); }
+  if (bridge) (await import("./inbox")).rested();
 }

@@ -5,6 +5,7 @@
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { mouth, localModels, voiceTap } from "../lib/senses.mjs";
+import { option } from "../../e2e/engine.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const r = { statuses: [] };
@@ -21,9 +22,9 @@ export default async ({ page, ctx, base, shot }) => {
   await page.waitForURL(/\/book\//); await page.locator("[data-b]").first().waitFor();
   await page.getByRole("button", { name: "Listen", exact: true }).first().click();
   await page.waitForTimeout(1500);
-  await page.evaluate(() => { window.__ra = []; new MutationObserver(() => { const s = document.querySelector(".readalong .lstatus")?.textContent, n = document.querySelector(".readalong .lleft")?.textContent; const v = `${n} ${s}`; if (s && v !== window.__ra.at(-1)) window.__ra.push(v); }).observe(document.body, { subtree: true, childList: true, characterData: true }); });
+  await page.evaluate(() => { window.__ra = []; new MutationObserver(() => { const s = document.querySelector(".readalong .ra-status")?.textContent, n = document.querySelector(".readalong .ra-left")?.textContent; const v = `${n} ${s}`; if (s && v !== window.__ra.at(-1)) window.__ra.push(v); }).observe(document.body, { subtree: true, childList: true, characterData: true }); });
   const t0 = Date.now();
-  await page.getByRole("button", { name: /Read the sentence aloud yourself/ }).click();
+  await option(page, "Read along");
   await page.waitForFunction(() => (window.__ra || []).some(s => /Try this word again/.test(s)), null, { timeout: 120000 }).catch(() => {});
   r.ms = Date.now() - t0;
   r.statuses = await page.evaluate(() => window.__ra);

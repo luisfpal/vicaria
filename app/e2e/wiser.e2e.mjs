@@ -47,6 +47,8 @@ const open = async (label, { lang = "en", theme = "light", key = false } = {}) =
 const shot = async (p, name) => { if (SHOTS) await p.waitForTimeout(700); if (SHOTS) await p.screenshot({ path: `${SHOTS}/${name}.png` }); };
 const card = p => p.locator(".wisercard");
 const waitCard = async (p, where) => { await card(p).first().waitFor({ timeout: 15000 }).catch(() => fail(`${where}: no card`)); };
+// closed on the shelf; a tap opens the whole thought
+const openCard = async (p, where) => { await waitCard(p, where); await card(p).locator(".wday").click(); await p.waitForTimeout(150); };
 const reload = async p => { await p.goto(BASE + "/"); await p.waitForSelector(".library"); };
 // the daily thought shows only once the library has a book (a first launch is the empty shelf and its two actions):
 // import one book with no highlights, so the thought still comes from the bundled classics
@@ -65,6 +67,8 @@ for (const label of ["desktop", "phone"]) {
     await oneBook(p); await waitCard(p, `${label} cold`);
     const text = await card(p).locator(".wtext").innerText().catch(() => "");
     if (!text) fail(`${label}: the card has no thought`);
+    if (await card(p).locator(".wheart").count()) fail(`${label}: the closed card shows its tools`);
+    await card(p).locator(".wday").click();
     if (!(await card(p).innerText()).includes("A classic to start with")) fail(`${label}: cold start is not marked as a bundled classic`);
     // the day counts as seen once the thought has been on screen for a moment (a flash while a book opens does not)
     await p.waitForFunction(d => localStorage.getItem("vic:wiser:seen") === d, day(), { timeout: 3000 }).catch(() => fail(`${label}: first open of the day not recorded`));
@@ -78,7 +82,7 @@ for (const label of ["desktop", "phone"]) {
     // the next day, the same thought (kept for the day) is not what shows: a new day, a new thought
     await resetDay(p); await reload(p); await waitCard(p, `${label} same day kept`);
     if ((await card(p).locator(".wtext").innerText()) !== text) fail(`${label}: a second open of the same day gave another thought`);
-    await card(p).getByRole("button", { name: "Want a lesson?" }).click();
+    await card(p).locator(".wday").click(); await card(p).getByRole("button", { name: "Want a lesson?" }).click();
     await p.waitForURL(/\/wiser\/lessons$/); await p.getByRole("heading", { name: "Starter lessons" }).waitFor();
     if (!(await p.getByText("need an AI key").count())) fail(`${label}: no explanation that AI makes lessons personal`);
     if (await p.getByRole("button", { name: "Write a lesson" }).count()) fail(`${label}: Write a lesson offered without a key`);
@@ -99,12 +103,12 @@ for (const label of ["desktop", "phone"]) {
   // ---- no key: the reader's highlights, then the Ideas lattice ----
   {
     const { ctx, p } = await open(label);
-    await seedLibrary(p, 10); await clearToday(p); await resetDay(p); await reload(p); await waitCard(p, `${label} highlights`);
+    await seedLibrary(p, 10); await clearToday(p); await resetDay(p); await reload(p); await openCard(p, `${label} highlights`);
     const t = await card(p).innerText();
     if (!t.includes("a quoted passage") || !t.includes("From your own highlights")) fail(`${label}: tier 2 is not the reader's highlight (${t.slice(0, 80)})`);
     // keep the tags but blank every highlight's text: no highlight is left, so the Ideas lattice answers
     await p.evaluate(async () => { const d = await new Promise(ok => { const r = indexedDB.open("vicaria"); r.onsuccess = () => ok(r.result); }); await new Promise(ok => { const t = d.transaction("ops", "readwrite"), s = t.objectStore("ops"), q = s.openCursor(); q.onsuccess = () => { const c = q.result; if (!c) return; const v = c.value.v; if (v?.set?.at) c.update({ ...c.value, v: { ...v, set: { ...v.set, at: { ...v.set.at, exact: "" } } } }); c.continue(); }; t.oncomplete = ok; }); d.close(); });
-    await clearToday(p); await resetDay(p); await reload(p); await waitCard(p, `${label} lattice`);
+    await clearToday(p); await resetDay(p); await reload(p); await openCard(p, `${label} lattice`);
     const l = await card(p).innerText();
     if (!l.includes("From your Ideas") || !/look unrelated|runs through/.test(l)) fail(`${label}: tier 3 is not an Ideas thought (${l.slice(0, 100)})`);
     await shot(p, `card-ideas-${label}-light`);
@@ -113,7 +117,7 @@ for (const label of ["desktop", "phone"]) {
   // ---- with a key (mocked): the thought, the lesson, memory, chat, customisation ----
   {
     const { ctx, p, calls, errors, setMode } = await open(label, { key: true });
-    await seedLibrary(p, 10); await clearToday(p); await resetDay(p); await reload(p); await waitCard(p, `${label} ai`);
+    await seedLibrary(p, 10); await clearToday(p); await resetDay(p); await reload(p); await openCard(p, `${label} ai`);
     const t = await card(p).innerText();
     if (!t.includes("Call the person you keep avoiding") || !t.includes("Connected from your reading by AI")) fail(`${label}: tier 1 card (${t.slice(0, 100)})`);
     const th = calls.filter(c => /one short thought/.test(c.sys));
@@ -158,7 +162,7 @@ for (const label of ["desktop", "phone"]) {
     const third = calls.filter(c => /Structure of the lesson/.test(c.sys))[2];
     for (const needle of ["Ada Lovelace", "blunt", "250 to 300", "work, sleep", "FINDME", "Structure of the lesson"]) if (!third?.sys.includes(needle)) fail(`${label}: customised prompt lacks "${needle}"`);
     // a failing model: the card falls back and nothing is shown as an error
-    setMode("fail"); await p.goto(BASE + "/"); await p.waitForSelector(".shelf"); await clearToday(p); await resetDay(p); await reload(p); await waitCard(p, `${label} fallback`);
+    setMode("fail"); await p.goto(BASE + "/"); await p.waitForSelector(".shelf"); await clearToday(p); await resetDay(p); await reload(p); await openCard(p, `${label} fallback`);
     if (!(await card(p).innerText()).includes("From your")) fail(`${label}: no quiet fallback`);
     // turned off in Settings: no card on a new day
     await p.goto(BASE + "/settings#wiser"); await p.getByLabel("Show a thought the first time I open Vicaria each day").uncheck();
@@ -173,7 +177,7 @@ for (const label of ["desktop", "phone"]) {
   // ---- Spanish, and dark ----
   {
     const { ctx, p } = await open(label, { lang: "es", theme: "dark" });
-    await oneBook(p); await waitCard(p, `${label} es`);
+    await oneBook(p); await openCard(p, `${label} es`);
     const t = await card(p).innerText();
     if (!t.includes("Un clásico para empezar") || /wiser\./.test(t)) fail(`${label}: Spanish card (${t.slice(0, 100)})`);
     if (!/[áéíóúñ¿]|Séneca|Epicteto|Marco Aurelio|Franklin|Montaigne/.test(t)) fail(`${label}: the bundled thought is not in Spanish`);

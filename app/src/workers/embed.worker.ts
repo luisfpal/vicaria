@@ -59,4 +59,10 @@ serve({
     const v = await vectorsOf(book); if (!v.ids.length) return [];
     return nearest(await embed(Q + question), v, k, allow ? new Set(allow) : undefined);
   },
+  // the same over every item that has vectors
+  async searchAcross(books: string[], question: string, k: number) {
+    const out: { book: string; pid: string; score: number }[] = []; let q: Float32Array | null = null;
+    for (const book of books) { const v = await vectorsOf(book); if (!v.ids.length) continue; q ??= await embed(Q + question); for (const n of nearest(q, v, 6)) out.push({ book, pid: n.id, score: n.score }); }
+    return out.sort((a, b) => b.score - a.score).slice(0, k).map(({ book, pid }) => ({ book, pid }));
+  },
 });

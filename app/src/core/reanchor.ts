@@ -53,11 +53,20 @@ function normView(text: string, label: Uint8Array, skip: number, out: string[], 
 }
 // One view per section: blocks joined by a space, so a quote may run across blocks (0.x blocks were sometimes
 // larger than the new ones).
-type View = { s: string; map: number[]; blk: number[]; ends: number[] };
+type View = { s: string; map: number[]; blk: number[]; from: number[]; tight?: { s: string; at: number[] } }; // from: the section's characters before each block
+// The letters alone. 1.3 read a PDF as "B idirectional" and "represen- tation": the same letters, so a mark made on
+// that text is found in the mended one.
+const LOOSE = /[\s\u2010-]/;
+export const tight = (s: string) => s.replace(/[\s\u2010-]+/g, "");
+function tightOf(v: View) {
+  if (!v.tight) { const at: number[] = []; let s = ""; for (let i = 0; i < v.s.length; i++) if (!LOOSE.test(v.s[i])) { s += v.s[i]; at.push(i); } v.tight = { s, at }; }
+  return v.tight;
+}
 const views = new WeakMap<BlockText[], View[]>();
 function viewsOf(blocks: BlockText[]): View[] {
   let v = views.get(blocks);
   if (!v) {
+    let n = 0; const from = blocks.map(b => { const at = n; n += b.text.length; return at; });
     v = [0, 1, 3].map(skip => {
       const out: string[] = [], map: number[] = [], blk: number[] = [];
       let space = true;
@@ -68,7 +77,7 @@ function viewsOf(blocks: BlockText[]): View[] {
         space = normView(nfc.length === b.text.length ? nfc : b.text, b.label, skip, out, map, blk, bi, space);
         if (!space) { out.push(" "); map.push(b.text.length); blk.push(bi); space = true; }
       });
-      return { s: out.join(""), map, blk, ends: [] };
+      return { s: out.join(""), map, blk, from };
     });
     views.set(blocks, v);
   }
@@ -91,6 +100,9 @@ export function locate(blocks: BlockText[], quote: string, hint: Hint = {}, opt:
     sections.set(blocks, sec);
   }
   const { bySec, total } = sec;
+  // Where a find sits in the book, counted as fractionOf() counts the hint. Counted by the joined view it drifted by one
+  // for every block: past a chart's 300 labels a marked "in" was found again at another "in" some lines away.
+  const where = (v: View, i: number, before: number) => (before + v.from[v.blk[i]] + v.map[i]) / total;
   type Cand = { bs: BlockText[]; v: View; i: number; j: number; at: number };
   const cands: Cand[] = [];
   const scan = (find: (s: string, push: (i: number, j: number) => void) => void) => {
@@ -99,13 +111,22 @@ export function locate(blocks: BlockText[], quote: string, hint: Hint = {}, opt:
       const size = bs.reduce((n, b) => n + b.text.length, 0);
       for (const v of viewsOf(bs)) {
         const n0 = cands.length;
-        find(v.s, (i, j) => cands.push({ bs, v, i, j, at: (before + size * (i / Math.max(1, v.s.length))) / total }));
+        find(v.s, (i, j) => cands.push({ bs, v, i, j, at: where(v, i, before) }));
         if (cands.length > n0) break;
       }
       before += size;
     }
   };
   scan((s, push) => { let i = s.indexOf(q); while (i >= 0) { push(i, i + q.length); i = s.indexOf(q, i + 1); } });
+  const letters = tight(q);
+  if (!cands.length && (letters.length >= 12 || (hint.fraction != null && letters.length >= 3))) {
+    let before = 0;
+    for (const bs of bySec.values()) {
+      const size = bs.reduce((n, b) => n + b.text.length, 0), v = viewsOf(bs)[0], z = tightOf(v);
+      for (let i = z.s.indexOf(letters); i >= 0; i = z.s.indexOf(letters, i + 1)) cands.push({ bs, v, i: z.at[i], j: z.at[i + letters.length - 1] + 1, at: where(v, z.at[i], before) });
+      before += size;
+    }
+  }
   if (!cands.length && q.length >= 24) {
     // small differences inside the quote (a note number, a ligature): head and tail close together, in order
     const head = q.slice(0, 16), tail = q.slice(-16);
@@ -127,7 +148,7 @@ export function locate(blocks: BlockText[], quote: string, hint: Hint = {}, opt:
       const size = bs.reduce((n, b) => n + b.text.length, 0);
       const v = viewsOf(bs)[1];
       const h = fuzzyFind(v.s, q, { max: opt.max, margin: opt.margin });
-      if (h) found.push({ bs, v, i: h.start, j: h.end, at: (before + size * (h.start / Math.max(1, v.s.length))) / total, score: h.score });
+      if (h) found.push({ bs, v, i: h.start, j: h.end, at: where(v, h.start, before), score: h.score });
       before += size;
     }
     found.sort((a, b) => a.score - b.score);
@@ -186,6 +207,7 @@ export function relocate(blocks: BlockText[], a: Anchor): Anchor | null {
   }
   // with context first (a short or repeated quote), then the quote alone near where the context was found
   const ctx = (pre || suf) ? locate(blocks, pre + a.exact + suf, near(blocks, a)) : null;
-  return locate(blocks, a.exact, ctx ? near(blocks, ctx) : near(blocks, a));
+  // the quote starts where the words before it end: measured from their start, a "the" among them was nearer
+  return locate(blocks, a.exact, near(blocks, ctx ? { ...ctx, offset: ctx.offset + pre.trimStart().length } : a));
 }
 const blockAt = (blocks: BlockText[], p: { section: number; block: number }) => blocks.find(b => b.section === p.section && b.block === p.block);

@@ -162,7 +162,7 @@ export default async ({ page, ctx, base, shot, note }) => {
   await page.evaluate(() => { localStorage.removeItem("vic:wiser:seen"); });
   await page.goto(`${base}/`);
   await page.waitForSelector(".wisercard", { timeout: 10000 });
-  await page.waitForTimeout(250);
+  await page.locator(".wisercard .wday").click();
   const reviewLink = page.locator(".wisercard button", { hasText: /^Review$/i });
   R.dailyCardHasReviewLink = await reviewLink.isVisible();
   await shot("04-library-daily-card");

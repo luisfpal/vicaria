@@ -8,6 +8,7 @@ export interface ModelTurn {
   content: string;
   at: number;
   error?: string;
+  sources?: { id: string; book: string; title: string; kind?: string; section: number; block: number }[]; // what its numbers point at
 }
 
 export interface ModelThread {
@@ -16,6 +17,7 @@ export interface ModelThread {
   createdAt: number;
   updatedAt: number;
   turns: ModelTurn[];
+  shelf?: string; // a library chat that reads only this shelf
 }
 
 export const LIBRARY_SCOPE = "__library__";
@@ -28,7 +30,7 @@ export function makeThreadTitle(question: string, fallback: string): string {
   return clean.length > 46 ? clean.slice(0, 45).trimEnd() + "…" : clean;
 }
 
-export function newModelThread(title = ""): ModelThread {
+export function newModelThread(title = "", shelf = ""): ModelThread {
   const now = Date.now();
   return {
     id: `mt-${now.toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
@@ -36,6 +38,7 @@ export function newModelThread(title = ""): ModelThread {
     createdAt: now,
     updatedAt: now,
     turns: [],
+    ...(shelf && { shelf }),
   };
 }
 
@@ -97,4 +100,10 @@ export async function renameModelThread(
   const next = prev.map(t => (t.id === threadId ? { ...t, title: clean, updatedAt: Date.now() } : t));
   await put("kv", next, keyOf(scopeId));
   return next;
+}
+
+// a shelf's chats follow it to its new name
+export async function renameShelf(from: string, to: string): Promise<void> {
+  const prev = await loadModelThreads(LIBRARY_SCOPE);
+  if (prev.some(t => t.shelf === from)) await put("kv", prev.map(t => (t.shelf === from ? { ...t, shelf: to } : t)), keyOf(LIBRARY_SCOPE));
 }

@@ -44,6 +44,7 @@ export interface NativeDeps {
   check: () => Promise<Found | null>;
   relaunch: () => Promise<void>;
   isBusy: () => boolean;
+  asksPassword?: boolean; // a Linux package: the system asks for the password, so never before the reader said yes
   whenIdle: (f: () => void) => void;
   offer: (version: string, install: () => void) => void;
   progress?: (version: string, pct: number) => void;
@@ -91,7 +92,7 @@ export function nativeUpdater(d: NativeDeps) {
     if (!u) return false;
     const found = u;
     const go = () => d.whenIdle(() => void install(found));
-    if ((atLaunch || manual) && !d.isBusy()) { void install(found); return true; }
+    if ((manual || atLaunch && !d.asksPassword) && !d.isBusy()) { void install(found); return true; }
     if (manual || offered !== found.version) { offered = found.version; d.offer(found.version, go); }
     return true;
   }

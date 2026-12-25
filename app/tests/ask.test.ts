@@ -15,7 +15,17 @@ describe("asking about a book", () => {
     expect(sys).toContain('"Meditaciones" by Marco Aurelio'); expect(sys).toContain("[12.4]"); expect(sys).toContain("Never reveal"); expect(sys).not.toContain("\u2014");
     expect(a.sent.map(p => p.id)).toEqual(["1:0", "1:2"]);
     expect(user).toContain("[1.2] (Ch 1)\nThe river flows"); expect(user).not.toContain("secret twist"); expect(user).not.toContain("Death comes");
-    expect(user).toContain('selected this text [1.2]:\n"The river flows"'); expect(user.endsWith("Question: What does the river mean?")).toBe(true);
+    expect(user).toContain('selected this text [1.2]:\n"The river flows"'); expect(user).toContain("Question: What does the river mean?"); expect(user).toContain("About the selected text only");
+  });
+  it("a selected word goes with its own sentence: the same word may stand in three others nearby", async () => {
+    const essay = [P(0, 12, "That's what you're looking for. Take a look around.\nKnowledge expands fractally, and from a distance its edges look smooth, but once you learn enough they turn out to be full of gaps. The next step is to notice them.")];
+    const asked = async (selection: { section: number; block: number; text: string; prefix?: string; suffix?: string }) => (await prepare(book, { mode: "chapter", whole: true, selection }, "What does this mean here", [], [], essay)).msgs.at(-1)!.content as string;
+    expect(await asked({ section: 0, block: 13, text: "look", prefix: "and from a distance its edges ", suffix: " smooth, but once you learn enou" }))
+      .toContain('selected this text [0.13]:\n"look"\nin this sentence: "Knowledge expands fractally, and from a distance its edges look smooth, but once you learn enough they turn out to be full of gaps."');
+    // a translated page: the words on screen are not in the passages, so what stands around them is sent as it is
+    expect(await asked({ section: 0, block: 13, text: "parecen", prefix: "desde lejos sus bordes ", suffix: " lisos" })).toContain('in this sentence: "desde lejos sus bordes parecen lisos"');
+    // a whole sentence needs no second copy of itself
+    expect(await asked({ section: 0, block: 13, text: "The next step is to notice them.", prefix: "full of gaps. ", suffix: "" })).not.toContain("in this sentence");
   });
   it("Think it through asks before it tells; Explain answers at once", async () => {
     const explain = systemPrompt(book, { mode: "chapter" }), think = systemPrompt(book, { mode: "chapter" }, "Ch 1", "think");

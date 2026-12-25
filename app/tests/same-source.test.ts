@@ -1,7 +1,8 @@
 // One of a kind: a link saved twice is one item, and the copy that stays keeps every highlight and conversation.
 import "fake-indexeddb/auto";
 import { describe, it, expect } from "vitest";
-import { sourceKey, supersede, mergeSameSource } from "../src/core/same-source";
+import { supersede, mergeSameSource } from "../src/core/same-source";
+import { sourceKey } from "../src/core/source-key";
 import { importBytes, importUnlessTwin, listBooks } from "../src/core/library";
 import { buildArticleEpub } from "../src/core/article";
 import { addOp, bookOps, highlights, resolver, anchorsMap } from "../src/core/ops";
@@ -28,7 +29,7 @@ describe("one of a kind", () => {
 
   it("a saved link brought again is found as the same item", async () => {
     const a = await importBytes(post(""));
-    const r = await importUnlessTwin(post("<p>Fresh.</p>"));
+    const r = await importUnlessTwin(post("")); // nothing new on the page
     expect(r.twin).toBe(true);
     expect(r.book.id).toBe(a.id);
   });
@@ -59,5 +60,12 @@ describe("one of a kind", () => {
     const live = (await listBooks()).filter(b => b.title.startsWith("How to use"));
     expect(live).toHaveLength(1);
     expect([one.id, two.id]).not.toContain(undefined);
+  });
+
+  it("an episode shared from Spotify, then from another place under another title, is one", async () => {
+    const ep = (sourceUrl: string, title: string, q: string) => buildArticleEpub({ title, author: title, lang: "en", kind: "podcast", sourceUrl, audioUrl: `https://media.example/show/494.mp3${q}`, bodyHtml: `<p>${title} and the notes of the show.</p>`, wordCount: 8 });
+    const a = await importBytes(ep("https://open.spotify.com/episode/0BGcaYvcDPkvBzFmkRI5uY", "#494 Jensen Huang", ""));
+    const r = await importUnlessTwin(ep("https://lexfridman.com/jensen-huang", "Jensen Huang: NVIDIA", "?_=1"));
+    expect(r).toMatchObject({ twin: true, book: { id: a.id } });
   });
 });

@@ -107,7 +107,6 @@ const VOICE_INSTRUCTIONS = [
 
 export async function synthesizeCloudTts(
   text: string,
-  rate = 1.0,
   voice = getCloudVoice(),
   signal?: AbortSignal,
   f: typeof fetch = fetch,
@@ -115,7 +114,6 @@ export async function synthesizeCloudTts(
   const key = getKey("openai");
   const clean = text.trim();
   if (!key || !clean) return null;
-  const speed = Math.max(0.7, Math.min(1.8, Math.round(rate * 100) / 100));
   try {
     const res = await f("https://api.openai.com/v1/audio/speech", {
       method: "POST",
@@ -127,7 +125,6 @@ export async function synthesizeCloudTts(
         model: "gpt-4o-mini-tts",
         voice,
         input: clean.slice(0, 4000),
-        speed,
         instructions: VOICE_INSTRUCTIONS,
         response_format: "mp3",
       }),
@@ -210,16 +207,4 @@ export async function synthesizeGeminiTts(
   } catch {
     return null;
   }
-}
-
-export async function synthesizeActiveCloudTts(
-  text: string,
-  rate = 1.0,
-  signal?: AbortSignal,
-  f: typeof fetch = fetch,
-): Promise<Blob | null> {
-  const provider = activeCloudProvider();
-  if (provider === "openai") return synthesizeCloudTts(text, rate, getCloudVoice(), signal, f);
-  if (provider === "gemini") return synthesizeGeminiTts(text, getGeminiVoice(), signal, f);
-  return null;
 }

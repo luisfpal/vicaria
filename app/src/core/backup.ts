@@ -82,10 +82,11 @@ async function bookCount(file: Blob): Promise<number> {
   return end.getUint32(0, true) === 0x06054b50 ? Math.max(0, end.getUint16(10, true) - 2) : 0;
 }
 
-export async function readBackup(file: Blob, on: { book: (bytes: Uint8Array) => Promise<unknown>; ops: (ops: Op[]) => Promise<number> }, onBook?: (done: number, total: number) => void, limits = BACKUP_LIMITS): Promise<{ books: number; ops: number }> {
+export async function readBackup(file: Blob, on: { book: (bytes: Uint8Array, name?: string) => Promise<unknown>; ops: (ops: Op[]) => Promise<number> }, onBook?: (done: number, total: number) => void, limits = BACKUP_LIMITS): Promise<{ books: number; ops: number }> {
   if (!isZipMagic(new Uint8Array(await file.slice(0, 4).arrayBuffer()))) throw new Error(NOT_A_BACKUP);
   const ready: { name: string; bytes: Uint8Array }[] = [];
   let failed: Error | null = null, entries = 0, manifest = false, opsText = "", total = await bookCount(file), books = 0;
+  const names = new Map<string, string>(); // a PDF may have its title from its file's name alone
   const cap = (name: string) => name === "manifest.json" ? limits.manifest : name === "ops.jsonl" ? limits.ops : /^books\/[^/]+\.epub$/.test(name) ? limits.book : 0;
   const uz = new Unzip(); uz.register(UnzipInflate);
   uz.onfile = f => {
@@ -112,11 +113,11 @@ export async function readBackup(file: Blob, on: { book: (bytes: Uint8Array) => 
       // each finished entry is handled before the next chunk is read: one book in memory at a time
       for (let e = ready.shift(); e; e = ready.shift()) {
         if (e.name === "manifest.json") {
-          const m = JSON.parse(strFromU8(e.bytes)) as { format?: string; books?: unknown[] };
+          const m = JSON.parse(strFromU8(e.bytes)) as { format?: string; books?: Partial<BackupBook>[] };
           if (m?.format !== "vicaria-backup") throw new Error(NOT_A_BACKUP);
-          manifest = true; if (Array.isArray(m.books)) total = Math.max(total, m.books.length);
+          manifest = true; if (Array.isArray(m.books)) { total = Math.max(total, m.books.length); for (const b of m.books) if (b?.sha256 && typeof b.title === "string") names.set(`books/${b.sha256}.epub`, b.title); }
         } else if (e.name === "ops.jsonl") opsText = strFromU8(e.bytes);
-        else { await on.book(e.bytes); onBook?.(++books, Math.max(total, books)); }
+        else { await on.book(e.bytes, names.get(e.name)); onBook?.(++books, Math.max(total, books)); }
       }
       if (done) break;
     }

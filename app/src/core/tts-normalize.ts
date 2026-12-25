@@ -97,6 +97,28 @@ const ABBR_ES: [RegExp, string][] = [
   [/\bnúm\.\s*(?=\d)/gi, "número "], [/\bn\.º\s*(?=\d)/gi, "número "], [/\bvol\.\s*(?=\d)/gi, "volumen "], [/\baprox\./gi, "aproximadamente"],
 ];
 
+// ---- signs and Greek letters: the voice skips most of the first, and reads the second as sounds ----
+const SIGNS: [string, string, string][] = [ // the signs, in English, in Spanish
+  ["=", "equals", "igual a"], ["≠", "is not equal to", "distinto de"], ["≈≃≅", "is about", "aproximadamente"], ["≡≜", "is defined as", "se define como"],
+  ["≪", "is less than", "menor que"], ["≫", "is greater than", "mayor que"], ["≤⩽≦", "is at most", "menor o igual que"], ["≥⩾≧", "is at least", "mayor o igual que"],
+  ["+", "plus", "más"], ["−", "minus", "menos"], ["±", "plus or minus", "más o menos"], ["×⋅", "times", "por"], ["÷", "divided by", "entre"],
+  ["∈", "in", "en"], ["∉", "not in", "no en"], ["∼", "follows", "sigue"], ["∝", "is proportional to", "proporcional a"], ["∞", "infinity", "infinito"],
+  ["∑", "the sum", "la suma"], ["∏", "the product", "el producto"], ["∫", "the integral", "la integral"], ["∂", "partial", "parcial"], ["∇", "nabla", "nabla"], ["√", "the square root of", "la raíz cuadrada de"],
+];
+const SIGN = new Map(SIGNS.flatMap(([signs, en, es]) => [...signs].map(c => [c, { en, es }] as const)));
+const GREEK = {
+  en: "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma sigma tau upsilon phi chi psi omega".split(" "),
+  es: "alfa beta gamma delta épsilon dseta eta zeta iota kappa lambda mu nu xi ómicron pi ro sigma sigma tau ípsilon fi ji psi omega".split(" "),
+};
+// = + and − only between spaces (code and addresses hold them too), − also before a number; a Greek letter only alone or
+// with one index ("αt", "θ1"), so that Greek words stay words
+function sayMath(s: string, l: "en" | "es"): string {
+  return s
+    .replace(/(?<=^|\s)[=+−](?=\s|$)|−(?=\d)|[≠≈≃≅≡≜≪≫≤⩽≦≥⩾≧±×⋅÷∈∉∼∝∞∑∏∫∂∇√]/gu, c => ` ${SIGN.get(c)![l]} `)
+    .replace(/(?<!\p{L})[α-ωΑ-Ωϑϕϵϱϖϰ](?=[a-zA-Z0-9]?(?!\p{L}))/gu, c => ` ${GREEK[l][c.normalize("NFKC").toLowerCase().charCodeAt(0) - 0x3b1] ?? c} `)
+    .replace(/([(\["“])\s+/g, "$1");
+}
+
 const parseNum = (s: string, l: L): number => {
   // 1,234.5 (en) or 1.234,5 (es); a lone separator before exactly three digits is a thousands mark
   const t = l === "es" ? s.replace(/\.(?=\d{3}\b)/g, "").replace(",", ".") : s.replace(/,(?=\d{3}\b)/g, "");
@@ -117,6 +139,7 @@ export function normalizeForSpeech(text: string, lang = "en"): string {
   // things a listener never wants read: links, mail addresses, note markers, stray symbols
   s = s.replace(/https?:\/\/\S+|www\.\S+/gi, " ").replace(/\b[\w.+-]+@[\w-]+\.[\w.]+\b/g, " ");
   s = s.replace(/\[\s*\d{1,3}(?:\s*[,\u2013-]\s*\d{1,3})*\s*\]|[¹²³⁰-⁹]+/g, "");
+  s = s.replace(/(?<=\s)[<>](?=\s)/g, c => c === "<" ? "≪" : "≫"); // between spaces it compares; elsewhere it is a stray mark
   s = s.replace(/[*_#~^|<>{}\\]/g, " ").replace(/[↗→←↑↓•·]/g, " ");
   s = s.replace(/(\d)\s?[\u2013\u2014]\s?(\d)/g, "$1-$2").replace(/\s*[\u2014\u2013]\s*|\s+-\s+/g, ", ").replace(/\u2026|\.{3,}/g, "...");
   if (l === "other") return s.replace(/\s+/g, " ").trim();
@@ -172,7 +195,8 @@ export function normalizeForSpeech(text: string, lang = "en"): string {
   const numRe = l === "es" ? /\d{1,3}(?:\.\d{3})+(?:,\d+)?|\d+(?:,\d+)?/g : /\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?/g;
   s = s.replace(numRe, m => decimal(l, m));
   // symbols that are words
-  s = s.replace(/\s&\s/g, l === "es" ? " y " : " and ").replace(/\s\+\s/g, l === "es" ? " más " : " plus ").replace(/\s=\s/g, l === "es" ? " igual a " : " equals ").replace(/°\s?C\b/g, l === "es" ? " grados centígrados" : " degrees Celsius").replace(/°/g, l === "es" ? " grados" : " degrees").replace(/§\s?/g, l === "es" ? "sección " : "section ");
+  s = s.replace(/\s&\s/g, l === "es" ? " y " : " and ").replace(/°\s?C\b/g, l === "es" ? " grados centígrados" : " degrees Celsius").replace(/°/g, l === "es" ? " grados" : " degrees").replace(/§\s?/g, l === "es" ? "sección " : "section ");
+  s = sayMath(s, l);
   // ALL-CAPS words (not short acronyms) are read as words, not letter by letter
   s = s.replace(/\b[A-ZÁÉÍÓÚÑ]{5,}\b/g, w => (fromRoman(w) ? w : w[0] + w.slice(1).toLowerCase()));
   // brackets become a short pause

@@ -18,6 +18,9 @@ describe("rendering answers", () => {
     expect((h.match(/katex-display/g) || []).length).toBe(2);
     expect(h).toContain("It costs $5 and $10.");
     expect(hasMath("It costs $5 and $10.")).toBe(false);
+    expect(hasMath("From $5 (it was $6) to $7,000, about US$ 3.")).toBe(false);
+    // a number written as math is math
+    for (const x of ["from $10^{-4}$ to", "to $0.02$, as", "about $2 \\times 10^3$ steps", "in $1{,}000$ steps"]) { expect(hasMath(x)).toBe(true); expect(renderAnswer(x, { katex })).not.toContain("$"); }
   });
   it("without KaTeX loaded, math shows as its source", () => {
     expect(renderAnswer("so $x^2$", {})).toContain('<code class="tex">x^2</code>');
@@ -33,6 +36,11 @@ describe("rendering answers", () => {
     expect(h).toContain('data-cite="4.0"'); expect(h).not.toContain("9.9");
     // a citation of a passage that was not sent leaves no space before the full stop
     expect(renderAnswer("It hurts the angry man more than the target [9.9].", { sent: new Set(["3.10"]) })).toContain("more than the target.</p>");
+  });
+  it("keeps the full stop on the line of the mark before it", () => {
+    const h = renderAnswer("It is surprise [3.10]. And so, ▶ on [4.0], too.", { sent: new Set(["3.10", "4.0"]) });
+    expect(h).toMatch(/<span class="cited"><button[^>]*data-cite="3.10">[^<]*<\/button>\.<\/span>/);
+    expect(h).toMatch(/<span class="cited"><button[^>]*data-cite="4.0">[^<]*<\/button>,<\/span> too/);
   });
   it("marks Mermaid blocks for drawing and escapes their source", () => {
     const t = "```mermaid\ngraph TD; A-->B<script>\n```";
@@ -112,5 +120,12 @@ describe("rendering answers", () => {
     const html = renderAnswer("The passage under [0.59], where he ties it back, is the key [0.59].", { sent: new Set(["0.59"]) });
     expect((html.match(/data-cite="0.59"/g) || []).length).toBe(2);
     expect(html).not.toMatch(/under,/);
+  });
+  it("two places of one source side by side are one number, not the same number twice", () => {
+    const o = { sent: new Set(["1.5", "1.9", "2.3"]), label: (id: string) => id.split(".")[0] };
+    const chips = (text: string) => [...renderAnswer(text, o).matchAll(/data-cite="([^"]+)"/g)].map(m => m[1]);
+    expect(chips("Both agree [1.5, 1.9].")).toEqual(["1.5"]);
+    expect(chips("Both agree [1.5] [1.9][2.3].")).toEqual(["1.5", "2.3"]);
+    expect(chips("One thing [1.5] and another [1.9].")).toEqual(["1.5", "1.9"]);
   });
 });

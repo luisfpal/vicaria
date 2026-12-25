@@ -1,7 +1,9 @@
 import { describe, it, expect, vi } from "vitest";
 import { analyzeSource, inferSubject, inferSubjects, thinkerOf } from "../src/core/subjects";
-import { parseDescriptionChapters, youtubeXmlToArticle, formatTimestamp, fetchArticleEpub, pickAudioStreamUrl } from "../src/core/article";
+import { formatTimestamp } from "../src/core/timestamp";
+import { parseDescriptionChapters, youtubeXmlToArticle, fetchArticleEpub, pickAudioStreamUrl } from "../src/core/article";
 import { ideaBooks, graphOf } from "../src/core/ideas";
+import { readFileSync } from "node:fs";
 import { encodeWavBytes } from "../src/core/wav";
 import { renderAnswer } from "../src/ai/render";
 import { extractVideoQuestions, transcribeYouTubeWithGemini, firstPrinciplesVideoPrompt } from "../src/ai/youtube";
@@ -199,11 +201,11 @@ describe("YouTube chaptered transcripts, Gemini native video understanding, and 
     expect(text).not.toMatch(/NordVPN|new book|example\.com/);
   });
 
-  it("applies smart 10s video resume rewind and bakes natural audiobook breath silence into WAV buffers", () => {
+  it("applies universal 10s video resume rewind and bakes natural audiobook breath silence into WAV buffers", () => {
     const now = 1_700_000_000_000;
     expect(computeVideoResume({ sec: 240, updatedAt: now - 60_000 }, now)).toEqual({ sec: 230, rewound: true });
-    expect(computeVideoResume({ sec: 240, updatedAt: now - 5_000 }, now)).toEqual({ sec: 240, rewound: false });
-    expect(computeVideoResume({ sec: 8, updatedAt: now - 60_000 }, now)).toEqual({ sec: 8, rewound: false });
+    expect(computeVideoResume({ sec: 240, updatedAt: now - 5_000 }, now)).toEqual({ sec: 230, rewound: true });
+    expect(computeVideoResume({ sec: 8, updatedAt: now - 60_000 }, now)).toEqual({ sec: 0, rewound: true });
 
     const pcm = new Float32Array(2400); // 100 ms at 24 kHz
     const dry = encodeWavBytes(pcm, 24000, 0);
@@ -294,4 +296,16 @@ describe("scaled 3-way thinker vs. author vs. ideas-only engine (1,000+ mixed so
     const hasHandleEdge = g.edges.some(([a, b]) => (a === 2 && b === 3) || (a === 3 && b === 2));
     expect(hasHandleEdge).toBe(false);
   });
+});
+
+describe("a title is a person only with evidence", () => {
+  // "Salary Negotiation" and "Founder Mode" were offered as people to learn from: 14 of the 94 essays Discover lists
+  it("no essay Discover offers is taken for a person", () => {
+    const src = readFileSync("src/core/essays.ts", "utf8"), list = src.slice(src.indexOf("export const ESSAY_PICKS"), src.indexOf("// What the list knows"));
+    const essays = [...list.matchAll(/\["https?:[^"]+", "([^"]+)", "([^"]+)"/g)];
+    expect(essays.length).toBeGreaterThan(80);
+    expect(essays.flatMap(m => inferSubjects(m[1], m[2]))).toEqual([]);
+  });
+  it.each(["Compound Interest, Slowly: the Most Patient Force in Your Life", "Bad Blood: Secrets and Lies, a story", "Natural Selection: Life explained", "Silent Spring: the story", "Linear Algebra: The mind of math", "Pale Blue Dot: A story of space"])("%s names nobody", title => expect(inferSubjects(title, "Some Channel")).toEqual([]));
+  it.each([["Florence Nightingale: A Biography", "Florence Nightingale"], ["Founders #312: Sam Walton", "Sam Walton"], ["Alexander Fleming: The story of penicillin", "Alexander Fleming"], ["Reed Hastings: building Netflix, a founder story", "Reed Hastings"], ["Barbara McClintock: A Life", "Barbara McClintock"], ["J. Robert Oppenheimer: A Life", "J. Robert Oppenheimer"]])("%s is about %s", (title, who) => expect(inferSubjects(title, "Somebody Else")).toContain(who));
 });

@@ -14,7 +14,7 @@ const failures = [];
 const fail = m => { console.error("FAIL " + m); failures.push(m); process.exitCode = 1; };
 process.on("exit", () => { if (failures.length) console.error(`failures (${failures.length}): ${failures.join(" || ")}`); });
 
-const relay = await startRelay(47835);
+const relay = await startRelay(0);
 const browser = await chromium.launch({ args: ["--disable-features=WebRtcHideLocalIpsWithMdns,LocalNetworkAccessChecks"] });
 const t0 = Date.now();
 const log = (...a) => console.log(`[${((Date.now() - t0) / 1000).toFixed(1)}s]`, ...a);

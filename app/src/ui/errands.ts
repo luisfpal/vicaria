@@ -15,16 +15,16 @@ export async function sendErrand(url: string): Promise<boolean> {
   const { pairing } = await import("../sync/pairing");
   if (!pairing()) return false;
   const { readDoc, saveDoc } = await import("../core/docs");
-  const { sourceKey } = await import("../core/article");
+  const { sourceKey } = await import("../core/source-key");
   const prev = (readDoc("errands") ?? {}) as Errands;
-  await saveDoc("errands", { ...prev, [sourceKey(url).slice(0, 200)]: { url, at: Date.now() } }, prev);
+  await saveDoc("errands", { ...prev, [(sourceKey(url) || url).slice(0, 200)]: { url, at: Date.now() } }, prev);
   toast(t("errands.sent"), { ms: 8000 });
   return true;
 }
 
 // The apps' half: run every errand waiting in the log, one at a time, then follow new ones as they sync in
 let running = false;
-export async function runErrands(save: (url: string) => Promise<boolean>): Promise<void> {
+export async function runErrands(save: (url: string) => Promise<unknown>): Promise<void> {
   if (running) return;
   running = true;
   try {
@@ -34,8 +34,8 @@ export async function runErrands(save: (url: string) => Promise<boolean>): Promi
       const next = Object.entries(all).find(([, e]) => e && typeof e.url === "string" && /^https:\/\//i.test(e.url));
       if (!next) break;
       const [id, e] = next;
-      // saved or not, the errand is cleared: a link that fails here would fail on every try, and the reader sees why
-      await save(e.url).catch(() => false);
+      // written down here (inbox.ts), which sees to it from now on: the errand is cleared. Not written: it stays
+      if (!await save(e.url).then(() => true, () => false)) break;
       const now = (readDoc("errands") ?? {}) as Errands;
       const { [id]: _done, ...rest } = now;
       await saveDoc("errands", rest, now);
@@ -43,7 +43,7 @@ export async function runErrands(save: (url: string) => Promise<boolean>): Promi
   } finally { running = false; }
 }
 
-export function followErrands(save: (url: string) => Promise<boolean>): void {
+export function followErrands(save: (url: string) => Promise<unknown>): void {
   void import("../core/docs").then(({ onDoc }) => {
     void runErrands(save);
     onDoc(k => { if (k === "errands") void runErrands(save); });

@@ -4,7 +4,7 @@
 // offline. At the end of a section reading carries on into the next; leaving the book it reads on, and the bar brings it back. Lock screen controls are set. Desktop and phone.
 // The Studio voice's files are served from VIC_STUDIO (default: where the Mac app keeps them) through a local route.
 // Usage: node e2e/listen.e2e.mjs [baseUrl] [shotsDir]
-import { chromium } from "playwright";
+import { chromium, option } from "./engine.mjs";
 import { mkdirSync, readFileSync, existsSync } from "node:fs";
 const BASE = process.argv[2] || "http://127.0.0.1:47812/vicaria/next";
 const SHOTS = process.argv[3] || ""; if (SHOTS) mkdirSync(SHOTS, { recursive: true });
@@ -16,10 +16,12 @@ if (!existsSync(`${MODELS}/vector_estimator.onnx`)) { console.error(`no model fi
 
 // model files, with Range requests; the first response for the voice is cut at 30%, as a dropped connection would.
 // The largest file takes 4 s, so the download is long enough to be seen and interrupted (locally it took 1 s).
-const ranges = []; let cut = true, slow = true;
+const ranges = []; let cut = true, slow = true, run = 0;
 async function serveModel(route) {
   const name = decodeURIComponent(route.request().url().split("/").pop()), file = `${MODELS}/${name}`;
+  const mine = run;
   if (slow && name === "vector_estimator.onnx") await new Promise(r => setTimeout(r, 4000));
+  if (mine !== run) return route.abort().catch(() => {}); // asked by the window before this one: it must not use up this one's cut
   if (!existsSync(file)) return route.fulfill({ status: 404, headers: { "access-control-allow-origin": "*" }, body: "" });
   const all = readFileSync(file), m = /bytes=(\d+)-/.exec(route.request().headers().range || ""), from = m ? +m[1] : 0;
   ranges.push(`${name}:${from}`);
@@ -35,7 +37,7 @@ const fakeSpeech = () => {
   let cur = null, timer = 0;
   const s = {
     getVoices: () => voices, speaking: false, pending: false, paused: false,
-    speak(u) { cur = u; window.__said.push({ text: u.text, voice: u.voice?.name, rate: u.rate }); setTimeout(() => u.onstart?.({}), 10); timer = setTimeout(() => { cur = null; u.onend?.({}); }, 120); },
+    speak(u) { if (!u.text) return; /* the empty sentence that lets Safari speak (core/wake.ts) */ cur = u; window.__said.push({ text: u.text, voice: u.voice?.name, rate: u.rate }); setTimeout(() => u.onstart?.({}), 10); timer = setTimeout(() => { cur = null; u.onend?.({}); }, 120); },
     cancel() { clearTimeout(timer); const u = cur; cur = null; u?.onerror?.({ error: "interrupted" }); }, pause() {}, resume() {},
     addEventListener() {}, removeEventListener() {},
   };
@@ -49,7 +51,7 @@ const b = await chromium.launch({ args: ["--autoplay-policy=no-user-gesture-requ
 for (const [label, viewport] of [["desktop", { width: 1280, height: 860 }], ["phone", { width: 390, height: 844 }]]) {
   const ctx = await b.newContext({ viewport, deviceScaleFactor: label === "phone" ? 3 : 1, hasTouch: label === "phone" });
   await ctx.addInitScript(fakeSpeech);
-  await ctx.route(/huggingface\.co/, serveModel); cut = true; ranges.length = 0;
+  await ctx.route(/huggingface\.co/, serveModel); cut = true; ranges.length = 0; run++;
   const p = await ctx.newPage();
   const errors = []; p.on("pageerror", e => errors.push(String(e)));
   const fetched = []; p.on("request", r => fetched.push(r.url()));
@@ -57,11 +59,16 @@ for (const [label, viewport] of [["desktop", { width: 1280, height: 860 }], ["ph
   await p.goto(`${BASE}/book/${id}?s=3&b=0`); await p.locator(".prose [data-b]").first().waitFor();
   if (fetched.some(u => /voice\.worker|ort-wasm|huggingface/.test(u))) fail(`${label}: voice code or models fetched before Listen`);
 
+  // Listen with a word still selected, as a long press leaves it: its tools go, or on a phone they hide the player and its pause
+  const pick = () => p.evaluate(() => { const b = [...document.querySelectorAll(".prose [data-b]")].find(x => { const r = x.getBoundingClientRect(); return r.top > 90 && r.top < innerHeight / 2 && x.textContent.length > 20; }), w = document.createTreeWalker(b, NodeFilter.SHOW_TEXT); let n = w.nextNode(); while (n.data.trim().length < 6) n = w.nextNode(); getSelection().setBaseAndExtent(n, 0, n, 5); document.dispatchEvent(new Event("selectionchange")); });
+  await pick(); await p.locator(".seltools").waitFor();
+
   // first listen: device voice at once, best voice for the book's language, sentence highlighted
   const t0 = Date.now();
   await p.getByRole("button", { name: "Listen", exact: true }).click();
-  await p.locator(".listenbar").waitFor({ timeout: 5000 }).catch(() => fail(`${label}: no reading-aloud bar`));
+  await p.locator(".player.full").waitFor({ timeout: 5000 }).catch(() => fail(`${label}: no player`));
   await p.waitForFunction(() => window.__said.length > 0, null, { timeout: 5000 }).catch(() => fail(`${label}: nothing was read`));
+  if (await p.locator(".seltools").count() || await p.locator(".player").evaluate(e => getComputedStyle(e).visibility) !== "visible") fail(`${label}: the tools of a selection hide the player that Listen opened`);
   const firstMs = Date.now() - t0;
   const said = await p.evaluate(() => window.__said.slice(0, 3));
   const topText = await p.evaluate(() => { for (const x of document.querySelectorAll(".prose [data-b]")) if (x.getBoundingClientRect().bottom > 80 && x.textContent.trim()) return x.textContent.replace(/\s+/g, " ").trim().slice(0, 30); });
@@ -70,17 +77,29 @@ for (const [label, viewport] of [["desktop", { width: 1280, height: 860 }], ["ph
   if (said[0]?.voice !== "Samantha (Enhanced)") fail(`${label}: not the best device voice (${said[0]?.voice})`);
   const [hl, saidNow] = await p.evaluate(() => [CSS.highlights?.has("vic-speaking") && [...CSS.highlights.get("vic-speaking")][0].toString().replace(/\s+/g, " "), window.__said]);
   if (!hl || !saidNow.slice(-2).some(s => s.text.trim().startsWith(hl.trim().slice(0, 15)))) fail(`${label}: the sentence read is not highlighted (${String(hl).slice(0, 40)})`);
-  const status = () => p.evaluate(() => { const b = document.querySelector(".listenbar"); return `${b?.dataset.voice ?? "no bar"}: ${b?.querySelector(".lstatus")?.textContent ?? "(no message)"}`; });
+  const status = () => p.evaluate(() => { const b = document.querySelector(".player"); return `${b?.dataset.voice ?? "no bar"}: ${b?.querySelector(".pl-note")?.textContent ?? "(no message)"}`; });
   if (SHOTS) await p.screenshot({ path: `${SHOTS}/listen_${label}_device.png` });
 
   // controls: pause stops the voice, play goes on from the same sentence, speed changes the rate
   await p.getByRole("button", { name: "Pause", exact: true }).click(); const n0 = await p.evaluate(() => window.__said.length);
   await p.waitForTimeout(500); if (await p.evaluate(() => window.__said.length) !== n0) fail(`${label}: pause did not stop reading`);
-  // any speed: the chip opens a picker (a preset here, then two nudges), not a fixed cycle
+  // a word looked up while a voice is on: the card and the player stand apart, neither peeks out from under the other
+  await pick();
+  await p.locator(".seltools button", { hasText: "Look up" }).click(); const card = p.locator(".lookup-sheet"); await card.waitFor({ timeout: 5000 }); await p.waitForTimeout(200);
+  const lap = await p.evaluate(() => { const a = document.querySelector(".lookup-sheet").getBoundingClientRect(), b = document.querySelector(".player").getBoundingClientRect(); return Math.round(Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top)); });
+  if (SHOTS) await p.screenshot({ path: `${SHOTS}/listen_${label}_lookup.png` });
+  if (lap > 0) fail(`${label}: the look-up covers ${lap} px of the player`); await card.getByRole("button", { name: "Close" }).click(); await p.waitForTimeout(300);
+  // on a phone the tools of a selection and a highlight's card stand where the player is: it steps aside, and comes back
+  const seen = what => p.evaluate(w => { const a = document.querySelector(w).getBoundingClientRect(), e = document.querySelector(".player"), b = e.getBoundingClientRect(); return getComputedStyle(e).visibility === "visible" ? Math.round(Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top)) : 0; }, what);
+  await pick(); await p.locator(".seltools").waitFor(); if (label === "phone" && await seen(".seltools") > 0) fail(`${label}: the tools of a selection lie over the player`);
+  await p.locator(".seltools button", { hasText: "Note" }).click(); await p.locator(".popover.sheet").waitFor(); await p.evaluate(() => document.activeElement.blur()); await p.waitForTimeout(150);
+  if (label === "phone" && await seen(".popover.sheet") > 0) fail(`${label}: a card lies over the player`);
+  // Cancel with the field still focused, as on an iPhone, where a tapped button takes no focus: the field is gone, so is the typing
+  await p.evaluate(() => { document.querySelector(".popover.sheet textarea").focus(); [...document.querySelectorAll(".popover.sheet button")].find(b => b.textContent === "Cancel").click(); }); await p.waitForTimeout(800);
+  if (await p.evaluate(() => getComputedStyle(document.querySelector(".player")).visibility) !== "visible") fail(`${label}: the player did not come back`);
+  // any speed: the line turns into a ruler, and back and forward into minus and plus
   await p.getByRole("button", { name: /^Speed / }).click();
-  await p.locator(".speed-pop").getByRole("button", { name: "1.25×" }).click();
-  await p.locator(".speed-pop").getByRole("button", { name: "+0.05" }).click();
-  await p.locator(".speed-pop").getByRole("button", { name: "+0.05" }).click();
+  for (let k = 0; k < 7; k++) await p.getByRole("button", { name: "Faster", exact: true }).click();
   await p.keyboard.press("Escape");
   await p.getByRole("button", { name: "Play", exact: true }).click();
   await p.waitForTimeout(400);
@@ -94,44 +113,47 @@ for (const [label, viewport] of [["desktop", { width: 1280, height: 860 }], ["ph
   await p.waitForSelector(".library");
   const nAway = await p.evaluate(() => window.__said.length);
   await p.waitForFunction(n => window.__said.length > n + 2, nAway, { timeout: 5000 }).catch(() => fail(`${label}: reading aloud stopped when the reader left the book`));
-  const nb = p.locator(".now-bar");
-  await nb.waitFor({ timeout: 3000 }).catch(() => fail(`${label}: no now-playing bar in the library while reading aloud`));
-  if (!/Meditations/i.test(await nb.locator(".now-title").textContent().catch(() => ""))) fail(`${label}: the bar does not name the book`);
+  const nb = p.locator(".player.mini");
+  await nb.waitFor({ timeout: 3000 }).catch(() => fail(`${label}: no player in the library while reading aloud`));
+  if (!/Meditations/i.test(await nb.locator(".pl-title").textContent().catch(() => ""))) fail(`${label}: the player does not name the book`);
   if (SHOTS) await p.screenshot({ path: `${SHOTS}/listen_${label}_away.png` });
-  await nb.locator(".now-title").click();
+  await nb.locator(".pl-what").click();
   await p.waitForURL(u => String(u).startsWith(bookUrl), { timeout: 5000 }).catch(() => fail(`${label}: the bar did not bring the reader back`));
-  await p.locator(".listenbar").waitFor({ timeout: 5000 }).catch(() => fail(`${label}: back in the book, the reading-aloud bar is gone`));
+  await p.locator(".player.full").waitFor({ timeout: 5000 }).catch(() => fail(`${label}: back in the book, the player is gone`));
   // the page takes the voice over: the sentence being heard is highlighted on it, and reading goes on
   await p.waitForFunction(() => { const h = [...(CSS.highlights?.get("vic-speaking") || [])][0]?.toString().replace(/\s+/g, " ").trim().slice(0, 15); return h && window.__said.slice(-2).some(s => s.text.replace(/\s+/g, " ").trim().startsWith(h)); }, null, { timeout: 3000 })
     .catch(() => fail(`${label}: back in the book, the sentence read is not the one highlighted`));
   const nBack = await p.evaluate(() => window.__said.length);
   await p.waitForFunction(n => window.__said.length > n, nBack, { timeout: 3000 }).catch(() => fail(`${label}: back in the book, reading aloud did not go on`));
-  const ms = await p.evaluate(() => navigator.mediaSession.metadata && { title: navigator.mediaSession.metadata.title, album: navigator.mediaSession.metadata.album });
-  if (!ms || !/Meditations/i.test(ms.album)) fail(`${label}: lock screen controls not set (${JSON.stringify(ms)})`);
+  const ms = await p.evaluate(() => navigator.mediaSession.metadata && { title: navigator.mediaSession.metadata.title, under: navigator.mediaSession.metadata.artist });
+  if (!ms || !/Meditations/i.test(ms.title) || !ms.under) fail(`${label}: lock screen controls not set (${JSON.stringify(ms)})`);
 
   // the clearer voice downloads by itself after the first listen. The connection drops at 30%: the download goes on
   // from there (a range request), not from zero. A reload while it downloads resumes it too.
-  await p.waitForFunction(() => /downloading/.test(document.querySelector(".listenbar .lstatus")?.textContent || ""), null, { timeout: 20000 }).catch(async () => fail(`${label}: the voice download did not start (${await status()})`));
+  await p.waitForFunction(() => /downloading/.test(document.querySelector(".pl-note")?.textContent || ""), null, { timeout: 20000 }).catch(async () => fail(`${label}: the voice download did not start (${await status()})`));
   if (SHOTS) await p.screenshot({ path: `${SHOTS}/listen_${label}_downloading.png` });
   const pct = Number((/(\d+)%/.exec(await status()) || [])[1] ?? 100);
   const before = ranges.length;
   await p.reload(); await p.locator(".prose [data-b]").first().waitFor();
   await p.getByRole("button", { name: "Listen", exact: true }).click();
+  for (let k = 0; k < 100 && ranges.length === before; k++) await p.waitForTimeout(100); // it goes on a moment after the press
   // wait for the download to finish (the bar says which voice reads)
   const tDl = Date.now();
-  await p.waitForFunction(() => { const s = document.querySelector(".listenbar .lstatus")?.textContent || ""; return !/downloading|waits|Clearer/.test(s); }, null, { timeout: 120000 }).catch(async () => fail(`${label}: the voice did not finish downloading (${await status()})`));
-  const onnx = ranges.filter(r => r.startsWith("duration_predictor.onnx:"));
-  if (!onnx.slice(1).length || onnx.slice(1).some(r => r.endsWith(":0"))) fail(`${label}: the voice was downloaded again from the start (${onnx.join(",")})`);
-  const afterReload = ranges.slice(before).filter(r => r.startsWith("duration_predictor.onnx:"));
+  await p.waitForFunction(() => { const s = document.querySelector(".pl-note")?.textContent || ""; return !/downloading|waits|Clearer/.test(s); }, null, { timeout: 120000 }).catch(async () => fail(`${label}: the voice did not finish downloading (${await status()})`));
+  if (/\.onnx:0$/.test(ranges[before - 1])) ranges.splice(before - 1, 1); // just begun when the page was reloaded: under 4 MB of it, nothing is kept yet
+  const onnx = ranges.filter(r => r.includes(".onnx:")), whole = onnx.filter(r => r.endsWith(":0"));
+  if (whole.length === onnx.length || new Set(whole).size < whole.length) fail(`${label}: the voice was downloaded again from the start (${ranges.join(" ")}; reloaded after ${before} at ${pct}%)`);
+  const afterReload = ranges.slice(before).filter(r => r.includes(".onnx:"));
   console.log(`${label}: voice file requests ${onnx.map(r => r.split(":")[1]).join(", ")} (bytes from); reloaded at ${pct}%, ${afterReload.length ? `resumed at ${afterReload[0].split(":")[1]}` : "voice file already complete"}`);
   ranges.length = 0;
   // the neural voice takes over at a following sentence
-  await p.waitForFunction(() => document.querySelector(".listenbar")?.dataset.voice === "vicaria" && !document.querySelector(".listenbar .lstatus"), null, { timeout: 30000 }).catch(async () => fail(`${label}: the neural voice did not take over (${await status()})`));
+  await p.waitForFunction(() => document.querySelector(".player")?.dataset.voice === "vicaria" && !document.querySelector(".pl-note"), null, { timeout: 30000 }).catch(async () => fail(`${label}: the neural voice did not take over (${await status()})`));
   const hl1 = await p.evaluate(() => [...(CSS.highlights.get("vic-speaking") || [])][0]?.toString());
-  await p.waitForFunction(h => { const x = [...(CSS.highlights.get("vic-speaking") || [])][0]?.toString(); return x && x !== h; }, hl1, { timeout: 25000 }).catch(() => fail(`${label}: the neural voice does not move through the text`));
+  // a sentence of 180 characters took 26 to 29 s in WebKit on a Ryzen 5700U with other work running: its sound, and making the next one
+  await p.waitForFunction(h => { const x = [...(CSS.highlights.get("vic-speaking") || [])][0]?.toString(); return x && x !== h; }, hl1, { timeout: 60000 }).catch(() => fail(`${label}: the neural voice does not move through the text`));
   // "Save that" highlights the sentence just heard: a colour mark whose text is a sentence the voice read
   const heard = await p.evaluate(() => [...(CSS.highlights.get("vic-speaking") || [])][0]?.toString() || "");
-  await p.getByRole("button", { name: "Highlight the sentence you just heard" }).click();
+  await option(p, "Highlight the sentence you just heard");
   await p.locator(".toast", { hasText: "Saved the sentence you just heard" }).waitFor({ timeout: 4000 }).catch(() => fail(`${label}: Save that gave no confirmation`));
   const saved = await p.evaluate(() => new Promise(ok => { const r = indexedDB.open("vicaria"); r.onsuccess = () => { const q = r.result.transaction("ops").objectStore("ops").getAll(); q.onsuccess = () => { ok(q.result.filter(o => o.v?.set?.color && o.v?.set?.at?.exact).map(o => o.v.set.at.exact)); r.result.close(); }; }; }));
   if (!saved.length) fail(`${label}: Save that wrote no highlight`);
@@ -140,16 +162,16 @@ for (const [label, viewport] of [["desktop", { width: 1280, height: 860 }], ["ph
   if (SHOTS) await p.screenshot({ path: `${SHOTS}/listen_${label}_neural.png` });
 
   // offline: reload with no network, the neural voice still reads
-  await p.getByRole("button", { name: "Stop reading aloud" }).click();
-  await ctx.setOffline(true);
+  await option(p, "Stop reading aloud");
+  if (!process.env.VIC_NOSW) await ctx.setOffline(true); // with the service worker off (WebKit here) nothing could serve the page
   await p.reload(); await p.locator(".prose [data-b]").first().waitFor({ timeout: 15000 });
-  // a cold voice takes a moment to write its first sentence: the bar says so, then names the voice once it speaks
-  // (it used to show a pause button and about 3 s of nothing)
-  await p.evaluate(() => { window.__statuses = []; new MutationObserver(() => { const b = document.querySelector(".listenbar"); const s = b?.querySelector(".lstatus")?.textContent || (b?.dataset.voice === "vicaria" ? "Vicaria voice" : ""); if (s && s !== window.__statuses.at(-1)) window.__statuses.push(s); }).observe(document.body, { subtree: true, childList: true, characterData: true }); });
+  // a cold voice takes a moment to write its first sentence: the play button turns until the voice is heard (it used to
+  // show a pause button and about 3 s of nothing)
+  await p.evaluate(() => { window.__states = []; new MutationObserver(() => { const b = document.querySelector(".player"); if (!b) return; const s = b.querySelector(".pl-play")?.getAttribute("aria-busy") === "true" ? "waiting" : `${b.dataset.voice}${b.classList.contains("playing") ? "" : ", paused"}`; if (s !== window.__states.at(-1)) window.__states.push(s); }).observe(document.body, { subtree: true, childList: true, attributes: true, characterData: true }); });
   await p.getByRole("button", { name: "Listen", exact: true }).click();
-  await p.waitForFunction(() => { const s = window.__statuses, k = s.indexOf("Preparing the voice…"); return k >= 0 && s.slice(k + 1).includes("Vicaria voice"); }, null, { timeout: 30000 })
-    .catch(async () => fail(`${label}: offline, the cold voice did not say it was preparing and then read (${(await p.evaluate(() => window.__statuses)).join(" > ")}; now ${await status()})`));
-  await p.getByRole("button", { name: "Stop reading aloud" }).click();
+  await p.waitForFunction(() => { const s = window.__states, k = s.indexOf("waiting"); return k >= 0 && s.slice(k + 1).includes("vicaria"); }, null, { timeout: 30000 })
+    .catch(async () => fail(`${label}: offline, the cold voice did not show that it was coming and then read (${(await p.evaluate(() => window.__states)).join(" > ")}; now ${await status()})`));
+  await option(p, "Stop reading aloud");
   await ctx.setOffline(false);
 
   // end of a section: starting at its last block, reading carries on into the next section (device voice)
@@ -161,7 +183,7 @@ for (const [label, viewport] of [["desktop", { width: 1280, height: 860 }], ["ph
   await p.waitForFunction(() => window.__said.length > 2, null, { timeout: 5000 }).catch(() => {});
   const lastSaid = await p.evaluate(() => window.__said.at(-1)?.text.trim().slice(0, 25)); const secText = await p.evaluate(() => document.querySelector(".prose").textContent.replace(/\s+/g, " "));
   if (!lastSaid || !secText.includes(lastSaid.replace(/\s+/g, " "))) fail(`${label}: after the section ended, the next section is not what is read ("${lastSaid}")`);
-  await p.getByRole("button", { name: "Stop reading aloud" }).click();
+  await option(p, "Stop reading aloud");
   void last;
 
   // the same, away from the book: the chapter ends while the reader is in the library, the next one is read on, the
@@ -175,11 +197,14 @@ for (const [label, viewport] of [["desktop", { width: 1280, height: 860 }], ["ph
   await p.waitForFunction(t => window.__said.slice(-3).some(s => s.text.trim().length > 20 && t.includes(s.text.replace(/\s+/g, " ").trim().slice(0, 25))), sec4, { timeout: 30000 })
     .catch(async () => fail(`${label}: away from the book, the next chapter was not read on ("${await p.evaluate(() => window.__said.at(-1)?.text.slice(0, 40))}")`));
   const posAway = await p.evaluate(i => JSON.parse(localStorage.getItem("vic:pos:" + i) || "null"), id);
+  // up to 1.3.1 the place went on and the bar did not: an essay heard to its end said 21%
+  const [barAway, should] = await p.evaluate(async i => { const h = await new Promise(ok => { const r = indexedDB.open("vicaria"); r.onsuccess = () => { const g = r.result.transaction("heads").objectStore("heads").get(i); g.onsuccess = () => ok(g.result); }; }), at = JSON.parse(localStorage.getItem("vic:pos:" + i)), n = h.sectionInfo.map(s => s.blocks); return [JSON.parse(localStorage.getItem("vic:progress"))[i], (n.slice(0, at.section).reduce((a, b) => a + b, 0) + at.block) / n.reduce((a, b) => a + b, 0)]; }, id);
+  if (!(Math.abs(barAway - should) < 0.01)) fail(`${label}: away, the bar stayed behind the voice (${barAway}, not ${should})`);
   if (posAway?.section !== 4) fail(`${label}: away, the place did not follow the voice into the next chapter (${JSON.stringify(posAway)})`);
-  await p.locator(".now-bar .now-title").click();
+  await p.locator(".player.mini .pl-what").click();
   await p.waitForURL(/[?&]s=4/, { timeout: 5000 }).catch(() => fail(`${label}: the bar did not open the book at the chapter being read`));
-  await p.locator(".listenbar").waitFor({ timeout: 5000 }).catch(() => fail(`${label}: back in the book after a chapter change, the reading-aloud bar is gone`));
-  await p.getByRole("button", { name: "Stop reading aloud" }).click().catch(() => {});
+  await p.locator(".player.full").waitFor({ timeout: 5000 }).catch(() => fail(`${label}: back in the book after a chapter change, the player is gone`));
+  await option(p, "Stop reading aloud").catch(() => {});
   if (errors.length) fail(`${label}: page errors: ${errors.join(" | ").slice(0, 300)}`);
   await ctx.close();
 }
@@ -192,7 +217,7 @@ for (const [label, viewport] of [["desktop", { width: 1280, height: 860 }], ["ph
     const voices = [{ name: "Samantha (Enhanced)", lang: "en-US", localService: true, default: true }];
     let cur = null, timer = 0;
     const s = { getVoices: () => voices, speaking: false, pending: false, paused: false,
-      speak(u) { cur = u; setTimeout(() => u.onstart?.({}), 10); timer = setTimeout(() => { cur = null; u.onend?.({}); }, 65 * u.text.length); },
+      speak(u) { if (!u.text) return; /* the empty sentence that lets Safari speak (core/wake.ts) */ cur = u; setTimeout(() => u.onstart?.({}), 10); timer = setTimeout(() => { cur = null; u.onend?.({}); }, 65 * u.text.length); },
       cancel() { clearTimeout(timer); const u = cur; cur = null; u?.onerror?.({ error: "interrupted" }); }, pause() {}, resume() {}, addEventListener() {}, removeEventListener() {} };
     Object.defineProperty(window, "speechSynthesis", { value: s, configurable: true });
     window.SpeechSynthesisUtterance = class { constructor(t) { this.text = t; this.rate = 1; } };
@@ -201,9 +226,9 @@ for (const [label, viewport] of [["desktop", { width: 1280, height: 860 }], ["ph
   const p = await ctx.newPage(); const errors = []; p.on("pageerror", e => errors.push(String(e)));
   const id = await importClassic(p);
   await p.goto(`${BASE}/book/${id}?s=3&b=0`); await p.locator(".prose [data-b]").first().waitFor();
-  await p.evaluate(() => { window.__statuses = []; new MutationObserver(() => { const b = document.querySelector(".listenbar"); const s = `${b?.dataset.voice}: ${b?.querySelector(".lstatus")?.textContent ?? ""}`; if (s !== window.__statuses.at(-1)) window.__statuses.push(s); }).observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true }); });
+  await p.evaluate(() => { window.__statuses = []; new MutationObserver(() => { const b = document.querySelector(".player"); const s = `${b?.dataset.voice}: ${b?.querySelector(".pl-note")?.textContent ?? ""}`; if (s !== window.__statuses.at(-1)) window.__statuses.push(s); }).observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true }); });
   await p.getByRole("button", { name: "Listen", exact: true }).click();
-  await p.waitForFunction(() => document.querySelector(".listenbar")?.dataset.voice === "vicaria", null, { timeout: 60000 }).catch(() => fail("takeover: the Studio voice never took over"));
+  await p.waitForFunction(() => document.querySelector(".player")?.dataset.voice === "vicaria", null, { timeout: 60000 }).catch(() => fail("takeover: the Studio voice never took over"));
   await p.waitForTimeout(15000);
   const st = await p.evaluate(() => window.__statuses);
   const from = st.findIndex(x => x.startsWith("vicaria"));
@@ -223,8 +248,8 @@ for (const [label, viewport] of [["desktop", { width: 1280, height: 860 }], ["ph
   await p.goto(`${BASE}/book/${id}?s=3&b=0`); await p.locator(".prose [data-b]").first().waitFor();
   if (await p.evaluate(() => "speechSynthesis" in window)) fail("no-engine: the stand-in still has speechSynthesis");
   await p.getByRole("button", { name: "Listen", exact: true }).click();
-  const st = () => p.evaluate(() => { const b = document.querySelector(".listenbar"); return `${b?.dataset.voice ?? "no bar"}: ${b?.querySelector(".lstatus")?.textContent ?? "(no message)"}`; });
-  await p.waitForFunction(() => document.querySelector(".listenbar")?.dataset.voice === "vicaria" && !document.querySelector(".listenbar .lstatus") && document.querySelector(".listenbar .play")?.getAttribute("aria-label") === "Pause", null, { timeout: 120000 }).catch(async () => fail(`no-engine: reading did not start by itself with the clearer voice (${await st()})`));
+  const st = () => p.evaluate(() => { const b = document.querySelector(".player"); return `${b?.dataset.voice ?? "no bar"}: ${b?.querySelector(".pl-note")?.textContent ?? "(no message)"}`; });
+  await p.waitForFunction(() => document.querySelector(".player")?.dataset.voice === "vicaria" && !document.querySelector(".pl-note") && document.querySelector(".pl-play")?.getAttribute("aria-label") === "Pause", null, { timeout: 120000 }).catch(async () => fail(`no-engine: reading did not start by itself with the clearer voice (${await st()})`));
   const h0 = await p.evaluate(() => [...(CSS.highlights.get("vic-speaking") || [])][0]?.toString());
   await p.waitForFunction(h => { const x = [...(CSS.highlights.get("vic-speaking") || [])][0]?.toString(); return x && x !== h; }, h0, { timeout: 25000 }).catch(() => fail("no-engine: the clearer voice does not move through the text"));
   if (errors.length) fail(`no-engine: page errors: ${errors.join(" | ").slice(0, 300)}`);

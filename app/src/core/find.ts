@@ -10,3 +10,16 @@ export function wordHits(text: string, needle: string): number[] {
   }
   return out;
 }
+
+// Without case, accents and the printer's quotes, which nobody types. The letters are put together again: taken apart, Japanese and Korean text is longer than it
+// was, and every place in it lies too far on
+export const fold = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").normalize("NFC").replace(/[\u2018\u2019]/g, "'").replace(/[\u201c\u201d]/g, '"').replace(/[\u00a0\u2000-\u200a\u202f]/g, " ").toLowerCase();
+// Where the needle stands in the text as it is written, which may hold an accent as a sign of its own
+export function placesOf(text: string, needle: string): { at: number; end: number }[] {
+  const whole = fold(text), n = fold(needle); if (!n) return [];
+  if (whole.length === text.length) return wordHits(whole, n).map(at => ({ at, end: at + n.length }));
+  let folded = ""; const from: number[] = [];
+  for (const m of text.matchAll(/[^\p{M}]\p{M}*|\p{M}+/gu)) { const f = fold(m[0]); for (let k = 0; k < f.length; k++) from.push(m.index); folded += f; }
+  from.push(text.length);
+  return wordHits(folded, n).map(at => ({ at: from[at], end: from[at + n.length] }));
+}

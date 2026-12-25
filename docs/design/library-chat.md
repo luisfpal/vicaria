@@ -1,30 +1,38 @@
-# Library-Wide Persistent AI Chat Architecture
+# Asking the whole library
 
-This document outlines the architecture for a persistent AI chat over a reader's entire Vicaria library (100 to 1,000+ books and articles).
+The library holds books, articles, PDFs, posts, videos and podcasts. One chat answers from all of them, and any two can
+be compared. This note says how it finds its evidence, and why.
 
-## Core Principle
+## The rule
 
-Library chat gathers a small, traceable set of local passages and sends only those passages and the thread context to the reader's chosen LLM provider. Books and threads stay on-device. Library evidence is the default and primary authority; external web research is an explicit, opt-in action displayed under a separate heading.
+An answer rests on passages the reader saved, and each claim points at the passage it came from. When nothing saved
+covers the question, the answer says so first. What the model knows from elsewhere is labelled as beyond the library.
 
-## Two-Stage Retrieval Architecture
+## How a question is answered
 
-1. **Coarse library router (worker-managed):** A compact lexical index covering normalized title, author, chapter headings, tags, reading state, and short summaries. Boosts exact title, author, tag, and chapter matches without loading full book passages into UI memory.
-2. **Passage retrieval (authority layer):** Runs BM25/MiniSearch over passages from the top candidate books and sections, with a full lexical fallback when routing returns too few strong matches. When optional on-device embeddings are installed, fuses lexical and vector rankings via reciprocal-rank fusion (degrading gracefully to lexical search on constrained Android devices).
-3. **Bounded metadata boosts:** Highlights, notes, and recently read books receive modest boosts that cannot override strong textual relevance on their own.
+1. **Plan** (`src/ai/library-ask.ts`). A short call to the reader's AI turns the question into search words, in the
+   languages the library holds, and says which kind of question it is: find something, compare sources, or look over
+   everything. If that call fails, the question's own words are used. Spoken conversations skip it to answer sooner.
+2. **Search** (`src/ai/library-search.ts`, in a worker). Every passage of every item is scored by its words (BM25), with
+   the title, author, tags and chapter as a smaller vote. Two more lists join it by reciprocal rank: closeness of
+   meaning, for items that have on-device vectors, and the reader's own highlights. A cap per item keeps one long book
+   from crowding out the rest; it is tighter for questions that compare.
+3. **Answer** (`src/ai/ties.ts`). The model gets numbered passages and must quote them exactly. A comparison sorts each
+   point into a real contradiction, different cases, or a different emphasis, because two sources that talk about
+   different things are not disagreeing.
+4. **Citations.** A number opens the paragraph it quotes. When an answer is copied or saved, numbers become titles.
 
-## Citations and Grounding
+## What leaves the device
 
-- Visible citation format: `[Book Title · Chapter]` (or `[Book Title]` when no chapter title exists), mapped internally to passage IDs so tapping any citation opens the exact passage.
-- Every citation is validated against the passages actually sent to the model; ungrounded citations are dropped or flagged.
-- Optional web research requires an explicit toggle and renders under a separate heading with web links, never mixed into the library evidence list.
+The search runs on the device. The provider the reader chose gets the question, the last messages of that chat, the list
+of titles, authors and tags, and the passages, notes and saved thoughts that fit. The privacy page says the same.
 
-## Persistent Threads and Refinement
+## How it is measured
 
-- Threads are stored in IndexedDB with ID, title, timestamps, messages, citations, and retrieval settings (never API keys), included in backup/restore.
-- Regenerating an answer creates a new version linked to the same prompt rather than overwriting history.
-- Any cross-book synthesis can be saved as a Lesson or Mental Model link with durable passage references that remain valid even if the chat thread is later deleted.
+`eval/library-ask.mjs` asks questions with known sources of a dumped library and counts how often they are found.
+`tests/library-search.test.ts` holds the ranking rules; `e2e/library-chat.e2e.mjs` asks, reads and opens a citation.
 
-## Phased Delivery
+## Known limits
 
-- **Phase 1 (zero new dependencies):** Reuse existing lexical search, passage IDs, worker boundary, and Lesson storage. Benchmark retrieval latency on the 1,000-book corpus on Android (target: under 100 ms local retrieval).
-- **Phase 2 (optional semantic fusion):** Fuse on-device quantized embeddings when installed and add user-invoked cross-book mental model extraction with review before saving.
+- Search by meaning covers only the items that already have vectors, which today are the ones that have been opened.
+- Models are weak at spotting contradictions, so the passages are always one tap away for the reader to judge.

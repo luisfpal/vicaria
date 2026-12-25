@@ -23,6 +23,8 @@ tauri = { version = "2.12.7", features = [] }
 tauri-plugin-log = "2"
 tauri-plugin-process = "2"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream"] }
+encoding_rs = "0.8" # pages that are not UTF-8; it was already in the build
+flate2 = "1" # pages sent compressed without being asked; it was already in the build
 futures-util = "0.3"
 tokio = { version = "1", features = ["rt", "fs", "sync", "process", "io-util", "time", "net", "macros"] }
 unicode-normalization = "0.1"
@@ -38,6 +40,10 @@ tauri-plugin-updater = "2"
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios", all(target_os = "macos", target_arch = "x86_64"))))'.dependencies]
 ort = { version = "=2.0.0-rc.13", default-features = false, features = ["std", "download-binaries", "tls-rustls", "api-27"] }
+
+# one Vicaria at a time: a file opened from the file manager goes to the window that is already open
+[target.'cfg(any(windows, target_os = "linux"))'.dependencies]
+tauri-plugin-single-instance = "2"
 
 # iOS opens links and sign-in pages itself (src/ios.rs); all three already come with tao
 [target.'cfg(target_os = "ios")'.dependencies]

@@ -65,9 +65,9 @@ for (const [label, viewport] of [["desktop", { width: 1280, height: 860 }], ["ph
     if (blank < n * 3) fail(`${tag}: the graph is blank (${blank} drawn pixels)`);
     const lay = await p.evaluate(() => document.querySelector(".graphbox .sg")?.dataset.layoutMs);
     if (SHOTS) await p.screenshot({ path: `${SHOTS}/ideas_${label}_${n}_graph.png` });
-    const chips = await p.locator(".legend .chip").count();
+    const chips = await p.locator(".graph-toolbar .chip:has(> i)").count();
     if (!chips) fail(`${tag}: no groups in the legend`);
-    if (chips) { await p.locator(".legend .chip").first().click(); await p.waitForTimeout(200); if (SHOTS && n === 1000) await p.screenshot({ path: `${SHOTS}/ideas_${label}_${n}_graph_group.png` }); await p.locator(".legend .chip").first().click(); }
+    if (chips) { await p.locator(".graph-toolbar .chip:has(> i)").first().click(); await p.waitForTimeout(200); if (SHOTS && n === 1000) await p.screenshot({ path: `${SHOTS}/ideas_${label}_${n}_graph_group.png` }); await p.locator(".graph-toolbar .chip:has(> i)").first().click(); }
     await p.fill(".ideas input[type=search]", "stoicism"); await p.waitForTimeout(300);
     if (SHOTS && n === 1000) await p.screenshot({ path: `${SHOTS}/ideas_${label}_${n}_graph_search.png` });
     // the graph view stays after a reload, and so does the grouping

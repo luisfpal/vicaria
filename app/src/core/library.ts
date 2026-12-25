@@ -1,13 +1,14 @@
 // Importing and reading books from storage. Import runs in a worker; reads are cheap and incremental:
 // opening a book loads its head (meta, toc, notes) and one section, never the whole book.
-import { PARSER_VERSION, type BookDoc } from "./types";
-import { get, tx, bookRange } from "./idb";
+import { PARSER_VERSION, type BookDoc, type Section } from "./types";
+import { get, put, tx, bookRange } from "./idb";
 import { parseEpub, sha256 } from "./epub";
 const isPdf = (b: Uint8Array) => b[0] === 0x25 && b[1] === 0x50 && b[2] === 0x44 && b[3] === 0x46; // %PDF
 import { saveOriginal, readOriginal } from "./originals";
 
-import { sourceKey } from "./same-source";
-import { type Head, type LibraryBook, listBooks } from "./read";
+import { sameSource } from "./same-source";
+import { sourceKey } from "./source-key";
+import { type Head, type LibraryBook, listBooks, head, section } from "./read";
 export * from "./read";
 
 type ImportOpts = { addedAt?: number; name?: string };
@@ -20,11 +21,42 @@ export async function importBytes(bytes: Uint8Array, opts: ImportOpts = {}): Pro
 // twin. Without an author nothing is matched (scanned PDFs are often all "Untitled").
 const plain = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 export const twinKey = (b: { title: string; author: string }) => { const t = plain(b.title), a = plain(b.author); return t && a ? `${t}|${a}` : ""; };
-export async function importUnlessTwin(bytes: Uint8Array, opts: ImportOpts = {}): Promise<{ book: LibraryBook; twin: boolean }> {
-  const p = await parse(bytes, opts), key = twinKey(p.doc.meta), src = sourceKey(p.doc.meta.sourceUrl);
+export async function importUnlessTwin(bytes: Uint8Array, opts: ImportOpts = {}): Promise<{ book: LibraryBook; twin: boolean; old?: LibraryBook }> {
+  const p = await parse(bytes, opts), key = twinKey(p.doc.meta), books = await listBooks();
   // a saved link is the same item when its source is: a post saved twice, a video shared from another app
-  const twin = (await listBooks()).find(b => b.id !== p.doc.meta.id && ((src && sourceKey(b.sourceUrl) === src) || (key && twinKey(b) === key)));
+  const same = sameSource(p.doc.meta, books)[0];
+  if (same && await better(p.doc, same)) return { book: await commit(bytes, p), twin: false, old: same };
+  const twin = same ?? books.find(b => b.id !== p.doc.meta.id && key && twinKey(b) === key);
   return twin ? { book: twin, twin: true } : { book: await commit(bytes, p), twin: false };
+}
+// The page of an item that an older version saved, read again: a fuller copy, or the paper or the book that the page was about,
+// takes its place and its date in the library. It is read first and put there when the reader is not looking: the function
+// that comes back does that
+export async function fullerCopy(bytes: Uint8Array, id: string, asked = false): Promise<(() => Promise<{ book: LibraryBook; old: LibraryBook } | null>) | null> {
+  const old = await get<LibraryBook>("books", id); if (!old) return null;
+  const p = await parse(bytes, { addedAt: old.addedAt }), { meta } = p.doc;
+  // a thread's address is its first post's, whichever of them was shared
+  // asked for by hand, it is taken as it is now; only an article of which the site sends less than half is not
+  if (meta.id !== id && asked && (meta.kind === "post" || p.doc.stats.words > old.words / 2)) return place(bytes, p, id);
+  if (meta.id === id || !(isPdf(bytes) || !meta.sourceUrl || await better(p.doc, old, meta.kind === "post" || sourceKey(meta.sourceUrl) === sourceKey(old.sourceUrl)))) return null;
+  return place(bytes, p, id);
+}
+const place = (bytes: Uint8Array, p: Awaited<ReturnType<typeof parse>>, id: string) => async () => { const now = await get<LibraryBook>("books", id); return now ? { book: await commit(bytes, p), old: now } : null; }; // removed meanwhile: it stays removed
+// A link shared again: does the page as it is now take the place of our copy? One that reads
+// differently and lost nothing does: a thread that went on, a post that was saved without its pictures or its line breaks
+// (up to 1.3.1). Not when the site answers with half of it, or without its pictures.
+async function better(fresh: BookDoc, old: LibraryBook, same = sourceKey(fresh.meta.sourceUrl) === sourceKey(old.sourceUrl)): Promise<boolean> {
+  const { words, images } = fresh.stats;
+  if (fresh.meta.id === old.id || !same) return false;
+  if (!/^(article|post)$/.test(fresh.meta.kind ?? "")) return false;
+  if (words < old.words * 0.95 || images < ((await head(old.id))?.stats.images ?? 0)) return false;
+  const was = await Promise.all(fresh.sections.map(s => section(old.id, s.idx))), text = (xs: (Section | undefined)[]) => xs.map(s => s?.html ?? "").join("").replace(/\s+/g, "");
+  return text(fresh.sections) !== text(was);
+}
+// Asked for again, it is wanted now: it stands first in the library, as what is new does
+export async function toFront(id: string): Promise<LibraryBook | undefined> {
+  const b = await get<LibraryBook>("books", id); if (!b) return;
+  const book = { ...b, addedAt: Date.now() }; await put("books", book); return book;
 }
 async function commit(bytes: Uint8Array, { doc, images }: Awaited<ReturnType<typeof parse>>): Promise<LibraryBook> {
   const existing = await get<LibraryBook>("books", doc.meta.id);
@@ -53,7 +85,7 @@ export async function reparseIfStale(book: LibraryBook): Promise<LibraryBook> {
   if (book.v >= PARSER_VERSION) return book;
   const blob = await readOriginal(book.sha256);
   if (!blob) return book;
-  return importBytes(new Uint8Array(await blob.arrayBuffer()), { addedAt: book.addedAt });
+  return importBytes(new Uint8Array(await blob.arrayBuffer()), { addedAt: book.addedAt, name: book.title }); // a PDF may have its name from its file alone
 }
 
 

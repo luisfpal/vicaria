@@ -146,12 +146,12 @@ export const newer = (a: Op, b: Op) => a.t > b.t || (a.t === b.t && ((a.c || 0) 
 // carry 0.x chapter and block numbers, so where they sit in the new text comes from the anchors map (re-found by quote).
 // moved(o): for an op whose anchor was made by another parser version, where it sits now (null: not found), or
 // undefined when it was never re-checked
-export interface Resolver { bookOf(o: Op): string | undefined; anchorOf(o: Op): Anchor | undefined; keysOf(book: string): Set<string>; moved(o: Op): Anchor | null | undefined }
+export interface Resolver { bookOf(o: Pick<Op, "v" | "b">): string | undefined; anchorOf(o: Op): Anchor | undefined; keysOf(book: string): Set<string>; moved(o: Op): Anchor | null | undefined }
 export function resolver(ops: Op[], anchors: Map<string, Anchor | null> = new Map()): Resolver {
   const alias = new Map<string, Op>();
   for (const o of ops) if (o.k === "alias" && typeof o.v.old === "string" && typeof o.v.book === "string") { const c = alias.get(o.v.old); if (!c || newer(o, c)) alias.set(o.v.old, o); }
   const map = (k: string) => (alias.get(k)?.v.book as string | undefined) ?? k;
-  const bookOf = (o: Op) => typeof o.v.book === "string" ? map(o.v.book) : o.b !== undefined ? map(o.b) : undefined;
+  const bookOf = (o: Pick<Op, "v" | "b">) => typeof o.v.book === "string" ? map(o.v.book) : o.b !== undefined ? map(o.b) : undefined;
   const keysOf = (book: string) => { const s = new Set([book]); for (const [k, o] of alias) if (o.v.book === book) s.add(k); return s; };
   const moved = (o: Op) => anchors.get(o.id);
   const anchorOf = (o: Op) => anchors.has(o.id) ? anchors.get(o.id) ?? undefined : (o.v.anchor as Anchor | undefined);
@@ -189,8 +189,8 @@ export function latest(ops: Op[], k: OpKind, pred: (o: Op) => boolean = () => tr
 export function position(ops: Op[], book: string, r: Resolver = resolver(ops)): { section: number; block: number } | undefined {
   const o = latest(ops, "pos", x => r.bookOf(x) === book && (typeof x.v.section === "number" || !!r.anchorOf(x)));
   if (!o) return undefined;
-  if (typeof o.v.section === "number") return { section: o.v.section, block: Number(o.v.block || 0) };
-  const a = r.anchorOf(o)!; return { section: a.section, block: a.block };
+  const a = r.anchorOf(o); // re-found since: a 0.x place, or one from before the book was read again (keep-place.ts)
+  return a ? { section: a.section, block: a.block } : { section: Number(o.v.section), block: Number(o.v.block || 0) };
 }
 // The ids among `ids` already stored, loose or packed. Few ids: looked up one by one; many: all keys at once.
 async function known(ids: string[]): Promise<Set<string>> {

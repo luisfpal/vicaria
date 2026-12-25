@@ -44,7 +44,7 @@ export default async ({ page, ctx, base, out, shot }) => {
   const listenBtn = page.getByRole("button", { name: "Listen", exact: true }).first();
   for (let i = 0; i < 12; i++) { await listenBtn.click().catch(() => {}); await page.waitForTimeout(60); }
   await page.waitForTimeout(2500);
-  say("Listen pressed 12 times fast", { bar: await page.locator(".listenbar").count(), saidLast: await page.evaluate(() => window.__said?.length ?? 0) });
+  say("Listen pressed 12 times fast", { bar: await page.locator(".player").count(), saidLast: await page.evaluate(() => window.__said?.length ?? 0) });
   await page.getByRole("button", { name: "Stop reading aloud" }).click().catch(() => {});
 
   // delete and restore

@@ -8,11 +8,10 @@ the draft and publishes it.
 | Channel | How it updates | Where it comes from |
 | --- | --- | --- |
 | iPad and iPhone (Home Screen) | Automatic: each push to main publishes it (`pages.yml`) and installed copies update themselves | https://luisfpal.github.io/vicaria/ |
-| iPad and iPhone (full app) | Reinstall the new `.ipa` with AltStore or SideStore | The unsigned `.ipa` on the GitHub release |
 | Mac, Windows, and Linux | The Tauri updater checks at launch and every six hours, verifies a signature, and offers a restart | `latest.json` and signed bundles on the GitHub release |
 | Android | The APK is signed with the release keystore; the app checks GitHub releases and installs the update when the reader agrees (Obtainium works too) | The release APK; a signed `.aab` is built for a future Play listing |
 
-Linux releases carry an AppImage (self-updating), a `.deb` and an `.rpm`. Windows releases carry an NSIS `.exe` installer. The GitHub Pages build (`VIC_WEB_INSTALL=1`) runs only from an iPad or iPhone Home Screen; in a browser tab it shows how to install, or the download for the device.
+Linux releases carry a `.deb` and an `.rpm`. Each updates itself with its own kind of file, listed in `latest.json`, and asks for the password. Windows releases carry an NSIS `.exe` installer. The GitHub Pages build (`VIC_WEB_INSTALL=1`) runs only from an iPad or iPhone Home Screen; in a browser tab it shows how to install, or the download for the device.
 
 ## Making a release
 
@@ -21,7 +20,7 @@ Linux releases carry an AppImage (self-updating), a `.deb` and an `.rpm`. Window
 2. Set the version in `app/package.json` (the Tauri config reads it from there) and add the entry to `CHANGELOG.md`.
 3. Publish the source (above), then tag the published commit: `git tag v1.0.0 public && git push <remote> v1.0.0`. The tag must equal the package version or the publish job stops.
    A tag with a dash (`v1.1.0-rc.1`) becomes a pre-release.
-4. `.github/workflows/release.yml` builds Mac (Apple silicon and Intel), Windows (NSIS installer), Linux (AppImage, deb, and rpm), Android (APK and AAB), and experimental iOS (IPA),
+4. `.github/workflows/release.yml` builds Mac (Apple silicon and Intel), Windows (NSIS installer), Linux (deb and rpm) and Android (APK and AAB),
    writes `latest.json` with `app/scripts/latest-json.mjs`, and creates a **draft** release with generated notes.
 5. Read the draft, install one build, then publish it. Publishing is what makes `latest.json` and the APK visible to
    updaters and Obtainium.

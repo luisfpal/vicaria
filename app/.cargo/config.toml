@@ -4,7 +4,7 @@
 [env]
 WRY_RUSTWEBVIEW_CLASS_EXTENSION = '''
     override fun onWindowVisibilityChanged(visibility: Int) {
-        if (visibility != android.view.View.VISIBLE && MediaPlaybackService.active) super.onWindowVisibilityChanged(android.view.View.VISIBLE)
+        if (visibility != android.view.View.VISIBLE && MediaPlaybackService.card != null) super.onWindowVisibilityChanged(android.view.View.VISIBLE)
         else super.onWindowVisibilityChanged(visibility)
     }
 '''

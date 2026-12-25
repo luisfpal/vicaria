@@ -1,5 +1,5 @@
 // Reading backgrounds: presets and a photo, dimmed until the text meets AA, drawn after the text, kept per device.
-import { chromium } from "playwright";
+import { chromium, tool } from "./engine.mjs";
 import { mkdirSync } from "node:fs";
 const BASE = process.argv[2] || "http://127.0.0.1:47812/vicaria/next";
 const SHOTS = process.argv[3] || "";
@@ -14,7 +14,7 @@ for (const [label, viewport] of [["desktop", { width: 1280, height: 860 }], ["ph
   await p.waitForURL(/\/book\/[0-9a-f]{16}/, { timeout: 30000 });
   const id = p.url().match(/\/book\/([0-9a-f]{16})/)?.[1];
   await p.locator(".prose [data-b]").first().waitFor();
-  await p.locator('[aria-label="Text settings"]').click();
+  await tool(p, "Text settings");
   // a dark preset on the light theme: the text must still reach AA
   await p.locator('.swb[aria-label="Dusk"]').click();
   await p.locator(".readbg .img").waitFor({ timeout: 3000 }).catch(() => fail(`${label}: preset not drawn`));
@@ -30,7 +30,7 @@ for (const [label, viewport] of [["desktop", { width: 1280, height: 860 }], ["ph
   if (SHOTS) await p.screenshot({ path: `${SHOTS}/bg_${label}_dusk.png` });
   // a photo: a busy black and white pattern, the hardest case
   const png = await p.evaluate(() => { const c = document.createElement("canvas"); c.width = 400; c.height = 600; const g = c.getContext("2d"); for (let y = 0; y < 600; y += 20) for (let x = 0; x < 400; x += 20) { g.fillStyle = (x + y) % 40 ? "#000" : "#fff"; g.fillRect(x, y, 20, 20); } g.fillStyle = "#c33"; g.beginPath(); g.arc(200, 300, 120, 0, 7); g.fill(); return c.toDataURL("image/png").split(",")[1]; });
-  await p.locator('[aria-label="Text settings"]').click();
+  await tool(p, "Text settings");
   await p.locator(".swb.photo input").setInputFiles({ name: "pattern.png", mimeType: "image/png", buffer: Buffer.from(png, "base64") });
   await p.waitForFunction(() => document.querySelector(".readbg .img")?.style.backgroundImage.startsWith('url("blob:'), null, { timeout: 5000 }).catch(() => fail(`${label}: photo not drawn`));
   const st2 = await p.locator(".bgpick .contrast").innerText(); const c2 = parseFloat(st2.match(/([\d.]+):1/)?.[1] || "0"); if (c2 < 4.5) fail(`${label}: photo contrast ${st2}`);
@@ -41,7 +41,7 @@ for (const [label, viewport] of [["desktop", { width: 1280, height: 860 }], ["ph
   const order = await p.evaluate(() => new Promise(ok => { const t0 = performance.now(); const tick = () => { const text = !!document.querySelector(".prose [data-b]"), layer = !!document.querySelector(".readbg"); if (layer) return ok(text ? "text first" : "layer first"); if (performance.now() - t0 > 5000) return ok("no layer"); requestAnimationFrame(tick); }; tick(); }));
   if (order !== "text first") fail(`${label}: ${order}`);
   // dark theme: the veil follows the page color and contrast still passes
-  await p.locator('[aria-label="Text settings"]').click();
+  await tool(p, "Text settings");
   await p.locator(".type .chip", { hasText: "Dark" }).click();
   const st3 = await p.locator(".bgpick .contrast").innerText(); const c3 = parseFloat(st3.match(/([\d.]+):1/)?.[1] || "0"); if (c3 < 4.5) fail(`${label}: dark theme contrast ${st3}`);
   await p.locator(".panel .ptop .icon").click();

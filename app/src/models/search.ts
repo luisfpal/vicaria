@@ -16,6 +16,11 @@ export async function byMeaning(book: string, question: string, ms = 3000): Prom
   const r = w.call<{ id: string }[]>("search", [book, question, 12]).then(x => x.map(y => y.id)).catch(() => []);
   return Promise.race([r, new Promise<string[]>(ok => setTimeout(() => ok([]), ms))]);
 }
+export async function meaningAcross(books: string[], queries: string[], ms = 4000): Promise<{ book: string; pid: string }[][]> {
+  if (!searchReady()) return [];
+  const late = new Promise<{ book: string; pid: string }[]>(ok => setTimeout(() => ok([]), ms));
+  return Promise.all(queries.map(q => Promise.race([w.call<{ book: string; pid: string }[]>("searchAcross", [books, q, 30]).catch(() => []), late])));
+}
 let open: { book: string; section: number } | null = null;
 export function embedInBackground(book: string, section: number) {
   open = { book, section };

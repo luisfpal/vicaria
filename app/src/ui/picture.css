@@ -1,0 +1,15 @@
+.picview { position: fixed; inset: 0; z-index: 2000; display: flex; flex-direction: column; outline: none; color: #f2efe9; background: rgb(12 11 10 / calc(1 - .6 * var(--away, 0))); animation: pv-in .2s ease; }
+@keyframes pv-in { from { background: rgb(12 11 10 / 0); } }
+.pv-stage { flex: 1; min-height: 0; display: grid; place-items: center; overflow: hidden; touch-action: none; padding: calc(56px + var(--sat)) 0 12px; cursor: zoom-in; }
+.pv-stage:not([data-zoom="1.00"]) { cursor: grab; } .pv-stage:active { cursor: grabbing; }
+.pv-it { display: flex; will-change: transform; max-width: 100%; }
+/* a picture drawn for a white page keeps its white page; a small one is not blown up past what it holds twice over */
+.pv-it > img { display: block; max-width: 100vw; max-height: calc(100dvh - var(--sat) - var(--sab) - 190px); width: auto; height: auto; margin: 0; background: #fff; border-radius: 4px; user-select: none; -webkit-user-select: none; -webkit-user-drag: none; -webkit-touch-callout: none; }
+.pv-it > .vdiag { width: min(900px, 100vw - 20px); margin: 0; padding: 16px; border-radius: 16px; background: var(--paper); color: var(--ink); }
+.pv-it svg { width: 100%; height: auto; }
+.pv-x { position: absolute; top: calc(6px + var(--sat)); right: calc(8px + var(--sar)); width: 44px; height: 44px; border-radius: 99px; background: #2b2926d9; color: inherit; }
+.pv-foot { padding: 4px 20px calc(16px + var(--sab)); font: 400 14.5px/1.45 var(--ui); text-align: center; }
+.pv-foot p { margin: 0 auto 12px; max-width: 60ch; max-height: 5.8em; overflow: auto; opacity: .82; }
+.pv-acts { display: flex; justify-content: center; flex-wrap: wrap; gap: 10px; }
+.pv-acts button { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 16px; border: 0; border-radius: 99px; background: #ffffff1f; color: inherit; font: 600 14.5px var(--ui); cursor: pointer; }
+.pv-acts button:hover { background: #ffffff33; } .picview :focus-visible { outline: 2px solid #fff; outline-offset: 2px; }

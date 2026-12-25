@@ -4,6 +4,7 @@ import "../core/i18n-reader";
 import { useState } from "preact/hooks";
 import { canon, hasTag, normTag, tagKey, type TagCount } from "../core/tags";
 import { t } from "../core/i18n";
+import { focusOnce } from "./sheet";
 
 // Toggle chips for `all` (everything you could pick) with `on` lit. A new tag typed in is toggled on straight away.
 export function TagChips(p: { all: readonly (string | TagCount)[]; on: readonly string[]; onToggle: (tag: string) => void; max?: number; label?: string }) {
@@ -17,7 +18,7 @@ export function TagChips(p: { all: readonly (string | TagCount)[]; on: readonly 
     <div class="row tags tagchips" role="group" aria-label={p.label ?? t("tags.label")}>
       {shown.map(tag => { const on = hasTag(p.on, tag); return <button key={tagKey(tag)} type="button" class={`chip tag small ${on ? "on" : ""}`} aria-pressed={on} disabled={!on && full} onClick={() => p.onToggle(tag)}>{tag}</button>; })}
       {adding
-        ? <input class="tagin" autoFocus maxLength={64} placeholder={t("tags.newPlaceholder")} aria-label={t("tags.newPlaceholder")} value={text} onInput={e => setText((e.target as HTMLInputElement).value)}
+        ? <input class="tagin" ref={focusOnce} maxLength={64} placeholder={t("tags.newPlaceholder")} aria-label={t("tags.newPlaceholder")} value={text} onInput={e => setText((e.target as HTMLInputElement).value)}
             onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); commit(); } else if (e.key === "Escape") { e.stopPropagation(); setText(""); setAdding(false); } }} onBlur={() => (normTag(text) ? commit() : setAdding(false))} />
         : <button type="button" class="chip small" disabled={full} onClick={() => setAdding(true)}>{t("tags.new")}</button>}
     </div>
@@ -36,7 +37,7 @@ export function TagFilter(p: { tags: readonly TagCount[]; active: string; onPick
     : list;
   const shown = [...new Map(top.map(x => [tagKey(x.tag), x])).values()];
   return (
-    <div class={`fchips tagfilter${open ? " open" : ""}`} role="group" aria-label={p.label ?? t("tags.filter")}>
+    <div class={`fchips strip tagfilter${open ? " open" : ""}`} role="group" aria-label={p.label ?? t("tags.filter")}>
       <button type="button" class={`chip small ${!p.active ? "on" : ""}`} aria-pressed={!p.active} onClick={() => p.onPick("")}>{t("tags.all")}</button>
       {shown.map(x => { const on = !!p.active && tagKey(p.active) === tagKey(x.tag); return <button key={tagKey(x.tag)} type="button" class={`chip small ${on ? "on" : ""}`} aria-pressed={on} onClick={() => p.onPick(on ? "" : x.tag)}>{x.tag} <small>{x.count}</small></button>; })}
       {shown.length < list.length && <button type="button" class="chip small" onClick={() => setOpen(true)}>+{list.length - shown.length}</button>}

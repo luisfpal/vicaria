@@ -11,7 +11,7 @@ import { fullLabels, labels, setLabel } from "./marks-ui";
 
 type Filter = "all" | Color | "notes" | "sticky" | "bookmarks" | "loved" | "unplaced";
 const PAGE = 40; // a couple of screens; more load while scrolling (150 at once took 160 ms at 4x CPU with 2,000 marks)
-export function MarksPanel(p: { book: string; marks: Mark[]; chapterOf: (s: number) => string; onPick: (m: Mark) => void; onEdit: (m: Mark) => void }) {
+export function MarksPanel(p: { book: string; marks: Mark[]; chapterOf: (s: number, b: number) => string; onPick: (m: Mark) => void; onEdit: (m: Mark) => void }) {
   const L = fullLabels(use(labels));
   const key = "vic:mf:" + p.book;
   const saved = JSON.parse(sessionStorage.getItem(key) || "{}") as { f?: Filter; n?: number; y?: number };
@@ -54,7 +54,7 @@ export function MarksPanel(p: { book: string; marks: Mark[]; chapterOf: (s: numb
         {shown.slice(0, n).map(m => (
           <li key={m.id} class={kindOf(m)}>
             <button class="link" onClick={() => m.at ? p.onPick(m) : p.onEdit(m)}>
-              {(c => c && <small>{c}</small>)(`${m.at ? p.chapterOf(m.at.section) : t("marks.notPlaced")}${m.loved ? t("marks.lovedMark") : ""}${m.sticky ? t("marks.stickyMark") : ""}`.replace(/^ · /, ""))}
+              {(c => c && <small>{c}</small>)(`${m.at ? p.chapterOf(m.at.section, m.at.block) : t("marks.notPlaced")}${m.loved ? t("marks.lovedMark") : ""}${m.sticky ? t("marks.stickyMark") : ""}`.replace(/^ · /, ""))}
               {m.bookmark ? <span class="bm"><svg width="10" height="13" viewBox="0 0 16 18" aria-hidden="true"><path d="M3 1.5h10v15l-5-3.6-5 3.6z" fill="currentColor" /></svg> {m.bookmark.name || t("marks.bookmark")}</span> : <span class={`q ${m.color || "none"}`}>{((m.at ?? m.lost)?.exact || "").slice(0, 240)}</span>}
               {m.note && <em>{m.note.slice(0, 400)}</em>}
               {m.tags.length > 0 && <span class="tags">{m.tags.map(t => "#" + t).join(" ")}</span>}

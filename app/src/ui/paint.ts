@@ -1,5 +1,6 @@
 // Drawing marks on a section. Marks arrive sorted by place; text nodes of a block are indexed once and shared by all
 // marks in that block, so the work grows with the text plus the marks, not with their product.
+import { canColour, colour, coloured } from "../core/highlights";
 import type { Mark } from "../core/marks";
 
 type Index = { nodes: Text[]; starts: number[]; text: string };
@@ -71,12 +72,10 @@ function spansFor(root: HTMLElement, marks: Mark[], section: number) {
 // The CSS Custom Highlight API draws marks without touching the page: no extra elements, so no extra style and
 // layout work (measured: about 110 ms at 4x CPU for 500 marks with elements). Used where supported, except when the
 // reader asks for more contrast (highlights cannot have an outline), where marks are elements as before.
-declare const Highlight: { new (...r: Range[]): { priority: number; add(r: Range): void } };
-const HL = typeof CSS !== "undefined" ? (CSS as unknown as { highlights?: Map<string, unknown> }).highlights : undefined;
-export const canHighlight = () => !!HL && typeof Highlight !== "undefined" && !matchMedia("(prefers-contrast: more)").matches;
+export const canHighlight = () => typeof CSS !== "undefined" && canColour() && !matchMedia("(prefers-contrast: more)").matches;
 export interface Painted { m: Mark; range: Range }
 let painted: Painted[] = [];
-function clearHighlights() { painted = []; if (HL) for (const k of [...HL.keys()]) if (k.startsWith("vic-")) HL.delete(k); }
+function clearHighlights() { painted = []; for (const k of coloured()) if (k.startsWith("vic-") && k !== "vic-speaking") colour(k, []); }
 function paintHighlights(spans: Map<number, Span[]>, ix: (b: number) => Index | null) {
   const groups = new Map<string, Range[]>();
   for (const [b, list] of spans) {
@@ -90,7 +89,7 @@ function paintHighlights(spans: Map<number, Span[]>, ix: (b: number) => Index | 
       if (sp.m.note && !(sp.m.style && sp.m.style !== "fill")) (groups.get("vic-note") ?? groups.set("vic-note", []).get("vic-note")!).push(r);
     }
   }
-  for (const [k, rs] of groups) { const h = new Highlight(...rs); h.priority = k === "vic-note" ? 2 : k.includes("-", 4) ? 1 : 0; HL!.set(k, h); }
+  for (const [k, rs] of groups) colour(k, rs, k === "vic-note" ? 2 : k.includes("-", 4) ? 1 : 0);
 }
 // the mark under a point (smallest one when they overlap), for taps and clicks
 export function markAt(x: number, y: number): Painted | null {

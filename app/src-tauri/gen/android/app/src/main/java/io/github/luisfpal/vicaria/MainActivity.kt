@@ -5,9 +5,11 @@ import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.provider.OpenableColumns
 import android.provider.Settings
 import android.util.Base64
+import android.view.ActionMode
+import android.view.Menu
+import android.view.MenuItem
 import android.view.View
 import android.webkit.ConsoleMessage
 import android.webkit.CookieManager
@@ -20,8 +22,10 @@ import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebSettings
 import android.webkit.WebView
+import androidx.activity.addCallback
 import androidx.activity.enableEdgeToEdge
 import androidx.core.content.FileProvider
+import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.webkit.WebViewCompat
@@ -30,10 +34,16 @@ import org.json.JSONArray
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
-import java.util.Collections
 import kotlin.math.ceil
 
 class MainActivity : TauriActivity() {
+  companion object {
+    const val OPEN_SOUND = "io.github.luisfpal.vicaria.OPEN_SOUND"
+    @Volatile var here: MainActivity? = null; private set
+    private val MEDIA_COMMAND = Regex("play|pause|toggle|back|fwd|stop|open|seek:\\d{1,12}")
+    private val WATCH_COMMAND = Regex("play|pause|stop|seek:\\d{1,12}|rate:\\d(\\.\\d{1,2})?")
+  }
+
   private var appWebView: WebView? = null
   @Volatile private var pendingUpdateApk: File? = null
   @Volatile private var downloadingUpdate: Boolean = false
@@ -41,27 +51,37 @@ class MainActivity : TauriActivity() {
   @Volatile private var insetBottomPx: Int = 0
   @Volatile private var insetLeftPx: Int = 0
   @Volatile private var insetRightPx: Int = 0
-  private val pendingUrls = Collections.synchronizedList(mutableListOf<String>())
-  private val pendingClips = Collections.synchronizedList(mutableListOf<String>())
-  private val pendingErrors = Collections.synchronizedList(mutableListOf<String>())
+  @Volatile private var saving = false // the page is saving what was shared
+  private var away = false
 
   override fun onCreate(savedInstanceState: Bundle?) {
     // Remote WebView debugging (chrome://inspect) only in debug builds; a release build never exposes the page.
     WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
     enableEdgeToEdge()
+    // Back with nowhere left to go sends Vicaria to the background, so what is playing goes on. Tauri would end the
+    // activity, and the process with it. Added before Tauri's own callbacks, so it is asked last.
+    onBackPressedDispatcher.addCallback(this) { moveTaskToBack(true) }
     super.onCreate(savedInstanceState)
     ViewCompat.setOnApplyWindowInsetsListener(window.decorView) { view, insets ->
       val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+      // The page gets the room above the keyboard. Drawn edge to edge it was told nothing (before WebView 139) or only had
+      // its visible part shrunk (since), and the field being typed in, or its buttons, stayed under the keys.
+      val keys = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom.let { if (it > bars.bottom) it else 0 }
+      findViewById<View>(android.R.id.content)?.setPadding(0, 0, 0, keys)
       val density = resources.displayMetrics.density.coerceAtLeast(1f)
       insetTopPx = ceil(bars.top / density).toInt()
-      insetBottomPx = ceil(bars.bottom / density).toInt()
+      insetBottomPx = if (keys > 0) 0 else ceil(bars.bottom / density).toInt()
       insetLeftPx = ceil(bars.left / density).toInt()
       insetRightPx = ceil(bars.right / density).toInt()
       pushInsetsToWebView()
-      ViewCompat.onApplyWindowInsets(view, insets)
+      ViewCompat.onApplyWindowInsets(view, if (keys > 0) WindowInsetsCompat.Builder(insets).setInsets(WindowInsetsCompat.Type.ime(), Insets.NONE).build() else insets)
     }
+    here = this
     stashIncomingIntent(intent)
   }
+
+  // Something was shared while another app is in front (ShareActivity): the page works on it out of sight
+  fun work() = runOnUiThread { appWebView?.onResume(); appWebView?.resumeTimers(); notifyIncomingReady() }
 
   private fun pushInsetsToWebView() {
     val js = "try{var s=document.documentElement.style;" +
@@ -126,6 +146,10 @@ class MainActivity : TauriActivity() {
     webView.postDelayed({ pushInsetsToWebView() }, 1000)
     webView.postDelayed({ notifyIncomingReady() }, 450)
     webView.postDelayed({ notifyIncomingReady() }, 1600)
+    webView.addJavascriptInterface(SelectionBridge(), "VicariaSelection")
+    try {
+      WebViewCompat.addDocumentStartJavaScript(webView, "addEventListener('touchstart',e=>VicariaSelection.own(!!e.target.closest?.('.prose')),{capture:true,passive:true})", setOf("http://tauri.localhost", "https://tauri.localhost"))
+    } catch (_: Throwable) { /* the system's menu stays beside the page's */ }
     // Brave-style background YouTube playback: prevent YouTube embeds from auto-pausing when the screen locks
     // or the user switches apps while Vicaria's foreground MediaPlaybackService keeps audio alive.
     if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
@@ -147,31 +171,25 @@ class MainActivity : TauriActivity() {
         )
       } catch (_: Exception) {}
     }
+    // a button of the media card, the lock screen or a headset: the page obeys it, for whatever sounds
     MediaPlaybackService.onCommand = { cmd ->
-      // Strictly allowlist playback commands forwarded from the notification/lock-screen receiver.
-      val allowed = setOf("play", "pause", "toggle", "next", "prev", "back", "fwd", "forward", "stop")
-      val overlay = WatchOverlay.active
-      if (overlay != null && cmd in allowed) overlay.command(cmd)
-      else if (cmd in allowed) {
-        runOnUiThread {
-          appWebView?.evaluateJavascript("window.__vicMediaAction && window.__vicMediaAction('$cmd')", null)
-        }
-      }
+      if (cmd.matches(MEDIA_COMMAND)) runOnUiThread { appWebView?.evaluateJavascript("window.__vicMediaAction && window.__vicMediaAction('$cmd')", null) }
     }
   }
 
-  // Plays a YouTube video whose owner allows it only on YouTube, in Vicaria's own overlay (see WatchOverlay).
+  // Plays a YouTube video whose owner allows it only on YouTube, in Vicaria's own overlay (see WatchOverlay). The page
+  // hears its time and its end, shows it in the media card like any other sound, and controls it through `command`.
   inner class WatchBridge {
     @JavascriptInterface
-    fun open(videoId: String, startSec: Int, title: String): Boolean {
+    fun open(videoId: String, startSec: Int): Boolean {
       if (!WatchOverlay.validId(videoId)) return false
-      runOnUiThread {
-        WatchOverlay(this@MainActivity, videoId, startSec.coerceAtLeast(0), title,
-          onDone = { sec, ended -> runOnUiThread { appWebView?.evaluateJavascript("window.__vicWatchDone && window.__vicWatchDone($sec, $ended)", null) } },
-          onTime = { sec -> runOnUiThread { appWebView?.evaluateJavascript("window.__vicWatchTime && window.__vicWatchTime($sec)", null) } },
-        ).show()
-      }
+      runOnUiThread { WatchOverlay(this@MainActivity, videoId, startSec.coerceAtLeast(0)) { js -> runOnUiThread { appWebView?.evaluateJavascript(js, null) } }.show() }
       return true
+    }
+
+    @JavascriptInterface
+    fun command(cmd: String) {
+      if (cmd.matches(WATCH_COMMAND)) runOnUiThread { WatchOverlay.active?.command(cmd) }
     }
   }
 
@@ -186,6 +204,29 @@ class MainActivity : TauriActivity() {
         true
       } catch (e: Exception) { false }
     }
+  }
+
+  // One menu for a selection. The text of a book has the page's own tools, and Android laid its Copy and Share over the very
+  // words; everywhere else (an answer, a field that wants Paste) the system's menu is the only one and stays
+  @Volatile private var ownTools = false
+  private var wrapping = false
+
+  inner class SelectionBridge {
+    @JavascriptInterface
+    fun own(on: Boolean) { ownTools = on }
+  }
+
+  override fun onWindowStartingActionMode(callback: ActionMode.Callback, type: Int): ActionMode? {
+    if (type != ActionMode.TYPE_FLOATING || !ownTools || wrapping) return super.onWindowStartingActionMode(callback, type)
+    wrapping = true
+    try {
+      return window.decorView.startActionMode(object : ActionMode.Callback {
+        override fun onCreateActionMode(m: ActionMode, menu: Menu) = callback.onCreateActionMode(m, menu).also { menu.clear() }
+        override fun onPrepareActionMode(m: ActionMode, menu: Menu) = callback.onPrepareActionMode(m, menu).also { menu.clear() }
+        override fun onActionItemClicked(m: ActionMode, item: MenuItem) = callback.onActionItemClicked(m, item)
+        override fun onDestroyActionMode(m: ActionMode) = callback.onDestroyActionMode(m)
+      }, type)
+    } finally { wrapping = false }
   }
 
   inner class InsetsBridge {
@@ -256,38 +297,35 @@ class MainActivity : TauriActivity() {
     }
 
     @JavascriptInterface
-    fun popUrls(): String {
-      val arr = JSONArray()
-      synchronized(pendingUrls) {
-        for (u in pendingUrls) arr.put(u)
-        pendingUrls.clear()
-      }
-      return arr.toString()
+    fun urls(): String = Incoming.waiting(this@MainActivity, "urls").toString()
+
+    @JavascriptInterface
+    fun gotUrls(json: String) { Incoming.got(this@MainActivity, "urls", json) }
+
+    @JavascriptInterface
+    fun clips(): String = Incoming.waiting(this@MainActivity, "clips").toString()
+
+    @JavascriptInterface
+    fun gotClips(json: String) { Incoming.got(this@MainActivity, "clips", json) }
+
+    // While links are being saved the page goes on working after the reader went back to the browser; then it rests
+    @JavascriptInterface
+    fun saving(on: Boolean) {
+      saving = on
+      if (!on) runOnUiThread { if (away && MediaPlaybackService.card == null) appWebView?.onPause() }
     }
 
     @JavascriptInterface
-    fun popClips(): String {
-      val arr = JSONArray()
-      synchronized(pendingClips) {
-        for (c in pendingClips) arr.put(c)
-        pendingClips.clear()
-      }
-      return arr.toString()
-    }
+    fun popErrors(): String = JSONArray(Incoming.problems.toList().also { Incoming.problems.removeAll(it) }).toString()
 
+    // What is to be shown: the link whose "Open" was tapped on the share card, "*" for a file; asked once
     @JavascriptInterface
-    fun popErrors(): String {
-      val arr = JSONArray()
-      synchronized(pendingErrors) {
-        for (e in pendingErrors) arr.put(e)
-        pendingErrors.clear()
-      }
-      return arr.toString()
-    }
+    fun wanted(): String = Incoming.wanted.also { Incoming.wanted = "" }
   }
 
   override fun onResume() {
     super.onResume()
+    away = false
     pushInsetsToWebView()
     notifyIncomingReady()
     val apk = pendingUpdateApk
@@ -303,31 +341,33 @@ class MainActivity : TauriActivity() {
     super.onPause()
     WatchOverlay.active?.keepAwake()
     // WryActivity.onPause() calls WebView.onPause(), which freezes audio when the screen locks.
-    // Keep the WebView and timers running ONLY while background media playback (audiobook or YouTube) is active.
-    if (MediaPlaybackService.active) {
-      appWebView?.onResume()
-      appWebView?.resumeTimers()
-    }
+    // Keep the WebView and timers running ONLY while something plays or a shared link is being saved.
+    away = true
+    stayAwake()
   }
 
   override fun onStop() {
     super.onStop()
     WatchOverlay.active?.keepAwake()
-    if (MediaPlaybackService.active) {
-      appWebView?.onResume()
-      appWebView?.resumeTimers()
-    }
+    stayAwake()
+  }
+
+  private fun stayAwake() {
+    if (MediaPlaybackService.card == null && !saving && Incoming.waiting(this, "urls").length() == 0) return
+    appWebView?.onResume()
+    appWebView?.resumeTimers()
   }
 
   override fun onDestroy() {
+    if (here === this) here = null
     MediaPlaybackService.onCommand = null
-    stopService(Intent(this, MediaPlaybackService::class.java))
+    MediaPlaybackService.stop()
     super.onDestroy()
   }
 
   // Android 13+ hides a media service's notification, and with it the lock-screen controls, until the reader allows
   // notifications. Asked once, the first time something plays, when the question makes sense.
-  fun askForPlaybackControls() {
+  private fun askForPlaybackControls() {
     if (Build.VERSION.SDK_INT < 33) return
     if (checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) == android.content.pm.PackageManager.PERMISSION_GRANTED) return
     val prefs = getSharedPreferences("vicaria", MODE_PRIVATE)
@@ -339,42 +379,25 @@ class MainActivity : TauriActivity() {
   override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
     super.onRequestPermissionsResult(requestCode, permissions, grantResults)
     if (requestCode != 4108 || grantResults.firstOrNull() != android.content.pm.PackageManager.PERMISSION_GRANTED) return
-    if (!MediaPlaybackService.isPlaying) return
-    // the playback notification was posted while notifications were off: post it again so its controls appear now
-    val i = Intent(this, MediaPlaybackService::class.java).apply {
-      action = MediaPlaybackService.ACTION_UPDATE
-      putExtra(MediaPlaybackService.EXTRA_TITLE, MediaPlaybackService.lastTitle)
-      putExtra(MediaPlaybackService.EXTRA_CHAPTER, MediaPlaybackService.lastChapter)
-      putExtra(MediaPlaybackService.EXTRA_PLAYING, true)
-    }
-    try { if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(i) else startService(i) } catch (_: Exception) {}
+    // the card was posted while notifications were off: posted again, its controls appear now
+    MediaPlaybackService.card?.let { MediaPlaybackService.show(this, it) }
   }
 
+  // What sounds, told by the page (src/core/media-card.ts)
   inner class MediaBridge {
+    private fun line(s: String) = s.replace(Regex("\\p{Cntrl}+"), " ").trim().take(160)
+
     @JavascriptInterface
-    fun update(title: String, chapter: String, playing: Boolean) {
+    fun show(title: String, author: String, playing: Boolean, busy: Boolean, atMs: Double, lenMs: Double, rate: Double) {
       if (playing) askForPlaybackControls()
-      val safeTitle = title.replace(Regex("[\\r\\n\\u0000]"), " ").take(160)
-      val safeChapter = chapter.replace(Regex("[\\r\\n\\u0000]"), " ").take(160)
-      val i = Intent(this@MainActivity, MediaPlaybackService::class.java).apply {
-        action = MediaPlaybackService.ACTION_UPDATE
-        putExtra(MediaPlaybackService.EXTRA_TITLE, safeTitle)
-        putExtra(MediaPlaybackService.EXTRA_CHAPTER, safeChapter)
-        putExtra(MediaPlaybackService.EXTRA_PLAYING, playing)
-      }
-      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-        startForegroundService(i)
-      } else {
-        startService(i)
-      }
+      MediaPlaybackService.show(this@MainActivity, MediaPlaybackService.Card(line(title), line(author), playing, busy, atMs.toLong(), lenMs.toLong(), rate.toFloat()))
     }
 
     @JavascriptInterface
-    fun stop() {
-      MediaPlaybackService.isPlaying = false
-      MediaPlaybackService.active = false
-      stopService(Intent(this@MainActivity, MediaPlaybackService::class.java))
-    }
+    fun art(jpeg: String) = MediaPlaybackService.art(jpeg)
+
+    @JavascriptInterface
+    fun stop() = MediaPlaybackService.stop()
   }
 
   private fun emitUpdate(state: String, value: Int) {
@@ -529,179 +552,15 @@ class MainActivity : TauriActivity() {
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
     setIntent(intent)
+    if (intent.action == OPEN_SOUND) MediaPlaybackService.onCommand?.invoke("open") // a tap on the media card
     stashIncomingIntent(intent)
   }
 
-  // Copy opened/shared EPUB or PDF content URIs into filesDir/incoming/ so the app imports them automatically.
-  // Enforces a 150 MB hard cap and verifies EPUB (PK\x03\x04) or PDF (%PDF-) magic bytes before keeping each file.
+  // "Open with Vicaria": the file is copied first (Incoming.kt), then the page is told, and shows it. What is shared
+  // comes through ShareActivity.
   private fun stashIncomingIntent(intent: Intent?) {
-    if (intent == null) return
-    val uris = mutableListOf<Uri>()
-    when (intent.action) {
-      Intent.ACTION_VIEW -> intent.data?.let { uris.add(it) }
-      Intent.ACTION_SEND -> {
-        val single: Uri? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-          intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
-        } else {
-          @Suppress("DEPRECATION")
-          intent.getParcelableExtra(Intent.EXTRA_STREAM)
-        }
-        val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)
-          ?: intent.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString()
-        val urlMatch = sharedText?.let { Regex("https?://[^\\s<>\"']+").find(it) }
-        val streamMime = single?.let { contentResolver.getType(it) } ?: intent.type ?: ""
-        val streamName = single?.let { resolveName(it) } ?: ""
-        val streamLooksBook = single != null && (
-          streamMime.contains("epub", ignoreCase = true) ||
-          streamMime.contains("pdf", ignoreCase = true) ||
-          streamName.endsWith(".epub", ignoreCase = true) ||
-          streamName.endsWith(".pdf", ignoreCase = true)
-        )
-        // Browsers (Brave, Chrome) and YouTube attach a preview PNG in EXTRA_STREAM alongside the shared URL in EXTRA_TEXT.
-        // Always prioritize the shared URL unless EXTRA_STREAM is explicitly an EPUB or PDF book file.
-        if (urlMatch != null && !streamLooksBook) {
-          pendingUrls.add(urlMatch.value)
-          notifyIncomingReady()
-          return
-        }
-        if (single != null) uris.add(single)
-        else intent.clipData?.let { cd ->
-          for (i in 0 until cd.itemCount) cd.getItemAt(i).uri?.let { uris.add(it) }
-        }
-        if (uris.isEmpty() && urlMatch != null) {
-          pendingUrls.add(urlMatch.value)
-          notifyIncomingReady()
-          return
-        }
-        // Plain shared phrase/quote with no URL and no attachment -> route to Clips gallery.
-        if (uris.isEmpty() && !sharedText.isNullOrBlank()) {
-          pendingClips.add(sharedText.trim().take(8000))
-          notifyIncomingReady()
-          return
-        }
-      }
-      Intent.ACTION_SEND_MULTIPLE -> {
-        val list: ArrayList<Uri>? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-          intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java)
-        } else {
-          @Suppress("DEPRECATION")
-          intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM)
-        }
-        if (list != null) uris.addAll(list)
-        else intent.clipData?.let { cd ->
-          for (i in 0 until cd.itemCount) cd.getItemAt(i).uri?.let { uris.add(it) }
-        }
-      }
-      else -> return
-    }
-    if (uris.isEmpty()) return
-    Thread {
-      var stagedAny = false
-      for ((idx, uri) in uris.withIndex()) {
-        var dst: File? = null
-        try {
-          val name = resolveName(uri) ?: "shared_$idx"
-          val mime = contentResolver.getType(uri) ?: intent.type ?: ""
-          val safeBase = name.replace(Regex("[^A-Za-z0-9._ -]"), "_").take(110)
-          val dir = File(filesDir, "incoming")
-          dir.mkdirs()
-          val stamp = System.currentTimeMillis()
-          val tmp = File(dir, ".tmp_${stamp}_${idx}_$safeBase")
-          dst = tmp
-          val maxBytes = 150L * 1024L * 1024L
-          var total = 0L
-          var detectedExt: String? = null
-          val header = ByteArray(12)
-          var headerLen = 0
-          var checkedHeader = false
-          contentResolver.openInputStream(uri)?.use { input ->
-            tmp.outputStream().use { output ->
-              val buf = ByteArray(64 * 1024)
-              while (true) {
-                val n = input.read(buf)
-                if (n <= 0) break
-                if (headerLen < 12) {
-                  val take = minOf(12 - headerLen, n)
-                  System.arraycopy(buf, 0, header, headerLen, take)
-                  headerLen += take
-                }
-                if (!checkedHeader && headerLen >= 12) {
-                  checkedHeader = true
-                  detectedExt = detectSupportedExt(header, headerLen, mime)
-                  if (detectedExt == null) break
-                }
-                total += n
-                if (total > maxBytes) {
-                  detectedExt = null
-                  break
-                }
-                output.write(buf, 0, n)
-              }
-            }
-          }
-          if (!checkedHeader && headerLen >= 4) {
-            detectedExt = detectSupportedExt(header, headerLen, mime)
-          }
-          if (detectedExt != null && total > 0) {
-            var finalName = safeBase
-            val low = finalName.lowercase()
-            val hasKnownExt = low.endsWith(".epub") || low.endsWith(".pdf") ||
-              low.endsWith(".jpg") || low.endsWith(".jpeg") || low.endsWith(".png") ||
-              low.endsWith(".webp") || low.endsWith(".gif") || low.endsWith(".avif") ||
-              low.endsWith(".heic") || low.endsWith(".heif") || low.endsWith(".bmp")
-            if (!hasKnownExt) finalName += detectedExt
-            var finalFile = File(dir, finalName)
-            if (finalFile.exists()) finalFile = File(dir, "${stamp}_${idx}_$finalName")
-            if (!tmp.renameTo(finalFile)) {
-              tmp.copyTo(finalFile, overwrite = true)
-              tmp.delete()
-            }
-            stagedAny = true
-          } else {
-            tmp.delete()
-            pendingErrors.add("Unsupported file: $name (supported: EPUB, PDF, and images)")
-          }
-        } catch (e: Exception) {
-          dst?.delete()
-          pendingErrors.add("Could not read shared file: ${e.message ?: "permission error"}")
-        }
-      }
-      if (stagedAny || pendingErrors.isNotEmpty()) {
-        notifyIncomingReady()
-      }
-    }.start()
-  }
-
-  private fun detectSupportedExt(h: ByteArray, len: Int, mime: String): String? {
-    if (len >= 4) {
-      val b0 = h[0].toInt() and 0xFF
-      val b1 = h[1].toInt() and 0xFF
-      val b2 = h[2].toInt() and 0xFF
-      val b3 = h[3].toInt() and 0xFF
-      if (b0 == 0x50 && b1 == 0x4B && b2 == 0x03 && b3 == 0x04) return ".epub"
-      if (b0 == 0x25 && b1 == 0x50 && b2 == 0x44 && b3 == 0x46) return ".pdf"
-      if (b0 == 0xFF && b1 == 0xD8 && b2 == 0xFF) return ".jpg"
-      if (b0 == 0x89 && b1 == 0x50 && b2 == 0x4E && b3 == 0x47) return ".png"
-      if (b0 == 0x47 && b1 == 0x49 && b2 == 0x46 && b3 == 0x38) return ".gif"
-      if (b0 == 0x42 && b1 == 0x4D) return ".bmp"
-      if (len >= 12 && b0 == 0x52 && b1 == 0x49 && b2 == 0x46 && b3 == 0x46 &&
-        h[8] == 'W'.code.toByte() && h[9] == 'E'.code.toByte() && h[10] == 'B'.code.toByte() && h[11] == 'P'.code.toByte()) {
-        return ".webp"
-      }
-      if (len >= 8 && h[4] == 'f'.code.toByte() && h[5] == 't'.code.toByte() && h[6] == 'y'.code.toByte() && h[7] == 'p'.code.toByte()) {
-        return if (mime.contains("avif", ignoreCase = true)) ".avif" else ".heic"
-      }
-    }
-    return null
-  }
-
-  private fun resolveName(uri: Uri): String? {
-    contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
-      if (c.moveToFirst()) {
-        val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-        if (idx >= 0) return c.getString(idx)
-      }
-    }
-    return uri.lastPathSegment?.substringAfterLast('/')
+    val files = if (intent?.action == Intent.ACTION_VIEW) Incoming.files(intent) else return
+    if (files.isEmpty()) return
+    Thread { if (Incoming.keep(applicationContext, files, intent.type) > 0) Incoming.wanted = "*"; notifyIncomingReady() }.start()
   }
 }

@@ -205,7 +205,7 @@ export default async ({ page, ctx, base, shot, note }) => {
     const f = new File([arr], "shared-from-gallery.png", { type: "image/png" });
     const dt = new DataTransfer();
     dt.items.add(f);
-    window.dispatchEvent(new DragEvent("drop", { dataTransfer: dt, bubbles: true, cancelable: true }));
+    document.body.dispatchEvent(new DragEvent("drop", { dataTransfer: dt, bubbles: true, cancelable: true }));
   }, extraPngB64);
   await page.waitForURL(/\/places\?tab=clips/, { timeout: 10000 });
   await page.waitForFunction(() => {

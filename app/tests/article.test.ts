@@ -2,6 +2,9 @@ import { describe, it, expect } from "vitest";
 import { youtubeXmlToArticle, extractArticle, articleFromText, buildArticleEpub, cleanTrackingUrl, fetchArticleEpub, xStatusFromUrl, xArticleBlocksToHtml } from "../src/core/article";
 import { parseEpubSync } from "../src/core/epub";
 
+// Spotify's small player page, which names the episode and its show in its own data
+const spotifyPlayer = (e: object) => `<script id="__NEXT_DATA__" type="application/json">${JSON.stringify({ props: { pageProps: { state: { data: { entity: { type: "episode", id: "x", ...e } } } } } })}</script>`;
+
 describe("Substack and web article offline EPUB importer", () => {
   it("extracts clean prose from a Substack-style page, stripping scripts, nav, subscribe walls, and trackers", () => {
     const html = `<!doctype html>
@@ -68,8 +71,7 @@ Moving fast without quality creates rework. Moving slowly in the name of perfect
   it("saves a Spotify episode as its feed's audio, notes and timed transcript, and keeps the content kind", async () => {
     expect(cleanTrackingUrl("https://open.spotify.com/episode/2NQjkLQl?si=abc&utm_source=native-share-menu&sci=xyz"))
       .toBe("https://open.spotify.com/episode/2NQjkLQl");
-    const page = `<html><head><meta property="og:title" content="Tobi Lutke: The Skills AI Makes More Valuable"/><meta property="og:description" content="The Knowledge Project · Episode"/>
-      <meta name="description" content="Listen to this episode from The Knowledge Project on Spotify. Tobi Lutke joins Shane Parrish."/><meta name="music:duration" content="3600"/></head></html>`;
+    const page = spotifyPlayer({ title: "Tobi Lutke: The Skills AI Makes More Valuable", subtitle: "The Knowledge Project", duration: 3600000 });
     const feed = `<rss><channel><title>The Knowledge Project</title><item><title>Tobi Lutke: The Skills AI Makes More Valuable</title>
       <enclosure url="https://cdn.example.com/tobi.mp3" type="audio/mpeg"/><itunes:duration>1:00:05</itunes:duration>
       <description><![CDATA[<p>Shopify CEO Tobi Lutke joins Shane Parrish to discuss AI agents and judgment.</p><p>Sponsors: Applovin, LMNT</p><p>(00:00) Introduction<br>(00:05) The Case for Skeuomorphism</p>]]></description>
@@ -78,7 +80,7 @@ Moving fast without quality creates rework. Moving slowly in the name of perfect
     const res = await fetchArticleEpub(
       "https://open.spotify.com/episode/2NQjkLQl?si=abc&utm_source=native-share-menu",
       async (u) => {
-        if (u.startsWith("https://open.spotify.com/episode/")) return page;
+        if (u.startsWith("https://open.spotify.com/embed/episode/")) return page;
         if (u.includes("itunes.apple.com/search")) return JSON.stringify({ results: [{ collectionName: "The Knowledge Project", feedUrl: "https://feeds.example.com/kp" }] });
         if (u === "https://feeds.example.com/kp") return feed;
         if (u === "https://cdn.example.com/tobi.vtt") return vtt;
@@ -121,7 +123,7 @@ Moving fast without quality creates rework. Moving slowly in the name of perfect
   });
 
   it("names the problem when no feed holds the episode", async () => {
-    const page = `<meta property="og:title" content="A"/><meta property="og:description" content="Gone Show · Episode"/>`;
+    const page = spotifyPlayer({ title: "A", subtitle: "Gone Show" });
     await expect(fetchArticleEpub("https://open.spotify.com/episode/zzz", async u => u.includes("search") ? JSON.stringify({ results: [] }) : page, { allowMedia: true }))
       .rejects.toMatchObject({ problem: "noEpisode" });
   });
@@ -182,6 +184,23 @@ The first step is to decide what to work on. The work you choose needs to have t
     expect(blocks.some(b => b.includes("The best lack all conviction"))).toBe(true);
     expect(blocks.some(b => b.includes("Derived from Linus Pauling"))).toBe(true);
   });
+
+  it("reads one <p> that holds a whole essay between <br><br> as its paragraphs (How to Make Wealth)", () => {
+    const art = extractArticle(`<html><head><title>How to Make Wealth</title></head><body><table><tr><td><p>
+May 2004<br /><br /><i>
+(This essay was originally published in <a href="https://example.org/h">Hackers & Painters</a>.)
+</i><br /><br />If you wanted to get rich, how would you do it? I think your best bet would be to start or join a startup.<br /><br />
+Startups usually involve technology, so much so that the phrase "high-tech startup" is almost redundant.<br />A line of its own.<br /><br /><br />
+Lots of people get rich knowing nothing more than that. You don't have to know physics to be a good pitcher.
+</p></td></tr></table></body></html>`, "https://paulgraham.com/wealth.html");
+    const { blocks, html } = parseEpubSync(buildArticleEpub(art), "pg00112233445567", Date.now()).doc.sections[0];
+    const at = (s: string) => blocks.findIndex(b => b.startsWith(s));
+    expect([at("(This essay"), at("If you wanted"), at("Startups usually"), at("Lots of people")]).toEqual([1, 2, 3, 4].map(n => n + at("May 2004")));
+    expect(blocks[at("Startups usually")]).toBe('Startups usually involve technology, so much so that the phrase "high-tech startup" is almost redundant. A line of its own.');
+    const post = parseEpubSync(buildArticleEpub(articleFromText("Post", "First line of the post\nsecond line of it, long enough to keep.", "x")), "pg00112233445568", Date.now()).doc.sections[0].blocks;
+    expect(post.some(b => b.includes("the post second line"))).toBe(true);
+    expect(html.match(/<p\b/g)?.length).toBe(html.match(/<\/p>/g)?.length);
+  });
 });
 
 // Failures seen when the 16 built-in essays were saved and listened to (2026-12-06): menus, archive lists, share and
@@ -235,6 +254,12 @@ describe("articles keep the essay and nothing else", () => {
     expect(a.title).toBe("Politics and the English Language");
     const b = extractArticle(`<html><head><title>How to Do Great Work</title></head><body>${essay}</body></html>`, "https://paulgraham.com/greatwork.html");
     expect(b.author).not.toMatch(/\.(com|org|edu)$/);
+  });
+  it("never takes someone who left a review for the writer", () => {
+    const words = "<p>" + "A page about a thing that many people have reviewed. ".repeat(20) + "</p>";
+    const ld = `<script type="application/ld+json">[{"@type":"Review","author":"Pops Callahan","name":"Love it"}]</script>`;
+    const page = `<html><head><title>A Thing</title>${ld}</head><body><article><h1>A Thing</h1>${words}</article><section class="reviews"><p class="author">Pops Callahan</p></section></body></html>`;
+    expect(extractArticle(page, "https://example.org/thing").author).not.toBe("Pops Callahan");
   });
   it("takes a byline as the author, never a 'by' inside a sentence", () => {
     const prose = `<html><head><title>Machines</title></head><body><article><h1>Machines</h1><p>The method was discovered by Alan Turing in 1936, and it changed what machines could do for the people who used them.</p>${essay}</article></body></html>`;
@@ -301,6 +326,86 @@ describe("pages that carry more than the essay", () => {
     expect(text).toContain("To do something well");
     expect(text).toContain("Thanks to Trevor Blackwell");
     expect(text).not.toMatch(/Y Combinator|Translation|Related/);
+  });
+});
+
+describe("a page that ends in a heading, or lists many", () => {
+  const p = (w: string) => `<p>${`The ${w} part says something worth reading at some length. `.repeat(6)}</p>`;
+  it("keeps every part of the article (John Baez's blog came in as its first lines, the Guardian as nothing)", () => {
+    const html = `<html><head><title>Three parts</title></head><body><article>${p("opening")}<h2>One</h2>${p("first")}<h2>Two</h2>${p("second")}<h2>Leave a comment</h2><h3>More stories</h3></article></body></html>`;
+    const { bodyHtml } = extractArticle(html, "https://example.org/three");
+    for (const w of ["opening", "first", "second"]) expect(bodyHtml).toContain(`The ${w} part`);
+    expect(bodyHtml).toMatch(/<h2>Two<\/h2>/);
+    expect(bodyHtml).not.toMatch(/Leave a comment|More stories/);
+  });
+  it("takes no time over headings that follow one another (a report with thirty of them froze the app)", () => {
+    const html = `<html><body><article>${p("opening")}${Array.from({ length: 28 }, (_, i) => `<h3>Finding number ${i}</h3>`).join("")}${p("last")}</article></body></html>`;
+    const t = performance.now(), { bodyHtml } = extractArticle(html, "https://example.org/list");
+    expect(performance.now() - t).toBeLessThan(1000);
+    expect(bodyHtml).toContain("Finding number 27"); expect(bodyHtml).toContain("The last part");
+  });
+});
+
+describe("pages as the big sites write them", () => {
+  const p = (w: string, cls = "") => `<p${cls && ` class="${cls}"`}>${`The ${w} part says something worth reading at some length. `.repeat(6)}</p>`;
+  const page = (body: string, head = "") => `<html><head><title>A story</title>${head}</head><body>${body}</body></html>`;
+  it("Wired and Tom's Hardware call the article itself 'paywall'; a prompt to subscribe is no part of it", () => {
+    const { bodyHtml } = extractArticle(page(`<main><article><div>${p("opening")}<div class="body__inner-container">${p("second", "paywall")}${p("third", "paywall")}</div><div id="article-body" class="text-copy paywall-locker">${p("last")}</div><div class="paywall"><p>This post is for paid subscribers. Subscribe to read the rest of it.</p></div></div></article></main>`), "https://www.wired.com/story/x/");
+    for (const w of ["opening", "second", "third", "last"]) expect(bodyHtml).toContain(`The ${w} part`);
+    expect(bodyHtml).not.toContain("paid subscribers");
+  });
+  it("Ars Technica cuts one article into several blocks: all of them are the article, the next article is not", () => {
+    const { bodyHtml } = extractArticle(page(`<main><article><div class="post-content">${p("first")}</div><div>An ad</div><div class="post-content">${p("second")}</div></article><article><div class="post-content">${p("other")}</div></article></main>`), "https://arstechnica.com/x/");
+    expect(bodyHtml).toContain("The first part"); expect(bodyHtml).toContain("The second part"); expect(bodyHtml).not.toContain("The other part");
+  });
+  it("Quanta does the same with no article around them; the next story's teaser is not one of the pieces", () => {
+    const { bodyHtml } = extractArticle(page(`<main><div class="wrap"><div class="post__content">${p("first")}</div></div><div class="ad">An ad</div><div class="post__content">${p("second").repeat(2)}</div><div class="post__content">${p("third")}</div><div class="next-post"><div class="next-post__content"><p>Next article</p><p>Why Does Nature Rhyme?</p></div></div></main>`), "https://www.quantamagazine.org/x");
+    for (const w of ["first", "second", "third"]) expect(bodyHtml).toContain(`The ${w} part`);
+    expect(bodyHtml.indexOf("The first part")).toBeLessThan(bodyHtml.indexOf("The second part")); expect(bodyHtml).not.toContain("Nature Rhyme");
+  });
+  it("the post is the post, though a comment under it is longer (LessWrong, whose page comes in blocks a script puts in place)", () => {
+    const { bodyHtml } = extractArticle(page(`<div hidden id="S:5"><div class="PostsPage-postContent"><div><div>${p("first")}${p("second")}</div></div></div><div class="CommentsItem-body">${p("comment").repeat(4)}</div></div>`), "https://www.lesswrong.com/posts/x/y");
+    expect(bodyHtml).toContain("The first part"); expect(bodyHtml).toContain("The second part"); expect(bodyHtml).not.toContain("The comment part");
+  });
+  it("Business Insider keeps the article in what it calls a modal, beside a longer list of its other stories", () => {
+    const { bodyHtml } = extractArticle(page(`<section class="post-page"><ul>${`<li><a href="https://x.org/1">${"Another story with a long headline to read next. ".repeat(4)}</a></li>`.repeat(12)}</ul><section id="post-body" class="post-body"><div class="image-modal"><section class="post-body-content">${p("first")}${p("second")}</section></div></section></section>`), "https://www.businessinsider.com/x");
+    expect(bodyHtml).toMatch(/^<p>The first part/); expect(bodyHtml).toContain("The second part"); expect(bodyHtml).not.toContain("Another story");
+  });
+  it("words of two boxes, or of two cells, never run into one", () => {
+    const { bodyHtml } = extractArticle(page(`<article><div><div>2 May 2023</div><div>Zoe Kleinman</div></div>${p("only")}<table><tr><td>Born</td><td>1918</td></tr><tr><td>Died</td><td>1988</td></tr></table></article>`), "https://www.bbc.com/x");
+    expect(bodyHtml).toMatch(/^<p>2 May 2023<\/p><p>Zoe Kleinman<\/p><p>The only part/); expect(bodyHtml).toMatch(/<p>Born 1918<\/p><p>Died 1988<\/p>/);
+  });
+  it("the author is a name, never the address of a profile", () => {
+    const by = (head: string) => extractArticle(page(`<article>${p("only")}</article>`, head), "https://www.theguardian.com/x").author;
+    expect(by('<meta property="article:author" content="https://www.theguardian.com/profile/jane-doe"><script type="application/ld+json">{"author":[{"name":"Jane Doe"}]}</script>')).toBe("Jane Doe");
+    expect(by('<meta name="author" content="By Zoe Kleinman &amp; Chris Vallance">')).toBe("Zoe Kleinman & Chris Vallance");
+  });
+  it("a Wikipedia page with a star in its corner is the article all the same, and Wikipedia is its author", () => {
+    const html = page(`<div class="mw-indicators"><div class="mw-parser-output"><span><a href="https://en.wikipedia.org/wiki/FA"><img src="star.png"></a></span></div></div><main><div class="mw-parser-output"><div class="hatnote">For other uses, see Feynman (disambiguation).</div><table class="infobox"><tr><td>Born</td><td>1918</td></tr></table>${p("whole")}</div></main>`, '<script type="application/ld+json">{"author":{"@type":"Organization","name":"Contributors to Wikimedia projects"}}</script>');
+    const a = extractArticle(html, "https://en.m.wikipedia.org/wiki/Richard_Feynman");
+    expect(a.bodyHtml).toMatch(/^<p>The whole part/); expect(a.author).toBe("Wikipedia");
+  });
+  it("a page that only asks for JavaScript, or for proof of being human, is not an article", () => {
+    for (const x of ["JavaScript is not available. We’ve detected that JavaScript is disabled in this browser. Please enable JavaScript or switch to a supported browser to continue using x.com.", "This is an automated check to get rid of most bots. If you have JavaScript enabled, it should redirect you soon, and this page will not be seen again for a while.", "Sorry, you have been blocked. You are unable to access this site. This website is using a security service to protect itself from online attacks and robots."])
+      expect(() => extractArticle(page(`<div><p>${x}</p></div>`), "https://example.org/x")).toThrow("closed");
+    expect(extractArticle(page(`<article><h1>Enable JavaScript</h1>${p("first")}<p>Then enable JavaScript in the settings of your browser, and load the page again.</p>${p("second")}${p("third")}</article>`), "https://example.org/how").wordCount).toBeGreaterThan(150);
+  });
+
+  // distill.pub: 1,857 words of thanks and author lists were saved as the article, and nobody was told
+  it("a page that leaves its article to a script says so, and does not save what is left over", () => {
+    const thanks = "<h3>Acknowledgments</h3>" + `<p>${"We are deeply grateful to everybody who read a draft of this paper and wrote to us about it. ".repeat(20)}</p>`;
+    expect(() => extractArticle(page(`<d-article></d-article><d-appendix>${thanks}</d-appendix><script src="index.bundle.js"></script>`), "https://distill.pub/2021/multimodal-neurons/")).toThrow("closed");
+    expect(extractArticle(page(`<article> </article><article>${thanks}</article>`), "https://example.org/x").wordCount).toBeGreaterThan(300); // one empty place among others is a layout
+    expect(extractArticle(page(`<article><img src="a.png"></article><main>${thanks}</main>`), "https://example.org/x").wordCount).toBeGreaterThan(300); // a picture first
+    // an empty place that is no place for the article: what a machine reads, what is hidden, what stands beside it
+    for (const x of ['<meta itemprop="articleBody" content="x">', "<template><article></article></template>", "<aside><article></article></aside>", "<div hidden><article></article></div>", "<div><article class='card'></article></div>"])
+      expect(extractArticle(page(`<main>${thanks}${thanks.replace("Acknowledgments", "Dust")}${x}</main>`), "https://example.org/x").wordCount).toBeGreaterThan(300);
+  });
+  it("a figure that stands beside the text is part of the article, and of its two sizes one is kept", () => {
+    const img = (n: string, c: string) => `<img src="/${n}.webp" class="block ${c}" width="1500" height="1000" alt="A man in a gray shirt">`, side = (x: string) => `<aside class="post__aside">${x}</aside>`;
+    const a = extractArticle(page(`<article>${p("one")}${side(`<figure><div>${img("wide", "s:hidden m:hidden")}${img("narrow", "l:hidden")}</div><figcaption>Sam Bowman</figcaption></figure>`)}${p("two")}${side(`<h4>Related</h4><p>Ten other stories that you may want to read after this one is over</p><figure>${img("ad", "")}</figure>`)}
+      <div class="hidden md:block">${img("big", "")}</div><div class="md:hidden">${img("small", "")}</div>${p("three")}</article>`), "https://example.org/x", true).bodyHtml;
+    expect([...a.matchAll(/([a-z]+)\.webp/g)].map(m => m[1])).toEqual(["wide", "big"]); expect(a).toContain("<figcaption>Sam Bowman</figcaption>");
   });
 });
 
@@ -531,5 +636,18 @@ describe("YouTube caption track selection", () => {
   it("follows the spoken language of the auto captions over a misleading title", () => {
     const tracks = [{ baseUrl: "https://yt/es", languageCode: "es" }, { baseUrl: "https://yt/en-asr", languageCode: "en", kind: "asr" }, { baseUrl: "https://yt/en", languageCode: "en" }];
     expect(pickCaptionTrack(tracks, { title: "¿Por qué? El trabajo duro te condena" })?.baseUrl).toBe("https://yt/en");
+  });
+
+  it("picks Spanish instead of alphabetically-first Arabic when multiple ASR tracks exist", () => {
+    const tracks = [
+      { baseUrl: "https://yt/ar-asr", languageCode: "ar", kind: "asr" },
+      { baseUrl: "https://yt/en-asr", languageCode: "en", kind: "asr" },
+      { baseUrl: "https://yt/es-asr", languageCode: "es", kind: "asr" },
+    ];
+    const picked = pickCaptionTrack(tracks, {
+      title: "El trabajo duro te condena a la pobreza (¡Nadie te lo dijo!) | Schopenhauer",
+      description: "La pregunta incómoda sobre tu dinero y cómo pensar en la libertad.",
+    });
+    expect(picked?.languageCode).toBe("es");
   });
 });

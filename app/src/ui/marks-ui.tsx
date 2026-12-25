@@ -1,5 +1,6 @@
 // The reader's tools for marks: the selection bar, the sheet that edits one mark, and the marks panel.
 import "../core/i18n-reader";
+import { Icon, ICON } from "./icons";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { FunctionComponent } from "preact";
 import { COLORS, NOTE_MAX, kindOf, type Color, type Mark, type Style } from "../core/marks";
@@ -10,6 +11,7 @@ import { saveDoc, onDoc, readDoc } from "../core/docs";
 import { t } from "../core/i18n";
 import type { TagCount } from "../core/tags";
 import { TagChips } from "./tagbar";
+import { focusOnce } from "./sheet";
 
 // an unsaved note keeps an update from reloading the page
 function useBusyWhile(on: boolean, why: string) { useEffect(() => (on ? busy(why) : undefined), [on, why]); }
@@ -73,10 +75,10 @@ export function SelectionBar(p: {
       <div class="sel-row swatches"><Swatches onPick={p.onColor} />{p.onUnderline && <button class="st underline" title={t("marks.underline")} aria-label={t("marks.underline")} onClick={p.onUnderline}>U</button>}</div>
       {tagging ? (
         <div class="sel-row tagrow" role="group" aria-label={t("tags.label")}>
-          <input class="tagnew" autoFocus placeholder={t("tags.newPlaceholder")} aria-label={t("tags.newPlaceholder")} value={fresh} maxLength={40}
-            onInput={e => setFresh((e.target as HTMLInputElement).value)} onKeyDown={e => { if (e.key === "Enter") tag(fresh); if (e.key === "Escape") setTagging(false); }} />
+          <input class="tagnew" ref={focusOnce} placeholder={t("tags.newPlaceholder")} aria-label={t("tags.newPlaceholder")} value={fresh} maxLength={40}
+            onInput={e => setFresh((e.target as HTMLInputElement).value)} onKeyDown={e => { if (e.key === "Enter") tag(e.currentTarget.value); if (e.key === "Escape") setTagging(false); }} />
           {(p.tags ?? []).map(tg => <button key={tg} type="button" class="chip tag small" aria-label={t("tags.tag", { tag: tg })} onClick={() => tag(tg)}>{tg}</button>)}
-          <button type="button" class="icon" aria-label={t("reader.close")} onClick={() => setTagging(false)}>×</button>
+          <button type="button" class="icon" aria-label={t("reader.close")} onClick={() => setTagging(false)}><Icon d={ICON.close} size={20} /></button>
         </div>
       ) : (
         <div class="sel-row actions">
@@ -96,7 +98,9 @@ export function SelectionBar(p: {
 // how many mental models a passage is tied to, read from the stored document without loading the catalog
 const keptTies = (id: string) => { const d = (readDoc("ties") ?? {}) as Record<string, { s?: string }>; let n = 0; for (const k in d) if (k.startsWith(id + "~") && d[k]?.s === "kept") n++; return n; };
 
-export function MarkSheet(p: { m: Mark; x: number; y: number; focusNote?: boolean; bookTitle?: string; bookAuthor?: string; tags?: readonly (string | TagCount)[]; onAsk?: () => void; onSaveThought?: (noteText: string) => void; onClose: () => void }) {
+// a card opened low on the page moves up until its buttons are on screen (on a phone it is docked, styles.css)
+const useAboveEnd = (ref: { current: HTMLElement | null }) => useLayoutEffect(() => { const el = ref.current; if (!el) return; const r = el.getBoundingClientRect(); if (r.bottom > innerHeight - 8) el.style.top = `${Math.max(8, innerHeight - 8 - r.height)}px`; });
+export function MarkSheet(p: { m: Mark; x: number; y: number; focusNote?: boolean; bookTitle?: string; bookAuthor?: string; tags?: readonly (string | TagCount)[]; onAsk?: () => void; onLookUp?: () => void; onSaveThought?: (noteText: string) => void; onClose: () => void }) {
   const { m } = p;
   const [text, setText] = useState(m.note || "");
   const [name, setName] = useState(m.bookmark?.name || "");
@@ -109,21 +113,25 @@ export function MarkSheet(p: { m: Mark; x: number; y: number; focusNote?: boolea
   const shown = useRef(`${m.id}|${m.noteOp}`);
   useEffect(() => {
     const key = `${m.id}|${m.noteOp}`; if (key === shown.current) return; shown.current = key;
-    setText(m.note || ""); setName(m.bookmark?.name || ""); saved.current = m.note || "";
+    setText(m.note || ""); setName(m.bookmark?.name || ""); saved.current = m.note || ""; named.current = m.bookmark?.name || "";
   }, [m.id, m.noteOp]);
   useEffect(() => { if (p.focusNote) ta.current?.focus(); }, []);
-  useLayoutEffect(() => { const el = ref.current; if (!el) return; const r = el.getBoundingClientRect(); if (r.bottom > innerHeight - 8) el.style.top = `${Math.max(8, innerHeight - 8 - r.height)}px`; });
+  useAboveEnd(ref);
   const used = bytes(text), near = used > NOTE_MAX * 0.9;
   useBusyWhile(text !== saved.current, "note");
   const saveNote = async (resolve = false) => { if (text === saved.current && !resolve) return; const was = saved.current; saved.current = text; try { await setNote(m, text, resolve); } catch (e) { saved.current = was; fail(e); } };
   const up = (set: Parameters<typeof updateMark>[1]) => updateMark(m, set).catch(fail);
+  const named = useRef(name), saveName = () => { if (!m.bookmark || name === named.current) return; named.current = name; void up({ bookmark: { name } }); };
+  // closed by Back, Escape or a panel, the field never loses its focus: what was written is kept
+  const left = useRef(() => {}); left.current = () => { void saveNote(); saveName(); };
+  useEffect(() => () => left.current(), []);
   const k = kindOf(m);
   // the picker is a sibling, not a child: the sheet is transformed, and a transformed box would pin a fixed child to
   // itself instead of the screen
   return (<>
     <div ref={ref} class="popover sheet" dir="ltr" role="dialog" aria-label={t("marks.editMark")} style={{ left: Math.min(Math.max(180, p.x), innerWidth - 180) + "px", top: p.y + "px" }}>
       {m.bookmark ? (
-        <label class="field">{t("marks.bookmarkName")}<input value={name} maxLength={200} onInput={e => setName((e.target as HTMLInputElement).value)} onBlur={() => name !== m.bookmark!.name && up({ bookmark: { name } })} /></label>
+        <label class="field">{t("marks.bookmarkName")}<input value={name} maxLength={200} onInput={e => setName((e.target as HTMLInputElement).value)} onBlur={saveName} /></label>
       ) : (
         <div class="row swrow"><Swatches on={m.color} onPick={c => up({ color: c })} />
           <span class="styles">{(["fill", "underline", "strike"] as Style[]).map(s => <button key={s} class={`st ${s} ${(m.style || "fill") === s ? "on" : ""}`} aria-label={s} aria-pressed={(m.style || "fill") === s} disabled={!m.color} onClick={() => up({ style: s })}>{s === "fill" ? "A" : s === "underline" ? "U" : "S"}</button>)}</span>
@@ -146,6 +154,7 @@ export function MarkSheet(p: { m: Mark; x: number; y: number; focusNote?: boolea
         <button class={`chip ${m.loved ? "on" : ""}`} aria-pressed={!!m.loved} onClick={() => up({ loved: !m.loved })}>{t("marks.loved")}</button>
         {!m.bookmark && <button class={`chip ${m.sticky ? "on" : ""}`} aria-pressed={!!m.sticky} disabled={!m.sticky && !text.trim()} title={!text.trim() ? t("marks.writeNoteFirst") : ""}
           onClick={async () => { if (!m.sticky) await saveNote(); up({ sticky: m.sticky ? null : { side: "r", tint: m.color || "yellow" } }); }}>{t("marks.sticky")}</button>}
+        {p.onLookUp && !m.bookmark && <button type="button" class="chip" onClick={() => { void saveNote(); p.onLookUp!(); }}>{t("marks.lookUp")}</button>}
         {p.onAsk && !m.bookmark && <button class="chip" onClick={() => { void saveNote(); p.onAsk!(); }}>{t("marks.ask")}</button>}
         {p.onSaveThought && !m.bookmark && m.at?.exact && <button type="button" class="chip" onClick={() => { void saveNote(); p.onSaveThought!(text.trim()); p.onClose(); }}>{t("marks.saveThought")}</button>}
         {!m.bookmark && m.at?.exact && <button type="button" class={`chip ${keptTies(m.id) ? "on" : ""}`} onClick={() => { void import("./tie-picker").then(x => setPicker(() => x.TiePicker)).catch(console.warn); }}>{t("ties.chip")}{keptTies(m.id) ? ` (${keptTies(m.id)})` : ""}</button>}
@@ -153,7 +162,7 @@ export function MarkSheet(p: { m: Mark; x: number; y: number; focusNote?: boolea
       </div>
       <TagChips all={[...m.tags, ...(p.tags ?? [])]} on={m.tags} onToggle={tg => { toggleTag(m, tg).catch(fail); }} />
       <div class="row end">
-        <button class="link danger" onClick={async () => { await removeMark(m).catch(fail); p.onClose(); toast(t("marks.removed", { kind: t(k === "bookmark" ? "marks.kindBookmark" : k === "highlight" ? "marks.kindHighlight" : "marks.kindNote") }), { action: { label: t("marks.undo"), run: () => { restoreMark(m).catch(fail); } } }); }}>{t("marks.remove")}</button>
+        <button class="link danger" onClick={async () => { await saveNote(); await removeMark(m).catch(fail); p.onClose(); toast(t("marks.removed", { kind: t(k === "bookmark" ? "marks.kindBookmark" : k === "highlight" ? "marks.kindHighlight" : "marks.kindNote") }), { action: { label: t("marks.undo"), run: () => { restoreMark(m).catch(fail); } } }); }}>{t("marks.remove")}</button>
         <button class="btn" onClick={async () => { await saveNote(m.conflicts.length > 0 && text !== saved.current); p.onClose(); }}>{t("marks.done")}</button>
       </div>
     </div>
@@ -166,12 +175,18 @@ export function NoteDraft(p: { x: number; y: number; sticky: boolean; onSave: (t
   const [sticky, setSticky] = useState(p.sticky);
   const used = bytes(text);
   useBusyWhile(text.trim() !== "", "note");
+  const ref = useRef<HTMLDivElement>(null); useAboveEnd(ref);
+  // closed by the system's Back, or by leaving the page: what was written is a note, only Cancel throws it away
+  const said = useRef(false), left = useRef(() => {}); left.current = () => { if (!said.current && text.trim()) void p.onSave(text, sticky).catch(fail); };
+  useEffect(() => () => left.current(), []);
+  const end = () => { said.current = true; p.onClose(); };
+  const save = () => { said.current = true; p.onSave(text, sticky).then(p.onClose, e => { said.current = false; fail(e); }); };
   return (
-    <div class="popover sheet" dir="ltr" role="dialog" aria-label={sticky ? t("marks.newSticky") : t("marks.newNote")} style={{ left: Math.min(Math.max(180, p.x), innerWidth - 180) + "px", top: p.y + "px" }}>
-      <textarea autoFocus placeholder={sticky ? t("marks.stickyNote") : t("marks.note")} value={text} rows={4} aria-label={t("marks.note")} onInput={e => setText((e.target as HTMLTextAreaElement).value)}
-        onKeyDown={e => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && text.trim()) p.onSave(text, sticky).then(p.onClose, fail); }} />
+    <div ref={ref} class="popover sheet" dir="ltr" role="dialog" aria-label={sticky ? t("marks.newSticky") : t("marks.newNote")} style={{ left: Math.min(Math.max(180, p.x), innerWidth - 180) + "px", top: p.y + "px" }}>
+      <textarea ref={focusOnce} placeholder={sticky ? t("marks.stickyNote") : t("marks.note")} value={text} rows={4} aria-label={t("marks.note")} onInput={e => setText((e.target as HTMLTextAreaElement).value)}
+        onKeyDown={e => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && text.trim()) save(); }} />
       {used > NOTE_MAX * 0.9 && <small class={used > NOTE_MAX ? "danger" : "muted"}>{t("marks.kb", { used: Math.round(used / 1024), max: NOTE_MAX / 1024 })}</small>}
-      <div class="row end"><label class="check grow"><input type="checkbox" checked={sticky} onChange={e => setSticky((e.target as HTMLInputElement).checked)} />{t("marks.inMargin")}</label><button class="link" onClick={p.onClose}>{t("marks.cancel")}</button><button class="btn" disabled={!text.trim() || used > NOTE_MAX} onClick={() => p.onSave(text, sticky).then(p.onClose, fail)}>{t("marks.save")}</button></div>
+      <div class="row end"><label class="check grow"><input type="checkbox" checked={sticky} onChange={e => setSticky((e.target as HTMLInputElement).checked)} />{t("marks.inMargin")}</label><button class="link" onClick={end}>{t("marks.cancel")}</button><button class="btn" disabled={!text.trim() || used > NOTE_MAX} onClick={save}>{t("marks.save")}</button></div>
     </div>
   );
 }

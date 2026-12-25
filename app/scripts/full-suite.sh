@@ -14,24 +14,8 @@ npx tsc --noEmit -p . || echo "SUITEFAIL tsc"
 npm test >/tmp/unit.log 2>&1 && tail -5 /tmp/unit.log || echo "SUITEFAIL unit"
 spec/check.sh > /tmp/tlc.log 2>&1 && tail -2 /tmp/tlc.log || echo "SUITEFAIL tlc"
 VIC_BASE=/vicaria/next/ npm run build > /tmp/build.log 2>&1 || echo "SUITEFAIL build"
-(node bench/serve.mjs dist 47812 /vicaria/next >/dev/null 2>&1 &); sleep 1
-U=http://127.0.0.1:47812/vicaria/next
-for t in legacy marks background shelf sync wiser progress providers backup iteration3 iteration4 podcast library400 wikisource tree mixed; do timeout 600 node e2e/$t.e2e.mjs $U 2>&1 | rg -v "Failed to load resource" | tail -4 || true; [ ${PIPESTATUS[0]} = 0 ] || echo "SUITEFAIL $t"; done
-timeout 600 node e2e/paint.fuzz.mjs 2>&1 | tail -3; [ ${PIPESTATUS[0]} = 0 ] || echo "SUITEFAIL paint"
-mkdir -p /tmp/taste/ask; timeout 600 node e2e/ask.e2e.mjs $U /tmp/taste/ask 2>&1 | rg -v "Failed to load resource" | tail -5; [ ${PIPESTATUS[0]} = 0 ] || echo "SUITEFAIL ask"
-timeout 600 node e2e/pdf.e2e.mjs $U /tmp/taste/pdf 2>&1 | rg -v "Failed to load resource" | tail -4; [ ${PIPESTATUS[0]} = 0 ] || echo "SUITEFAIL pdf"
-mkdir -p /tmp/taste/ideas /tmp/taste/p8
-timeout 900 node e2e/ideas.e2e.mjs $U /tmp/taste/ideas 2>&1 | rg -v "Failed to load resource|GL Driver" | tail -4; [ ${PIPESTATUS[0]} = 0 ] || echo "SUITEFAIL ideas"
-timeout 600 node e2e/listen.e2e.mjs $U 2>&1 | rg -v "Failed to load resource" | tail -4; [ ${PIPESTATUS[0]} = 0 ] || echo "SUITEFAIL listen"
-timeout 900 node e2e/firstrun.e2e.mjs $U 2>&1 | rg -v "Failed to load resource" | tail -4; [ ${PIPESTATUS[0]} = 0 ] || echo "SUITEFAIL firstrun"
-timeout 600 node e2e/errors.e2e.mjs $U /tmp/taste/p8 2>&1 | rg -v "Failed to load resource" | tail -4; [ ${PIPESTATUS[0]} = 0 ] || echo "SUITEFAIL errors"
-timeout 900 node e2e/axe.e2e.mjs $U 2>&1 | tail -6; [ ${PIPESTATUS[0]} = 0 ] || echo "SUITEFAIL axe"
-timeout 600 node e2e/i18n.e2e.mjs $U 2>&1 | rg -v "Failed to load resource" | tail -4; [ ${PIPESTATUS[0]} = 0 ] || echo "SUITEFAIL i18n"
-timeout 900 node e2e/updates.e2e.mjs 2>&1 | tail -4; [ ${PIPESTATUS[0]} = 0 ] || echo "SUITEFAIL updates"
+node e2e/all.mjs || echo "SUITEFAIL e2e"
 timeout 900 node bench/run.mjs --json /tmp/bench.json 2>&1 | tail -12; [ ${PIPESTATUS[0]} = 0 ] || echo "SUITEFAIL budgets"
-# the core screens again in Playwright's WebKit with an iPad profile (install: npx playwright install webkit)
-# (ask runs with the service worker blocked: Playwright's WebKit does not route requests of a page a service worker controls;
-# firstrun is left out: Safari has a speech recognizer, so the Whisper row it checks is not offered there)
-for t in legacy marks shelf i18n errors axe pdf ideas updates; do VIC_ENGINE=webkit timeout 900 node e2e/$t.e2e.mjs $U 2>&1 | rg -v "Failed to load resource|Cross-Origin" | tail -3; [ ${PIPESTATUS[0]} = 0 ] || echo "SUITEFAIL webkit-$t"; done
-for t in ask wiser; do VIC_NOSW=1 VIC_ENGINE=webkit timeout 900 node e2e/$t.e2e.mjs $U 2>&1 | rg -v "Failed to load resource|Cross-Origin" | tail -3; [ ${PIPESTATUS[0]} = 0 ] || echo "SUITEFAIL webkit-$t"; done
+# again in Playwright's WebKit with an iPad profile (install: npx playwright install webkit)
+VIC_ENGINE=webkit node e2e/all.mjs || echo "SUITEFAIL webkit"
 echo ALLDONE

@@ -1,0 +1,8 @@
+<resources>
+    <string name="share_saved">Guardado en Vicaria</string>
+    <string name="share_open">Abrir</string>
+    <string name="share_files">%1$d archivos</string>
+    <string name="share_failed">No se guardó</string>
+    <string name="share_unreadable">La otra app no dejó que Vicaria leyera este archivo. Guárdalo en Descargas y compártelo desde ahí.</string>
+    <string name="share_unsupported">Vicaria lee archivos EPUB y PDF. %1$s no es ninguno de los dos.</string>
+</resources>

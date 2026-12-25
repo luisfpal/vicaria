@@ -17,7 +17,7 @@ for (const [loc, lines] of Object.entries(TEXT)) {
   ["library", "reader", "marks", "ask", "card", "ideas", "places", "listen"].forEach((n, i) => copyFileSync(`${media}${n}-phone-light.jpg`, `${dir}phoneScreenshots/${i + 1}-${n}.jpg`));
   await p.setContent(`<body style="margin:0;width:1024px;height:500px;background:#b4532a;overflow:hidden;position:relative;font-family:Georgia,serif;color:#f7f4ee">
     <img src="${icon}" style="position:absolute;left:56px;top:56px;width:84px;height:84px;border-radius:19px">
-    <div style="position:absolute;left:56px;top:176px;font-size:40px;line-height:1.2;font-weight:700;width:520px">${lines.join("<br>")}</div>
+    <div style="position:absolute;left:56px;top:176px;font-size:${loc === "es-ES" ? 34 : 40}px;line-height:1.2;font-weight:700;width:520px">${lines.join("<br>")}</div>
     <div style="position:absolute;left:56px;top:420px;font:600 20px system-ui,sans-serif;opacity:.85">Vicaria</div>
     <img src="${uri("ask-phone-light.jpg")}" style="position:absolute;left:620px;top:44px;width:190px;border-radius:18px;box-shadow:0 8px 30px rgba(0,0,0,.35)">
     <img src="${uri("ideas-phone-light.jpg")}" style="position:absolute;left:830px;top:96px;width:190px;border-radius:18px;box-shadow:0 8px 30px rgba(0,0,0,.35)"></body>`);

@@ -9,13 +9,15 @@ import { alignReading, type ReadResult } from "../core/read-along";
 import { recordUtteranceVad, speakMarkdown, stopSpeaking } from "../ai/speak";
 import { transcribe, canRecord } from "../ai/whisper";
 import { listeningReady } from "./mic";
+import { hush } from "../core/sound";
+import { Icon, ICON } from "./icons";
+import "./now-playing.css";
 import { t } from "../core/i18n";
+import { colour } from "../core/highlights";
 
 const GOOD = 0.85; // share of words heard for a sentence to count as read
 type Phase = "starting" | "listening" | "checking" | "good" | "stumble" | "error";
-const H = (globalThis as unknown as { CSS?: { highlights?: Map<string, unknown> } }).CSS?.highlights;
-const Hl = (globalThis as unknown as { Highlight?: new (...r: Range[]) => unknown }).Highlight;
-const paint = (name: string, ranges: (Range | null)[]) => { if (!H || !Hl) return; const rs = ranges.filter((r): r is Range => !!r); if (rs.length) H.set(name, new Hl(...rs)); else H.delete(name); };
+const paint = (name: string, ranges: (Range | null)[]) => colour(name, ranges.filter((r): r is Range => !!r));
 
 export function ReadAlongBar(p: { prose: HTMLElement; startBlock: number; lang: string; author?: string; onClose: () => void }) {
   const list = useMemo<Utt[]>(() => utterances(p.prose, 0, p.lang, p.author).filter(u => !u.heading) /* the title and the byline are not for reading practice */, []);
@@ -28,7 +30,7 @@ export function ReadAlongBar(p: { prose: HTMLElement; startBlock: number; lang: 
   const stop = useRef<AbortController | null>(null);
   const u = list[k];
 
-  useEffect(() => () => { stop.current?.abort(); stopSpeaking(); paint("vic-reading", []); paint("vic-missed", []); }, []);
+  useEffect(() => { hush(); return () => { stop.current?.abort(); stopSpeaking(); paint("vic-reading", []); paint("vic-missed", []); }; }, []);
   useEffect(() => {
     if (!u) return;
     let live = true;
@@ -64,17 +66,19 @@ export function ReadAlongBar(p: { prose: HTMLElement; startBlock: number; lang: 
     : phase === "good" ? t("readAlong.good") : phase === "stumble" ? (missed.length ? t("readAlong.stumble", { word: missed[0].word }) : t("readAlong.notHeard"))
     : phase === "error" ? t("readAlong.needsMic") : t("readAlong.starting");
   return (
-    <div class="listenbar readalong" dir="ltr" role="toolbar" aria-label={t("readAlong.label")} data-heard={heardText}>
-      <span class="lstatus msg" aria-live="polite">{status}</span>
-      <span class={`ralevel ${phase === "listening" ? "on" : ""}`} aria-hidden="true"><i style={{ transform: `scaleY(${0.2 + level * 0.8})` }} /></span>
-      {phase === "stumble" && <>
-        <button class="chip" onClick={() => void speakMarkdown(missed.length ? missed[0].word : u.speech, p.lang)}>{t("readAlong.hearWord")}</button>
-        <button class="chip" onClick={() => void speakMarkdown(u.speech, p.lang)}>{t("readAlong.hearSentence")}</button>
-        <button class="chip" onClick={() => { stopSpeaking(); setRound(n => n + 1); }}>{t("readAlong.again")}</button>
-      </>}
-      <button class="chip" onClick={() => { stopSpeaking(); setK(x => Math.min(list.length - 1, x + 1)); }}>{t("readAlong.next")}</button>
-      <span class="lleft">{k + 1}/{list.length}</span>
-      <button class="icon close" aria-label={t("readAlong.stop")} onClick={p.onClose}>×</button>
+    <div class="player readalong" dir="ltr" role="toolbar" aria-label={t("readAlong.label")} data-heard={heardText}>
+      <p class="ra-status" aria-live="polite">{status}</p>
+      <div class="ra-row">
+        <span class={`ra-level ${phase === "listening" ? "on" : ""}`} aria-hidden="true"><i style={{ transform: `scaleY(${0.2 + level * 0.8})` }} /></span>
+        {phase === "stumble" && <>
+          <button class="chip" onClick={() => void speakMarkdown(missed.length ? missed[0].word : u.speech, p.lang)}>{t("readAlong.hearWord")}</button>
+          <button class="chip" onClick={() => void speakMarkdown(u.speech, p.lang)}>{t("readAlong.hearSentence")}</button>
+          <button class="chip" onClick={() => { stopSpeaking(); setRound(n => n + 1); }}>{t("readAlong.again")}</button>
+        </>}
+        <button class="chip" onClick={() => { stopSpeaking(); setK(x => Math.min(list.length - 1, x + 1)); }}>{t("readAlong.next")}</button>
+        <span class="ra-left">{k + 1}/{list.length}</span>
+      </div>
+      <button class="pl-key pl-x" aria-label={t("readAlong.stop")} onClick={p.onClose}><Icon d={ICON.close} size={20} w={2} /></button>
     </div>
   );
 }

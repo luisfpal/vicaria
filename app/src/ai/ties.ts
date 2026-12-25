@@ -4,7 +4,8 @@
 // and models that exist, at most two models a passage, a short reason.
 import { activeRoute, stream, type Part, type Route } from "./providers";
 import { allDisciplines, allModels, modelInfo, splitKey, tieKey, type Lang, type Passage, type Ties } from "../core/tree";
-import { passages as readBookPassages } from "../core/read";
+import { planSearch, type Plan } from "./library-ask";
+import type { Ask, Evidence } from "./library-search";
 import { analyzeSource, inferSubject } from "../core/subjects";
 
 export const BATCH = 30, MAX_PASSAGES = 90;
@@ -258,6 +259,7 @@ export interface LibraryBrainBook {
   author: string;
   kind?: string;
   tags?: string[];
+  language?: string;
 }
 
 export interface LibraryBrainContext {
@@ -269,7 +271,11 @@ export interface LibraryBrainContext {
   mentors?: string[];
   skill?: { name: string; prompt: string } | null;
   spoken?: boolean;
+  shelf?: string; // the one shelf this chat reads; everything above and the search hold only what stands on it
+  search: (ask: Ask) => Promise<Evidence[]>; // all of `books`, in the worker (ui/library-search.ts)
 }
+// what an answer may cite: "3.1" is the first passage of the third source
+export interface LibrarySource { id: string; book: string; title: string; kind?: string; section: number; block: number }
 
 function queryTerms(q: string): string[] {
   return [...new Set(
@@ -286,62 +292,8 @@ function normHay(s: string): string {
   return s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
 }
 
-// Lazily retrieve top matching text excerpts directly from books/articles in IndexedDB so even
-// unhighlighted books, essays, and X posts contribute grounded evidence to the Library Brain.
-export async function retrieveLibraryExcerpts(
-  question: string,
-  books: LibraryBrainBook[],
-  maxBooks = 6,
-  maxExcerpts = 8,
-): Promise<{ bookId: string; title: string; author: string; text: string }[]> {
-  if (!books.length) return [];
-  const terms = queryTerms(question);
-  const rankedBooks = books
-    .map((b, idx) => {
-      const hay = normHay(`${b.title} ${b.author} ${(b.tags || []).join(" ")}`);
-      let score = 0;
-      for (const term of terms) if (hay.includes(term)) score += 4;
-      score += Math.max(0, 1 - idx * 0.02);
-      return { b, score };
-    })
-    .sort((a, b) => b.score - a.score)
-    .slice(0, maxBooks);
-
-  const candidates: { bookId: string; title: string; author: string; text: string; score: number }[] = [];
-  await Promise.all(
-    rankedBooks.map(async ({ b }) => {
-      try {
-        const ps = await readBookPassages(b.id);
-        if (!ps || !ps.length) return;
-        const scored = ps.map((p, pi) => {
-          const hay = normHay(`${p.chapter} ${p.text}`);
-          let score = 0;
-          for (const term of terms) if (hay.includes(term)) score += 3;
-          if (score === 0 && p.text.length >= 160 && pi < 24) score = 0.4 + Math.min(0.4, p.text.length / 1000);
-          return { p, score };
-        });
-        scored.sort((a, b) => b.score - a.score);
-        for (const item of scored.slice(0, 2)) {
-          if (item.score > 0 && item.p.text.trim().length >= 50) {
-            candidates.push({
-              bookId: b.id,
-              title: b.title,
-              author: b.author,
-              text: item.p.text.trim().slice(0, 340),
-              score: item.score,
-            });
-          }
-        }
-      } catch { /* ignore unreadable book cache */ }
-    }),
-  );
-  candidates.sort((a, b) => b.score - a.score);
-  return candidates.slice(0, maxExcerpts).map(({ bookId, title, author, text }) => ({ bookId, title, author, text }));
-}
-
-// Library Brain AI chat (100% local retrieval over the entire interconnected network of ideas):
-// combines books/essays/posts, highlights & notes, full-text excerpts from unhighlighted books,
-// active mental models, verified lattice links, saved Thoughts, and an optional active Skill lens.
+// The library chat: a plan of what to look for, a search of every source on the device, and an answer that rests on
+// numbered passages the reader can open. Mental models, links and saved thoughts come along only when they match.
 export async function askLibrary(
   route: Route,
   key: string,
@@ -351,40 +303,29 @@ export async function askLibrary(
   lang: Lang,
   onDelta?: (chunk: string) => void,
   signal?: AbortSignal,
-): Promise<string> {
-  const terms = queryTerms(question);
+  onSources?: (s: LibrarySource[]) => void,
+): Promise<{ text: string; sources: LibrarySource[] }> {
+  // spoken answers start at once: they search with the words alone
+  const plan: Plan = ctx.spoken ? { kind: "find", queries: [question, ...history.filter(h => h.role === "user").slice(-1).map(h => h.content.slice(0, 200))], items: [] } : await planSearch(route, key, ctx.books, history, question, signal);
+  const wide = plan.kind !== "find";
+  const evidence = await ctx.search({ queries: plan.queries, items: plan.items, wide, own: ctx.passages.map(p => ({ book: p.book, text: p.text, note: p.note })), max: ctx.spoken ? 8 : wide ? 22 : 16, chars: ctx.spoken ? 7000 : wide ? 24_000 : 17_000 });
+  const order = [...new Set(evidence.map(e => e.book))], byId = new Map(ctx.books.map(b => [b.id, b])), nth = new Map<string, number>();
+  const cited = evidence.map(e => { const k = (nth.get(e.book) ?? 0) + 1; nth.set(e.book, k); return { e, id: `${order.indexOf(e.book) + 1}.${k}` }; });
+  const sources: LibrarySource[] = cited.map(({ e, id }) => ({ id, book: e.book, title: byId.get(e.book)?.title ?? "", kind: byId.get(e.book)?.kind, section: e.section, block: e.block }));
+  onSources?.(sources);
+  const terms = queryTerms(`${question} ${plan.queries.join(" ")}`);
 
-  // 1. Highlights & notes across books with diversity cap so multiple authors contribute
-  const scoredPassages = ctx.passages.map(p => {
-    const hay = normHay(`${p.title} ${p.text} ${p.note}`);
-    let score = p.note ? 1.5 : 0.5;
-    for (const term of terms) if (hay.includes(term)) score += 3.5;
-    return { p, score };
-  });
-  scoredPassages.sort((a, b) => b.score - a.score);
-  const pickedPassages: Passage[] = [];
-  const perBook = new Map<string, number>();
-  for (const { p } of scoredPassages) {
-    const cnt = perBook.get(p.book) ?? 0;
-    if (cnt >= 3 && pickedPassages.length < 18) continue;
-    perBook.set(p.book, cnt + 1);
-    pickedPassages.push(p);
-    if (pickedPassages.length >= 24) break;
-  }
-
-  // 2. Full-text excerpts from books/articles (crucial when highlights are sparse or question hits unhighlighted books)
-  const excerpts = await retrieveLibraryExcerpts(question, ctx.books, 6, pickedPassages.length < 6 ? 10 : 6);
-
-  // 3. Mental models ranked by relevance + tied book richness
+  // Mental models the question touches (all of them wait in a lens)
   const scoredModels = ctx.models
     .map(m => {
       const hay = normHay(`${m.name} ${m.discipline} ${m.line} ${m.books.join(" ")}`);
-      let score = m.books.length > 0 ? 2 + Math.min(3, m.books.length * 0.5) : 0.2;
+      let score = 0;
       for (const term of terms) if (hay.includes(term)) score += 4;
       return { m, score };
     })
-    .sort((a, b) => b.score - a.score)
-    .slice(0, 30)
+    .filter(x => x.score > 0 || ctx.skill)
+    .sort((a, b) => b.score - a.score || b.m.books.length - a.m.books.length)
+    .slice(0, 12)
     .map(x => x.m);
 
   // 4. Verified / active lattice links
@@ -395,6 +336,7 @@ export async function askLibrary(
       for (const term of terms) if (hay.includes(term)) score += 3;
       return { l, score };
     })
+    .filter(x => x.score > 1 || wide)
     .sort((a, b) => b.score - a.score)
     .slice(0, 14)
     .map(x => x.l);
@@ -407,8 +349,9 @@ export async function askLibrary(
       for (const term of terms) if (hay.includes(term)) score += 3.5;
       return { th, score };
     })
+    .filter(x => x.score > 0.5 || wide)
     .sort((a, b) => b.score - a.score)
-    .slice(0, 18)
+    .slice(0, 12)
     .map(x => x.th);
 
   // Rank library catalog by query relevance so large libraries (100+ items) never lose relevant works
@@ -425,7 +368,7 @@ export async function askLibrary(
 
   const ctxLines: string[] = [];
   if (rankedCatalog.length) {
-    ctxLines.push(`Reader's entire reading library (${ctx.books.length} books, articles, videos, and posts):`);
+    ctxLines.push(`${ctx.shelf ? `Everything on the reader's shelf "${ctx.shelf}"` : "Everything the reader has saved"} (${ctx.books.length} sources: books, essays, posts, PDFs, videos, podcasts). A title here is not evidence of what it says:`);
     ctxLines.push(rankedCatalog.map(b => {
       const a = analyzeSource({ title: b.title, author: b.author, kind: b.kind });
       if (a.focus === "subject-first" && a.subjects.length) {
@@ -456,18 +399,13 @@ export async function askLibrary(
       ctxLines.push(`- ${l.from} [${l.rel}] ${l.to}${l.note ? `: ${l.note.slice(0, 140)}` : ""}`);
     }
   }
-  if (pickedPassages.length) {
-    ctxLines.push("Relevant highlights & notes from the reader's library:");
-    for (const p of pickedPassages) {
-      ctxLines.push(`- [${p.title}]: "${p.text.slice(0, 320)}"${p.note ? ` (Note: ${p.note.slice(0, 160)})` : ""}`);
+  if (cited.length) {
+    ctxLines.push(`Passages found ${ctx.shelf ? "on this shelf" : "in the library"} for this question. These, and only these, show what the sources say:`);
+    for (const { e, id } of cited) {
+      const b = byId.get(e.book);
+      ctxLines.push(`[${id}] ${b?.title ?? ""}${b?.author ? `, ${b.author}` : ""} (${b?.kind ?? "book"})${e.chapter && e.chapter !== b?.title ? `, ${e.chapter}` : ""}: "${e.text}"${e.own.length ? ` The reader's note here: ${e.own.join(" / ")}` : ""}`);
     }
-  }
-  if (excerpts.length) {
-    ctxLines.push("Direct excerpts from books and articles in the reader's library:");
-    for (const ex of excerpts) {
-      ctxLines.push(`- [${ex.title}${ex.author ? ` by ${ex.author}` : ""}]: "${ex.text}"`);
-    }
-  }
+  } else ctxLines.push(`The search found no passage for this question ${ctx.shelf ? "on this shelf" : "in the library"}.`);
   if (pickedThoughts.length) {
     ctxLines.push("Reader's saved Clips, phrases, and reflections:");
     for (const th of pickedThoughts) {
@@ -478,7 +416,10 @@ export async function askLibrary(
 
   const fallbackLang = lang === "es" ? "Spanish" : "English";
   const system = [
-    "You are the thinking voice of the reader's entire reading library, lattice of mental models, and chosen mentors. Synthesize ideas across their books, essays, YouTube videos, posts, highlights, saved thoughts, mental models, and the people they want to learn from as one coherent mind, putting thinkers and disciplines into dialogue.",
+    ctx.shelf ? `The reader chose to talk with one shelf of their library, "${ctx.shelf}". Below is only what stands on it. When it does not hold the answer, say that this shelf does not cover it; the rest of their library was not searched, so never say what it holds.` : "",
+    `You answer a reader from ${ctx.shelf ? "what they put on this shelf" : "everything they have saved"}: books, essays, posts, PDFs, videos and podcasts, with their own highlights and notes. A two-line post and a six-hundred-page book are both sources; weigh what each says and how it supports it, not its format or its length. Put them into dialogue, and begin with the answer.`,
+    `Say about a source only what its passages below show. When they do not answer the question, say so in one sentence and say what ${ctx.shelf ? "the shelf" : "the library"} does hold on it. Your own knowledge may add context, marked as such ("beyond your ${ctx.shelf ? "shelf" : "library"}"), never as something a source says.`,
+    plan.kind === "compare" ? 'The reader wants sources set against each other. Open with one sentence: do they disagree, and on what. Then at most three points, strongest first, each under 90 words: a ## heading that is the question they share, a line for each side with its citation, and a last line that begins with the kind of difference in bold: **Real contradiction** (both cannot be right), **Different cases** (each is right in its own; name the cases) or **Different emphasis** (these labels, like the headings, in the language of your reply), and says how to choose or how to hold both. Two sources disagree only when they answer the same question differently: leave out any point where they turn out to agree or to speak of different things. One true disagreement is a better answer than three thin ones; when there is none, say so and show the closest thing to it. Every point cites at least two different sources.' : "",
     "Distinguish the thinker/subject from the biographer, compiler, or YouTube channel uploader: for example, a biography of Steve Jobs by Walter Isaacson is about Steve Jobs, an Almanack of Naval Ravikant is about Naval Ravikant, and a video about Schopenhauer is about Arthur Schopenhauer. Credit and voice the actual thinker, not the compiler or channel.",
     `Reply in the language of the reader's latest message (default to ${fallbackLang} if unclear). If the reader speaks or writes in Spanish, reply in natural neutral Spanish; if in English, reply in crisp English. Never use em dashes.`,
     ctx.skill ? `Active lens / custom skill ("${ctx.skill.name}"): ${ctx.skill.prompt}` : "",
@@ -486,7 +427,7 @@ export async function askLibrary(
       ? SPOKEN_VOICE_RULES
       : [
           'Write crisp, structured markdown (short ## headings, **bold** key terms, concise lists where helpful, and plain connected prose). Use LaTeX ($...$ or $$...$$) when math clarifies, or a ```diagram JSON block when a visual map beats prose: {"type":"cycle"|"process"|"cause"|"map","title":"...","nodes":[{"id":"a","label":"2 to 5 words"}],"edges":[{"from":"a","to":"b","label":"1 to 3 words"}]}.',
-          "Cite exact book, article, or video titles from the library in brackets like [Meditations] whenever drawing from them. When bringing in insights from the reader's chosen mentors who do not yet have a saved book in the library, label those clearly as mentor perspective rather than a library citation.",
+          "Be brief: under 350 words unless the reader asks for more. Quote only words that stand in the passage, exactly as they stand. After every claim taken from a source, cite its passage with the number in brackets, like [3.1] or [3.1, 5.2]. Use only the numbers given above the passages. Name the source in your sentence too. A view of a mentor with no passage here is labelled as such, without a number.",
           "At the very end, on its own line, add \"FOLLOWUPS:\" followed by 3 short, specific follow-up questions separated by \" | \".",
         ].join("\n\n"),
     ctxLines.filter(Boolean).join("\n\n"),
@@ -498,7 +439,7 @@ export async function askLibrary(
     { role: "user", content: question },
   ];
   const res = await stream(route, key, msgs, { maxTokens: ctx.spoken ? 260 : 4096, onText: onDelta, signal });
-  return res.text;
+  return { text: res.text, sources };
 }
 
 // ---- Vision extraction for infographic / book-note slides (X carousels & figures) ----

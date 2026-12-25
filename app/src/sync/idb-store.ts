@@ -1,7 +1,7 @@
 // The sync store over this device's database: the op log, the original book files, and chunks of books still
 // arriving (kept in "partials" as [sha256, chunk number] so a cut transfer resumes).
 import type { SyncStore, BookHave } from "./protocol";
-import { allOps, mergeOps, device } from "../core/ops";
+import { allOps, mergeOps, device, resolver } from "../core/ops";
 import { getAll, getAllKeys, put, del, get } from "../core/idb";
 import { listBooks } from "../core/read";
 import { readOriginal } from "../core/originals";
@@ -22,11 +22,13 @@ export async function idbStore(lib: string, addBook: (bytes: Uint8Array) => Prom
       return (await listBooks()).map(b => ({ sha: b.sha256, size: b.size, t: t.get(b.id) }));
     },
     async wants(offered) {
-      const here = new Set((await listBooks()).map(b => b.sha256));
-      const ops = await allOps(), states = shelfStates(ops), t = recent(ops);
+      const books = await listBooks(), here = new Set(books.map(b => b.sha256)), ids = new Set(books.map(b => b.id));
+      const ops = await allOps(), r = resolver(ops), states = shelfStates(ops, r), t = recent(ops);
+      // a copy that gave way to one that is here is not fetched back from a device that still has it
+      const past = (sha: string) => { const id = sha.slice(0, 16), now = r.bookOf({ v: { book: id } })!; return states.get(now)?.state === "trash" || now !== id && ids.has(now); };
       const trashed = new Set(((await get<{ sha256: string }[]>("kv", "trash")) ?? []).map(x => x.sha256));
       return offered
-        .filter(b => typeof b.sha === "string" && /^[0-9a-f]{64}$/.test(b.sha) && !here.has(b.sha) && !trashed.has(b.sha) && states.get(b.sha.slice(0, 16))?.state !== "trash")
+        .filter(b => typeof b.sha === "string" && /^[0-9a-f]{64}$/.test(b.sha) && !here.has(b.sha) && !trashed.has(b.sha) && !past(b.sha))
         .sort((a, b) => (t.get(b.sha.slice(0, 16)) ?? b.t ?? 0) - (t.get(a.sha.slice(0, 16)) ?? a.t ?? 0) || a.size - b.size)
         .map(b => b.sha);
     },

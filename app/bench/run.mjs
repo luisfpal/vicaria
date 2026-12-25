@@ -228,16 +228,13 @@ await browser.close(); server.close();
 
 // bundle size
 const html = readFileSync(dist + "index.html", "utf8");
-// every script the first page loads: the entry and the chunks it imports (modulepreload links)
-const initial = [...new Set([...html.matchAll(/(?:src|href)="[^"]*\/(assets\/[^"]+\.js)"/g)].map(m => m[1]))];
-const initialKb = initial.reduce((n, f) => n + gzipSync(readFileSync(dist + f), { level: 9 }).length, 0) / 1024;
-// what opening a book adds: the reader chunk and every chunk it imports statically, less what the first page loaded
-// (the answer renderer once slipped into a chunk the reader shares, and opening any book fetched 21 KB more)
+// scripts, by what the reader does: the first page, then what opening a book adds, then what the first sound adds (the
+// answer renderer once slipped into a chunk the reader shares, and opening any book fetched 21 KB more)
 const statics = f => [...readFileSync(dist + f, "utf8").matchAll(/(?:from|import)\s*"\.\/([^"]+\.js)"/g)].map(m => "assets/" + m[1]);
-const closure = roots => { const seen = new Set(), todo = [...roots]; while (todo.length) { const f = todo.pop(); if (!seen.has(f)) { seen.add(f); todo.push(...statics(f)); } } return seen; };
-const first = closure(initial), readerChunk = readdirSync(dist + "assets").find(f => /^reader-.*\.js$/.test(f));
-const openBook = readerChunk ? [...closure(["assets/" + readerChunk])].filter(f => !first.has(f)) : [];
-const openKb = openBook.reduce((n, f) => n + gzipSync(readFileSync(dist + f), { level: 9 }).length, 0) / 1024;
+const have = new Set();
+const adds = roots => { const more = [], todo = [...roots]; while (todo.length) { const f = todo.pop(); if (!have.has(f)) { have.add(f); more.push(f); todo.push(...statics(f)); } } return more; };
+const chunk = name => { const f = readdirSync(dist + "assets").find(f => new RegExp(`^${name}-[\\w-]{8}\\.js$`).test(f)); if (!f) throw new Error(`no ${name} script in the build`); return ["assets/" + f]; };
+const scripts = { initial_js: adds([...html.matchAll(/(?:src|href)="[^"]*\/(assets\/[^"]+\.js)"/g)].map(m => m[1])), open_book_js: adds(chunk("reader")), player_js: adds(chunk("now-playing")) };
 
 for (const [k, v] of Object.entries(results)) if (k.startsWith("open_breakdown")) console.log(`     ${k.padEnd(28)} ${median(v)} ms  ${JSON.stringify(v)}`);
 let fail = 0;
@@ -249,11 +246,11 @@ for (const [k, b0] of Object.entries(cfg.budgets_ms)) {
   console.log(`${ok ? "ok  " : "FAIL"} ${k.padEnd(28)} ${String(m).padStart(7)} ms  (budget ${b})  runs ${JSON.stringify(results[k])}`);
 }
 // bundle size does not depend on how fast the machine is: --budget-scale above 1 (slow CI runners) never loosens it
-const kb = cfg.budgets_kb_gzip.initial_js * Math.min(1, scale), okKb = initialKb <= kb; if (!okKb) fail++;
-report.metrics.initial_js_kb_gzip = { value: Math.round(initialKb * 10) / 10, budget: kb, ok: okKb };
-console.log(`${okKb ? "ok  " : "FAIL"} initial_js_kb_gzip           ${initialKb.toFixed(1)} KB (budget ${kb})`);
-const kb2 = cfg.budgets_kb_gzip.open_book_js * Math.min(1, scale), okOpen = openKb <= kb2; if (!okOpen) fail++;
-report.metrics.open_book_js_kb_gzip = { value: Math.round(openKb * 10) / 10, budget: kb2, ok: okOpen, files: openBook };
-console.log(`${okOpen ? "ok  " : "FAIL"} open_book_js_kb_gzip         ${openKb.toFixed(1)} KB (budget ${kb2})`);
+for (const [k, files] of Object.entries(scripts)) {
+  const kb = files.reduce((n, f) => n + gzipSync(readFileSync(dist + f), { level: 9 }).length, 0) / 1024, budget = cfg.budgets_kb_gzip[k] * Math.min(1, scale), ok = kb <= budget;
+  if (!ok) fail++;
+  report.metrics[`${k}_kb_gzip`] = { value: Math.round(kb * 10) / 10, budget, ok, files };
+  console.log(`${ok ? "ok  " : "FAIL"} ${`${k}_kb_gzip`.padEnd(28)} ${kb.toFixed(1)} KB (budget ${budget})`);
+}
 if (opt("--json")) writeFileSync(opt("--json"), JSON.stringify(report, null, 2) + "\n");
 if (fail) { console.error(`${fail} budget(s) failed`); process.exit(1); }

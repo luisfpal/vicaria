@@ -21,6 +21,18 @@ describe("sentences", () => {
     const s = sentences("I. From my grandfather Verus I learned good morals and the government of my temper.");
     expect(s).toHaveLength(1);
   });
+  it("does not stop after a title, an initial or an abbreviation, and still stops when one ends the sentence", () => {
+    const said = (t: string, lang = "en") => { const s = sentences(t, lang); for (const x of s) expect(t.slice(x.start, x.end)).toBe(x.text); return s.map(x => x.text.trim()); };
+    for (const t of ["Yesterday evening they met Mr. Bennet at home.", "It was signed by Dr. Livesey and Mrs. Hall.", "The house of J. R. R. Tolkien stood there.", "He was born in the U.S. Army hospital in 1918.", "It follows the work of Yao et al. 2023).", 'Use simple prompts, e.g. "Write a story outline." for this.'])
+      expect(said(t)).toEqual([t]);
+    for (const t of ["Yesterday evening they met Mr. A. Smith at home.", "The book by E. A. Poe is famous.", "They spoke with Mr. Al Gore at noon.", "The train leaves at 5 p.m. EST from here."]) expect(said(t)).toEqual([t]);
+    for (const t of ["She got an A. Nobody was surprised.", "They left at 5 p.m. Everyone went home.", "It was for want of vitamin C. Scurvy went away."]) expect(said(t)).toHaveLength(2);
+    for (const t of ["El libro de J. A. Pérez es muy largo.", "Vive en la casa del Sr. García desde ayer.", "Ayer conocieron a J. Pérez en su casa."]) expect(said(t, "es")).toHaveLength(1);
+    for (const t of ["Llegó a las 3 p.m. ¿El tren ya salió?", "Vivió en los E.U. ¡Qué bien lo pasó!"]) expect(said(t, "es")).toHaveLength(2);
+    expect(said("Proposed by Wei et al. The model is large.")).toHaveLength(2);
+    expect(said("They came at 5 p.m. The door was shut.")).toHaveLength(2);
+    expect(said("He lived for years in the U.S. He was happy there.")).toHaveLength(2);
+  });
   it("works in Spanish and drops pieces with no words", () => {
     const s = sentences("¿Qué quiere decir el autor? Resume el argumento sobre la ira. …", "es");
     expect(s.map(x => x.text.trim())).toEqual(["¿Qué quiere decir el autor?", "Resume el argumento sobre la ira."]);

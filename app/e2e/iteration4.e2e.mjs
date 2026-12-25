@@ -7,7 +7,7 @@
 // 6. Wiser deduplication (Today != Daily Review) & 365-thought scalability (pagination + search)
 //
 // Usage: node e2e/iteration4.e2e.mjs <url> [screenshotDir]
-import { chromium } from "playwright";
+import { chromium, tool } from "./engine.mjs";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
@@ -116,17 +116,17 @@ try {
   await page.locator(".prose [data-b]").first().waitFor({ timeout: 10000 });
 
   // Jump to "How to Get Lucky" via Contents drawer (in section 1, shared with "Be Patient")
-  await page.getByRole("button", { name: "Contents" }).click();
+  await tool(page, "Contents");
   await page.locator(".toc").waitFor();
   await page.locator(".toc button", { hasText: "How to Get Lucky" }).click();
   await page.waitForTimeout(300);
 
   // Verify header subtitle matches "How to Get Lucky" (NOT "Be Patient"!)
-  const headerSub1 = await page.locator(".rtitle span").textContent();
+  const headerSub1 = await page.locator(".rtitle .rwhere").textContent();
   assert.equal(headerSub1?.trim(), "How to Get Lucky", `Expected header subtitle "How to Get Lucky", got "${headerSub1}"`);
 
   // Verify TOC highlight matches "How to Get Lucky"
-  await page.getByRole("button", { name: "Contents" }).click();
+  await tool(page, "Contents");
   const activeToc1 = await page.locator(".toc li.on button").textContent();
   assert.equal(activeToc1?.trim(), "How to Get Lucky", `Expected TOC highlight "How to Get Lucky", got "${activeToc1}"`);
   await page.screenshot({ path: path.join(SHOT_DIR, "mobile-toc-sync.png") });
@@ -138,15 +138,15 @@ try {
   assert.ok(page.url().includes("/book/"), "Back button from drawer should stay inside the book");
 
   // Now jump to "Be Patient" and verify both header subtitle and TOC highlight update to "Be Patient"
-  await page.getByRole("button", { name: "Contents" }).click();
+  await tool(page, "Contents");
   await page.locator(".toc button", { hasText: "Be Patient" }).click();
   await page.waitForTimeout(300);
-  const headerSub2 = await page.locator(".rtitle span").textContent();
+  const headerSub2 = await page.locator(".rtitle .rwhere").textContent();
   assert.equal(headerSub2?.trim(), "Be Patient", `Expected header subtitle "Be Patient", got "${headerSub2}"`);
 
   // Verify both raster PNG and inline vector SVG images loaded with naturalWidth > 0 (they sit above "How to Get
   // Lucky", and the reader renders only the blocks near the view, so go back to them first)
-  await page.getByRole("button", { name: "Contents" }).click();
+  await tool(page, "Contents");
   await page.locator(".toc button", { hasText: /^Building Wealth$/ }).click();
   await page.locator(".prose img").nth(1).waitFor({ timeout: 5000 });
   const imgStats = await page.evaluate(async () => {
@@ -165,9 +165,9 @@ try {
   const navCheck = await page.evaluate(() => {
     const prev = document.querySelector(".chapnav-prev");
     const next = document.querySelector(".chapnav-next");
-    const prevIco = prev?.querySelector(".chapnav-ico")?.getBoundingClientRect();
+    const prevIco = prev?.querySelector("svg")?.getBoundingClientRect();
     const prevBtn = prev?.getBoundingClientRect();
-    const nextIco = next?.querySelector(".chapnav-ico")?.getBoundingClientRect();
+    const nextIco = next?.querySelector("svg")?.getBoundingClientRect();
     const nextBtn = next?.getBoundingClientRect();
     return {
       overflow: document.documentElement.scrollWidth > window.innerWidth,
@@ -191,7 +191,7 @@ try {
   await page.waitForTimeout(150);
   await page.locator("header.bar nav a", { hasText: "Discover" }).click();
   await page.waitForTimeout(150);
-  await page.locator("header.bar nav a", { hasText: "Settings" }).click();
+  await page.locator("header.bar .gear").click();
   await page.locator(".setnav-row").first().waitFor();
 
   // Settings -> Wiser sub-view -> Back -> Settings overview -> Back -> Library!
@@ -209,15 +209,13 @@ try {
   await page.locator(".rbar a.icon").click();
   await page.locator(".shelf").waitFor();
 
-  // Test Ideas Graph full-screen button state (must use chip, not solid active .btn!) and full-screen Back exit
+  // the graph fills the screen, and Back leaves it
   await page.locator("header.bar nav a", { hasText: "Ideas" }).click();
   await page.getByRole("tab", { name: "Graph" }).click();
   await page.locator(".graph-toolbar").waitFor();
-  const fsBtnClass = await page.locator(".graph-toolbar button", { hasText: "Full screen" }).getAttribute("class");
-  assert.ok(fsBtnClass?.includes("chip") && !fsBtnClass.includes("btn"), `Full screen button should not use active .btn style when inactive, got "${fsBtnClass}"`);
   await page.screenshot({ path: path.join(SHOT_DIR, "mobile-graph.png") });
 
-  await page.locator(".graph-toolbar button", { hasText: "Full screen" }).click();
+  await page.getByRole("button", { name: "Full screen" }).click();
   await page.locator(".graphbox.expanded").waitFor();
   await page.goBack();
   await page.waitForTimeout(200);

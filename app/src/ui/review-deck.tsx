@@ -2,6 +2,7 @@
 // Direct-first (Readwise / mymind) with opt-in Recall mode (Bjork), visual photo cards with blob-existence
 // guards, collapsed Gollwitzer If/Then "Apply" reflection ("Learning is changing behavior"), and Undo on Done.
 import "../core/i18n-more";
+import { Icon, ICON } from "./icons";
 import { useEffect, useState } from "preact/hooks";
 import { t, lang } from "../core/i18n";
 import { kindOf } from "../core/kinds";
@@ -15,6 +16,7 @@ import {
 } from "../wiser/review";
 import { acquireClipImageUrl, peekClipImageUrl, releaseClipImageUrl } from "../wiser/clips";
 import { MicButton, useDictation } from "./mic";
+import { SpeakButton } from "./speak-controls";
 
 const RECALL_KEY = "vic:review:recall";
 const kindIn = (id: string) => kindOf(library.get().find(b => b.id === id) ?? {});
@@ -58,7 +60,6 @@ export function ReviewDeck({
   const [savedApply, setSavedApply] = useState<string | null>(null);
   const [imgUrl, setImgUrl] = useState<string | null>(null);
   const [imgReady, setImgReady] = useState(true);
-  const [speaking, setSpeaking] = useState(false);
 
   const visibleItems = items.filter(it => !skippedIds.has(it.id));
   const current = visibleItems[0] ?? null;
@@ -80,7 +81,6 @@ export function ReviewDeck({
     setApplyOpen(false);
     setApplyText(current?.note || "");
     setSavedApply(null);
-    setSpeaking(false);
   }, [current?.id]);
 
   // Load visual photo card blob & silently skip without grading if blob is absent on this device
@@ -128,10 +128,6 @@ export function ReviewDeck({
       if (acqFull) releaseClipImageUrl(imgKey, "full");
     };
   }, [current?.id, current?.img]);
-
-  useEffect(() => () => {
-    void import("../ai/speak").then(s => s.stopSpeaking()).catch(() => {});
-  }, []);
 
   function toggleRecallMode() {
     const next = !recallMode;
@@ -184,7 +180,7 @@ export function ReviewDeck({
           </button>
         )}
         {onClose && (
-          <button type="button" class="icon" aria-label={t("reader.close")} onClick={onClose}>×</button>
+          <button type="button" class="icon" aria-label={t("reader.close")} onClick={onClose}><Icon d={ICON.close} size={20} /></button>
         )}
       </div>
 
@@ -292,23 +288,7 @@ export function ReviewDeck({
                 {t("wiser.reviewSnooze")}
               </button>
               {current.text.trim() && (
-                <button
-                  type="button"
-                  class="link small"
-                  onClick={async () => {
-                    const sp = await import("../ai/speak");
-                    if (speaking && sp.isSpeaking()) {
-                      sp.stopSpeaking();
-                      setSpeaking(false);
-                    } else {
-                      setSpeaking(true);
-                      try { await sp.speakMarkdown(current.text, lang); }
-                      finally { setSpeaking(false); }
-                    }
-                  }}
-                >
-                  {speaking ? t("voice.stop") : t("voice.listen")}
-                </button>
+                <SpeakButton text={current.text} lang={lang} title={current.by || current.from || t("voice.listen")} sourceId={`card:${current.id}`} />
               )}
               {current.text.trim() && (
                 <button

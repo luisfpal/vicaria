@@ -1,28 +1,12 @@
-import { useEffect, useLayoutEffect, useRef, useState, useErrorBoundary } from "preact/hooks";
-import { route, use, go, toasts, dismiss, BASE, books, setLibrary, library, toast, progressStore } from "./state";
+import { useEffect, useState, useErrorBoundary } from "preact/hooks";
+import { route, use, go, toasts, dismiss, BASE, books, setLibrary, library, progressStore } from "./state";
 import { Library } from "./library";
-import { applySyncedBg, BgLayer } from "./background";
-import type { FunctionComponent } from "preact";
+import { Background, screen } from "./lazy";
 import { ErrorScreen } from "./errors";
+import { Icon, ICON } from "./icons";
 import { listBooks } from "../core/read";
-import { importFiles, moveLegacy, pickupNativeIncoming } from "./importer";
 import { t } from "../core/i18n";
 
-// Screens other than the library and the book are their own files, so the first script stays small; they are
-// fetched when the browser is idle after start-up (and cached by the service worker), so a tab opens at once.
-function screen<P extends object = object>(load: () => Promise<FunctionComponent<P>>) {
-  let C: FunctionComponent<P> | null = null, p: Promise<void> | null = null;
-  const get = () => p ??= load().then(c => { C = c; }, e => { p = null; throw e; });
-  // a file that cannot be fetched (offline before it was ever cached, or a new version replaced it) shows the error
-  // screen with Reload instead of an empty page
-  const S = (props: P) => {
-    const [st, set] = useState(0);
-    useEffect(() => { if (!C) get().then(() => set(1), () => set(2)); }, []);
-    if (C) return <C {...props} />;
-    return st === 2 ? <ErrorScreen title={t("errors.title")} body={t("errors.body")} problem="screen file not loaded" reload /> : null;
-  };
-  return Object.assign(S, { preload: () => get().catch(() => {}) });
-}
 // the reader too: the library's first paint does not wait for it, and main.tsx starts fetching it at once when the
 // page opened is a book
 const Reader = screen<{ id: string }>(() => import("./reader").then(m => m.Reader));
@@ -36,8 +20,10 @@ const Wiser = screen(() => import("./wiser").then(m => m.Wiser));
 const Privacy = screen(() => import("./privacy").then(m => m.Privacy));
 
 export function Link(p: { href: string; class?: string; children: preact.ComponentChildren; label?: string; replace?: boolean }) {
-  return <a href={BASE + p.href} class={p.class} aria-label={p.label} onClick={e => { if (e.metaKey || e.ctrlKey || e.shiftKey) return; e.preventDefault(); go(p.href, p.replace); }}>{p.children}</a>;
+  return <a href={BASE + p.href} class={p.class} aria-label={p.label} onClick={e => { if (e.metaKey || e.ctrlKey || e.shiftKey) return; e.preventDefault(); if (route.get() !== p.href) { go(p.href, p.replace); scrollTo(0, 0); } else scrollTo({ top: 0, behavior: "smooth" }); }}>{p.children}</a>;
 }
+
+const TABS = [["library", "/", "shelf"], ["discover", "/discover", "discover"], ["ideas", "/ideas", "ideas"], ["places", "/places", "bookmark"], ["wiser", "/wiser", "wiser"]] as const;
 
 export function App() {
   const r = use(route);
@@ -51,11 +37,11 @@ export function App() {
     void import("./updates").then(m => m.setupUpdates()).catch(() => {});
     const idle = (window as unknown as { requestIdleCallback?: (f: () => void) => void }).requestIdleCallback || ((f: () => void) => setTimeout(f, 300));
     idle(async () => {
+      void import("./now-playing").catch(() => {}); // the player: it shows itself when something sounds or could
       for (const S of [Reader, Ideas, Places, Discover, Settings, Privacy, Wiser]) void S.preload();
       books.warm();
-      await moveLegacy();
-      books.call("refresh").then(() => listBooks()).then(setLibrary).catch(() => {});
-      applySyncedBg().catch(() => {});
+      await import("./legacy-move").then(async m => { await m.moveLegacy(); void m.freshen().catch(console.warn); }).catch(console.warn);
+      if (localStorage.getItem("vic:bg")) void import("./background").then(m => m.applySyncedBg()).catch(() => {});
       import("../core/docs").then(m => m.startDocs()).catch(e => console.warn("docs", e)); // shelves, review, links...: log to local copy
       if (localStorage.getItem("vic:wiser:notify")) import("../wiser/notify").then(m => m.start()).catch(() => {}); // the optional daily reminder
       if (localStorage.getItem("xsync")) import("./sync-ui").then(m => m.startSync()).catch(() => {}); // only on a paired device; loads sync code then
@@ -63,83 +49,41 @@ export function App() {
       if (localStorage.getItem("vicaria.models.wanted")) import("../models/client").then(m => m.checkModels()).catch(() => {});
       setTimeout(() => books.call("compact").catch(e => console.warn("compact", e)), 2000); // pack the mark log so big libraries stay fast to read, after start-up settles
     });
-    const isImg = (f: File) => f.type.startsWith("image/") || /\.(png|jpe?g|webp|gif|avif|heic|heif|bmp)$/i.test(f.name);
-    const routeIncomingFiles = (incoming: File[]) => {
-      const imgs = incoming.filter(isImg);
-      const rest = incoming.filter(f => !isImg(f));
-      if (imgs.length) void import("./share-intake").then(m => m.importSharedClips(imgs, { navigate: !rest.length })).catch(console.warn);
-      if (rest.length) void importFiles(rest);
-    };
-    const drop = (e: DragEvent) => { e.preventDefault(); if (e.dataTransfer?.files.length) routeIncomingFiles([...e.dataTransfer.files]); };
-    const over = (e: DragEvent) => e.preventDefault();
-    addEventListener("drop", drop); addEventListener("dragover", over);
-    // files opened with Vicaria from the system (installed app or native Tauri shell)
-    const lq = (window as unknown as { launchQueue?: { setConsumer(f: (p: { files: FileSystemFileHandle[] }) => void): void } }).launchQueue;
-    lq?.setConsumer(async p => { if (p.files?.length) routeIncomingFiles(await Promise.all(p.files.map(f => f.getFile()))); });
-    if (/[?&]shared=1\b/.test(location.search)) {
-      const cleanUrl = location.pathname + location.search.replace(/([?&])shared=1(&|$)/, (_, a, b) => (b ? a : "")).replace(/[?&]$/, "");
-      history.replaceState(null, "", cleanUrl + location.hash);
-      void import("./share-intake").then(m => m.pickupPwaShareQueue()).catch(console.warn);
-    }
-    const onFocus = () => { if ("__TAURI_INTERNALS__" in window) void pickupNativeIncoming(); };
-    if ("__TAURI_INTERNALS__" in window) {
-      // Pull Android system bar insets immediately on startup if the bridge is present.
-      const ib = (window as unknown as { VicariaInsets?: { get(): string } }).VicariaInsets;
-      if (ib) {
-        try {
-          const [top, bottom, left, right] = ib.get().split(",").map(Number);
-          const s = document.documentElement.style;
-          if (top >= 0) s.setProperty("--vic-sat", `${top}px`);
-          if (bottom >= 0) s.setProperty("--vic-sab", `${bottom}px`);
-          if (left >= 0) s.setProperty("--vic-sal", `${left}px`);
-          if (right >= 0) s.setProperty("--vic-sar", `${right}px`);
-        } catch { /* ignore */ }
-      }
-      (window as unknown as { __vicIncomingReady?: () => void }).__vicIncomingReady = () => { void pickupNativeIncoming(); };
-      void pickupNativeIncoming();
-      // links a paired iPad or iPhone asked this app to save (errands.ts)
-      void Promise.all([import("./errands"), import("./native-incoming")]).then(([e, n]) => e.followErrands(n.saveErrand)).catch(console.warn);
-      import("@tauri-apps/api/event").then(m => m.listen("native-incoming-file", () => void pickupNativeIncoming())).catch(() => {});
-    }
-    addEventListener("focus", onFocus);
-    return () => { removeEventListener("drop", drop); removeEventListener("dragover", over); removeEventListener("focus", onFocus); };
+    // Android's system bars, before anything is drawn under them (MainActivity tells every later change)
+    const bars = (window as unknown as { VicariaInsets?: { get(): string } }).VicariaInsets;
+    try { bars?.get().split(",").forEach((v, k) => { if (+v >= 0) document.documentElement.style.setProperty(["--vic-sat", "--vic-sab", "--vic-sal", "--vic-sar"][k], `${+v}px`); }); } catch { /* an older shell */ }
+    void import("./intake").then(m => m.takeIn()).catch(console.warn);
+  }, []);
+  // while someone types, the tabs give their room to the keyboard. They come back only after the tap that ended the typing:
+  // brought back as the finger went down, they moved the button that finger was on, and the tap was lost
+  useEffect(() => {
+    const cl = document.documentElement.classList, field = (e: EventTarget | null) => e instanceof HTMLElement && e.matches("textarea,input:not([type=checkbox],[type=radio],[type=range],[type=file])");
+    let timer = 0;
+    addEventListener("focusin", e => { if (field(e.target)) { clearTimeout(timer); cl.add("typing"); import("./keyboard").catch(() => {}); } });
+    // Safari says nothing when a field leaves the page with its card: the tap or the key that closed it is the sign
+    for (const over of ["focusout", "click", "keyup"]) addEventListener(over, () => { clearTimeout(timer); timer = window.setTimeout(() => { if (!field(document.activeElement)) cl.remove("typing"); }, 350); }, true);
   }, []);
   useEffect(() => { if (pr && pr.done >= pr.total) setTimeout(() => progressStore.set(null), 800); }, [pr]);
-  void toast;
 
   const m = r.match(/^\/book\/([0-9a-f]{16})/);
-  // on a narrow phone, or with longer labels (Spanish) or a wide system font, the word mark gives its room to the
-  // tabs; the open tab is kept in view if the tabs still have to scroll
-  const bar = useRef<HTMLElement>(null);
-  useLayoutEffect(() => {
-    const el = bar.current, nav = el?.querySelector("nav"); if (!el || !nav) return;
-    const fit = () => {
-      el.classList.remove("tight", "tighter");
-      if (nav.scrollWidth > nav.clientWidth + 1) el.classList.add("tight");
-      if (nav.scrollWidth > nav.clientWidth + 1) el.classList.add("tighter");
-      const on = nav.querySelector<HTMLElement>("a.on");
-      if (on && (on.offsetLeft < nav.scrollLeft || on.offsetLeft + on.offsetWidth > nav.scrollLeft + nav.clientWidth)) nav.scrollLeft = on.offsetLeft - 8;
-    };
-    fit(); const ro = new ResizeObserver(fit); ro.observe(el); return () => ro.disconnect();
-  }, [r, !!m]);
   const known = r === "/" || r === "/index.html" || /^\/(discover|settings|places|ideas|privacy|wiser)(\/|$)/.test(r);
   const tab = m ? "read" : r.startsWith("/discover") ? "discover" : r.startsWith("/settings") ? "settings" : r.startsWith("/places") ? "places" : r.startsWith("/ideas") ? "ideas" : r.startsWith("/wiser") ? "wiser" : r.startsWith("/privacy") ? "privacy" : "library";
   return (
     <>
-      {!m && <BgLayer textShown appWideOnly />}
+      {!m && <Background textShown appWideOnly />}
       {!m && (
-        <header class="bar" ref={bar}>
+        <header class="bar" data-tab={tab}>
           <Link href="/" class="brand" replace={tab !== "library"}>
-            <img class="brand-mark" src={`${BASE}/icons/favicon.svg`} width={20} height={20} alt="" />
+            <img class="brand-mark" src={`${BASE}/icons/favicon.svg`} width={24} height={24} alt="" />
             <b>Vicaria</b>
           </Link>
-          <nav>
-            <Link href="/" class={tab === "library" ? "on" : ""} replace={tab !== "library"}>{t("app.library")}</Link>
-            <Link href="/ideas" class={tab === "ideas" ? "on" : ""} replace={tab !== "library"}>{t("app.ideas")}</Link>
-            <Link href="/places" class={tab === "places" ? "on" : ""} replace={tab !== "library"}>{t("app.places")}</Link>
-            <Link href="/discover" class={tab === "discover" ? "on" : ""} replace={tab !== "library"}>{t("app.discover")}</Link>
-            <Link href="/settings" class={tab === "settings" ? "on" : ""} replace={tab !== "library"}>{t("app.settings")}</Link>
+          {/* one list of places: words along the top of a wide window, a bar under the thumb on a phone (styles.css) */}
+          <nav aria-label={t("app.nav")}>
+            {TABS.map(([name, href, icon]) => (
+              <Link key={name} href={href} class={tab === name ? "on" : ""} replace={tab !== "library"}><Icon d={ICON[icon]} size={24} /><span>{t(`app.${name}`)}</span></Link>
+            ))}
           </nav>
+          <Link href="/settings" class={`icon gear${tab === "settings" ? " on" : ""}`} label={t("app.settings")} replace={tab !== "library"}><Icon d={ICON.settings} size={24} /></Link>
         </header>
       )}
       <main>
@@ -150,7 +94,7 @@ export function App() {
       </main>
       {pr && <div class="progress" role="status">{pr.step === "backup" ? t("app.progressBackup", { done: pr.done, total: pr.total }) : pr.step === "restore" ? t("app.progressRestore", { done: pr.done, total: pr.total }) : pr.step === "legacy" ? t("app.progressLegacy", { done: pr.done, total: pr.total }) : t("app.progressWorking", { done: pr.done, total: pr.total })}</div>}
       <div class="toasts" aria-live="polite">
-        {ts.map(item => <div class="toast" key={item.id}><span>{item.text}</span>{item.action && <button onClick={() => { item.action!.run(); dismiss(item.id); }}>{item.action.label}</button>}<button class="x" aria-label={t("app.dismiss")} onClick={() => dismiss(item.id)}>×</button></div>)}
+        {ts.map(item => <div class="toast" key={item.id}><div>{item.text.split("\n").map(x => <p>{x}</p>)}</div>{item.action && <button onClick={() => { item.action!.run(); dismiss(item.id); }}>{item.action.label}</button>}<button class="x" aria-label={t("app.dismiss")} onClick={() => dismiss(item.id)}><Icon d={ICON.close} size={18} w={2} /></button></div>)}
       </div>
     </>
   );

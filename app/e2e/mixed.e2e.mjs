@@ -6,7 +6,7 @@
 // of an article tied to a model must show in the tree as an article's.
 import { chromium } from "./engine.mjs";
 import { build } from "rolldown";
-import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
+import { readFileSync, mkdtempSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { waitDrawn, clickMark } from "./drawn.mjs";
@@ -17,7 +17,7 @@ const tmp = mkdtempSync(join(tmpdir(), "vic-mixed-"));
 let failed = 0; const fail = m => { failed++; console.error("FAIL", m); };
 
 // ---- the items, built as the app builds a saved link ----
-await build({ input: "src/core/article.ts", platform: "node", output: { file: join(tmp, "article.mjs"), format: "esm" }, logLevel: "silent" });
+await build({ input: "src/core/article.ts", platform: "node", output: { file: join(tmp, "article.mjs"), format: "esm", codeSplitting: false }, logLevel: "silent" });
 const A = await import(join(tmp, "article.mjs"));
 const EN = `Patience is not waiting. A gardener who waits does nothing; a gardener who is patient goes back to the soil every morning and does the small work that nobody will see for months.
 
@@ -50,7 +50,7 @@ const items = [
   ["essay-en.epub", Object.assign(A.articleFromText("The Patience of Gardeners", EN, "Ana Ruiz", "https://example.org/patience"), { kind: "article" })],
   ["essay-es.epub", Object.assign(A.articleFromText("La paciencia del jardinero", ES, "Lucía Paredes", "https://ejemplo.org/paciencia"), { kind: "article" })],
   ["video.epub", Object.assign(A.articleFromText("Compound Interest, Slowly", VIDEO, "Money Basics", "https://www.youtube.com/watch?v=dQw4w9WgXcQ"), { kind: "video", platform: "YouTube" })],
-  ["podcast.epub", Object.assign(A.articleFromText("Chronobiology and the Body", PODCAST, "Sleep Talks", "https://open.spotify.com/episode/4rOoJ6Egrf8K2IrywzwOMk"), { kind: "podcast", platform: "Spotify" })],
+  ["podcast.epub", Object.assign(A.articleFromText("Chronobiology and the Body", PODCAST, "Sleep Talks", "https://open.spotify.com/episode/4rOoJ6Egrf8K2IrywzwOMk"), { kind: "podcast", platform: "Spotify", images: [{ id: "podcover", href: "cover.png", mime: "image/png", bytes: new Uint8Array(readFileSync("../docs/media/icon.png")), cover: true }] })],
   ["post.epub", Object.assign(A.articleFromText("Post by @slowwork", POST, "Slow Work", "https://x.com/slowwork/status/1790000000000000000"), { kind: "post", platform: "X" })],
 ];
 if (A.articleFromText("x", ES).lang !== "es") fail("a pasted Spanish article is not saved as Spanish");
@@ -81,14 +81,14 @@ const fits = sel => p.evaluate(sel => {
   const room = i.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight) - 24; // the search field's clear button
   return { text: i.placeholder, width: Math.round(c.measureText(i.placeholder).width), room: Math.round(room) };
 }, sel);
-const checkFits = async (sel, where) => { const f = await fits(sel); if (f.missing) fail(`${where}: no search field`); else if (f.width > f.room) fail(`${where}: "${f.text}" is ${f.width} px in ${f.room} px`); return f; };
+const checkFits = async (sel, where) => { await p.locator(sel).focus().catch(() => {}); await p.waitForTimeout(350); const f = await fits(sel); if (f.missing) fail(`${where}: no search field`); else if (f.width > f.room) fail(`${where}: "${f.text}" is ${f.width} px in ${f.room} px`); return f; };
 const openTitle = async title => {
   await p.goto(BASE + "/"); await p.locator(".book-card", { hasText: title }).first().click();
   await p.waitForURL(/\/book\/[0-9a-f]{16}/, { timeout: 15000 });
-  // a video opens on the player with its transcript folded; a reader opens it with the Transcript button
+  // a video opens on the player with its words folded: "Transcript", or "About this video" while it has none
   await p.locator(".prose [data-b], .yt-dock").first().waitFor();
-  if (await p.locator(".pagewrap[hidden]").count()) await p.getByRole("button", { name: "Transcript", exact: true }).first().click();
-  await p.locator(".prose [data-b]").first().waitFor();
+  if (await p.locator(".pagewrap[hidden]").count()) await p.locator(".yt-zen-card [aria-expanded=false]").click();
+  await p.locator(".prose [data-b]:visible").first().waitFor(); // a video's title and author are not said twice
 };
 // select the start of the first long paragraph, tag it while highlighting
 async function highlightTagged(tag) {
@@ -128,10 +128,14 @@ for (const [title, badge] of [["Compound Interest, Slowly", "Video"], ["Chronobi
 // a made-up cover's title fits its longest word ("Procrastinator" broke mid-word on a phone)
 const broken = await p.evaluate(() => [...document.querySelectorAll(".book-card .cover strong")].map(el => {
   const cs = getComputedStyle(el), c = document.createElement("canvas").getContext("2d"); c.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
-  const word = el.textContent.split(/\s+/).sort((a, b) => b.length - a.length)[0];
+  const word = el.textContent.split(/[\s-]+/).sort((a, b) => b.length - a.length)[0];
   return { word, width: Math.round(c.measureText(word).width), room: el.clientWidth };
 }).filter(x => x.width > x.room + 1));
 if (broken.length) fail(`cover titles whose longest word does not fit: ${JSON.stringify(broken)}`);
+// a podcast's square picture is shown whole, not cut to a book's shape ("ounder")
+const art = p.locator(".book-card", { hasText: "Chronobiology" }).locator(".cover img.ok");
+await art.scrollIntoViewIfNeeded().catch(() => {}); await art.waitFor({ timeout: 8000 }).catch(() => fail("the podcast's picture never showed"));
+if (await art.evaluate(i => getComputedStyle(i).objectFit).catch(() => "") !== "contain") fail("a square cover is cut at the sides");
 await shot("library");
 await p.locator("button.chip", { hasText: /^Videos \(1\)$/ }).click();
 if (await p.locator(".book-card").count() !== 1) fail("the Videos filter does not show only the video");
@@ -161,8 +165,8 @@ const videoRow = await p.locator(".vrow", { hasText: "Compound Interest" }).inne
 if (!videoRow.includes("Video")) fail(`the Ideas row of the video does not say Video: ${JSON.stringify(videoRow)}`);
 await shot("ideas-list");
 await p.locator(".ideas .seg button", { hasText: "Graph" }).click();
-await p.locator(".legend .chip").first().waitFor({ timeout: 15000 }).catch(() => fail("the graph shows no groups"));
-const legend = await p.locator(".legend").innerText().catch(() => "");
+await p.locator(".graph-toolbar .chip:has(> i)").first().waitFor({ timeout: 15000 }).catch(() => fail("the graph shows no groups"));
+const legend = await p.locator(".graph-toolbar").innerText().catch(() => "");
 if (!/virtue\s*3/.test(legend)) fail(`"virtue" should join the article, the video and the book (3): ${JSON.stringify(legend)}`);
 const glabel = await p.locator(".sg").getAttribute("aria-label");
 if (!glabel?.startsWith("Graph of 8 items")) fail(`the graph is labelled "${glabel}"`);
@@ -184,6 +188,8 @@ await tieTo("Meditations", "Habit loops");
 // the AI, mocked at its network boundary: it pairs the two passages it was sent
 await p.evaluate(() => localStorage.setItem("vic:aikey:deepseek", "sk-mock-not-a-real-key"));
 let compared = null;
+// YouTube's own page throws "NetworkError" in WebKit about half the time: this check is about Vicaria, video.e2e plays it
+await ctx.route(/^https:\/\/www\.youtube(-nocookie)?\.com\/embed\//, r => r.fulfill({ status: 200, contentType: "text/html", body: "<p>video</p>" }));
 await ctx.route("https://api.deepseek.com/chat/completions", async route => {
   const cors = { "access-control-allow-origin": "*", "access-control-allow-headers": "*", "access-control-allow-methods": "POST, OPTIONS" };
   if (route.request().method() === "OPTIONS") return route.fulfill({ status: 204, headers: cors });

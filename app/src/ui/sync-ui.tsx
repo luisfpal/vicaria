@@ -12,7 +12,7 @@ import { t } from "../core/i18n";
 export const syncStatus = store<Status | null>(null);
 export const paired = store<Pairing | null>(pairing());
 const pendingCode = store<string | null>(null);
-let client: SyncClient | null = null, starting: Promise<void> | null = null;
+let client: SyncClient | null = null, starting: Promise<void> | null = null, free = () => {};
 
 // Only one tab of this device runs sync; another takes over when it closes.
 export function startSync() {
@@ -21,7 +21,7 @@ export function startSync() {
     const run = async () => {
       const { SyncClient } = await import("../sync/client");
       client = new SyncClient(p, {
-        addBook: async bytes => { const buf = bytes.slice().buffer; return books.call("importFile", [buf], [buf]); },
+        addBook: async bytes => { const buf = bytes.slice().buffer; return books.call("arrived", [buf], [buf]); },
         afterMerge: () => { books.call("afterSync").then(bs => setLibrary(bs)).then(() => applySyncedBg()).catch(() => {}); },
         status: s => syncStatus.set(s),
         focus: () => { const m = route.get().match(/^\/book\/([0-9a-f]{16})/); return new Set(m ? [m[1]] : []); },
@@ -30,12 +30,13 @@ export function startSync() {
       ok();
     };
     const locks = (navigator as Navigator & { locks?: LockManager }).locks;
-    if (locks) locks.request("vicaria-sync", () => new Promise<void>(() => { run().catch(e => { syncStatus.set({ on: false, peers: [], books: {}, log: [], error: (e as Error).message }); ok(); }); })); // held while this tab lives
+    const off = new AbortController(); free = () => off.abort();
+    if (locks) locks.request("vicaria-sync", { signal: off.signal }, () => new Promise<void>(done => { free = done; run().catch(e => { syncStatus.set({ on: false, peers: [], books: {}, log: [], error: (e as Error).message }); ok(); }); })).catch(() => {}); // held until sync stops, or this tab closes
     else run().catch(() => ok());
   });
   return starting;
 }
-async function stopSync() { await client?.stop(); client = null; starting = null; syncStatus.set(null); }
+async function stopSync() { await client?.stop(); free(); client = null; starting = null; syncStatus.set(null); }
 export function pickUpPairLink() {
   if (location.hash.startsWith("#pair=")) { pendingCode.set(location.hash.slice(6)); history.replaceState(null, "", location.pathname + location.search); go("/settings"); }
 }

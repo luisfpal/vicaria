@@ -32,7 +32,6 @@
     "targets": [
       "app",
       "dmg",
-      "appimage",
       "deb",
       "rpm",
       "nsis"

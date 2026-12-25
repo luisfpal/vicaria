@@ -42,6 +42,11 @@
     </screenshot>
   </screenshots>
   <releases>
+    <release version="1.4.0" date="2026-12-25">
+      <description>
+        <p>Ask everything you have saved, or one shelf, with citations that open the exact paragraph. One player for podcasts, videos and text read aloud. Whole articles with their pictures, tables, code and formulas, threads on X as one item, and papers as papers. Search inside a book with counts by chapter.</p>
+      </description>
+    </release>
     <release version="1.1.0" date="2026-12-20">
       <description>
         <p>Personal Clips and 1,000+ photo gallery with similarity grouping and exports, unified five-card Daily Review and Clips Revisit with Apply intentions and optional active recall, Library-wide Ask chat in Ideas, distraction-free YouTube video learning with transcripts, Gemini voices, OpenRouter sign-in, custom photo backgrounds, and Windows builds.</p>

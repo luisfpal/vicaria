@@ -9,7 +9,12 @@
 import { chromium } from "playwright";
 import { zipSync, strToU8 } from "fflate";
 import { createHash } from "node:crypto";
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { build } from "rolldown";
 import { startRelay } from "./relay.mjs";
+import { row } from "./engine.mjs";
 const BASE = process.argv[2] || "http://127.0.0.1:47812/vicaria/next";
 const failures = [];
 const fail = m => { console.error("FAIL " + m); failures.push(m); process.exitCode = 1; };
@@ -86,8 +91,12 @@ await B.p.locator('.devices input[aria-label="Pairing code"]').fill(link);
 await B.p.locator(".devices .btn", { hasText: "Join" }).click();
 await B.p.locator(".devices", { hasText: "Connected to 1 device" }).waitFor({ timeout: 30000 }).catch(() => fail("B did not connect to A"));
 log("paired and connected");
+// unpaired by mistake and undone: it connects again, without closing the app
+await B.p.locator(".devices details summary").last().click(); await B.p.locator(".devices button", { hasText: "Unpair" }).click(); await B.p.locator(".toast button", { hasText: "Undo" }).click();
+await B.p.locator(".devices", { hasText: "Connected to 1 device" }).waitFor({ timeout: 20000 }).catch(() => fail("unpaired and undone, B does not connect again"));
 await openBook(A.p, classic);
-const blk = await A.p.evaluate(() => +[...document.querySelectorAll(".prose [data-b]")].find(e => (e.textContent || "").length > 120).dataset.b);
+const long = p => p.evaluate(() => +[...document.querySelectorAll(".prose [data-b]")].find(e => (e.textContent || "").length > 120).dataset.b);
+const blk = await long(A.p);
 await select(A.p, blk, 5, 30); await A.p.locator(".seltools .sw.green").click();
 let r = await until(() => same(A, B), 20000, "the highlight made on A did not reach B");
 log("highlight synced", r?.a.ops.length, "ops");
@@ -102,11 +111,32 @@ if (!r?.ok) { console.log("only A:", r?.onlyA.slice(0, 3), "only B:", r?.onlyB.s
 await A.p.waitForFunction(() => (window.__vicPainted?.() || []).some(m => m.n), null, { timeout: 10000 }).catch(() => fail("A does not show B's note"));
 log("note synced back; logs identical:", r?.ok);
 
+// ---- 1b. an article that a fuller copy replaces: B gets that one, and nobody loses it (until 1.4.0 B was told to throw it away) ----
+const tmp = mkdtempSync(join(tmpdir(), "vic-sync-")); process.on("exit", () => rmSync(tmp, { recursive: true, force: true }));
+await build({ input: "src/core/article.ts", platform: "node", output: { file: join(tmp, "article.mjs"), format: "esm", codeSplitting: false }, logLevel: "silent" });
+const { buildArticleEpub } = await import(join(tmp, "article.mjs"));
+const words = "A paragraph with enough words to be a part of the page that a reader wants to keep. ".repeat(9);
+const saved = more => Buffer.from(buildArticleEpub({ title: "On stars", author: "Ada", lang: "en", kind: "article", sourceUrl: "https://site.example/stars", bodyHtml: `<p>${words}</p><p>${words}${more}</p>`, wordCount: 300 }));
+const shaOf = x => createHash("sha256").update(x).digest("hex"), first = saved(""), fuller = saved("<b>And here is what was missing.</b>");
+for (const [file, sha] of [[first, shaOf(first)], [fuller, shaOf(fuller)]]) {
+  await A.p.goto(BASE + "/"); await A.p.locator('.lib-tools input[type="file"]').setInputFiles({ name: "stars.epub", mimeType: "application/epub+zip", buffer: file });
+  await A.p.waitForURL(new RegExp(sha.slice(0, 16)), { timeout: 30000 });
+  await until(async () => (await state(B.p)).books.includes(sha), 30000, `${file === first ? "the article" : "its fuller copy"} did not reach B`);
+  if (file === first) { await openBook(A.p, sha.slice(0, 16)); await select(A.p, await long(A.p), 5, 30); await A.p.locator(".seltools .sw.blue").click(); await A.p.waitForFunction(() => window.__vicPainted().some(m => m.c === "blue")); }
+}
+await until(() => same(A, B), 20000, "A and B differ after an article was replaced");
+for (const d of [A, B]) { // a restart applies what the log says about every item
+  await d.p.goto(BASE + "/"); await d.p.waitForTimeout(3000); const { books } = await state(d.p);
+  if (!books.includes(shaOf(fuller)) || books.includes(shaOf(first))) fail(`${d.label}: ${books.includes(shaOf(fuller)) ? "the old copy is still there" : "the fuller copy is gone"}`);
+}
+await openBook(B.p, shaOf(fuller).slice(0, 16)); await B.p.waitForFunction(() => (window.__vicPainted?.() || []).some(m => m.c === "blue"), null, { timeout: 10000 }).catch(() => fail("B does not draw the mark made on the first copy"));
+log("a replaced article is the same on both");
+
 // ---- 2. a 50 MB book, interrupted on B, resumed ----
 const big = bigEpub(50), bigSha = createHash("sha256").update(big).digest("hex");
 await A.p.goto(BASE + "/");
 await A.ctx.route("**/test-atlas.epub", route => route.fulfill({ body: Buffer.from(big), contentType: "application/epub+zip" }));
-await A.p.evaluate(async () => { const bytes = await (await fetch("/test-atlas.epub")).arrayBuffer(); const f = new File([bytes], "atlas.epub", { type: "application/epub+zip" }); const dt = new DataTransfer(); dt.items.add(f); window.dispatchEvent(new DragEvent("drop", { dataTransfer: dt })); });
+await A.p.evaluate(async () => { const bytes = await (await fetch("/test-atlas.epub")).arrayBuffer(); const f = new File([bytes], "atlas.epub", { type: "application/epub+zip" }); const dt = new DataTransfer(); dt.items.add(f); document.body.dispatchEvent(new DragEvent("drop", { dataTransfer: dt, bubbles: true, cancelable: true })); });
 await A.p.waitForFunction(sha => JSON.parse(localStorage.getItem("vic:lib1") || "[]").some(b => b.sha256 === sha), bigSha, { timeout: 120000 }).catch(() => fail("A could not import the 50 MB book"));
 log("50 MB book on A");
 await B.p.goto(BASE + "/settings");
@@ -144,8 +174,6 @@ log("relay-only delivery ok");
 
 // ---- 4. a device still on 0.x: its real sync code (sync.js, p2p.js) and its real Python sync behind the routes ----
 const { execFileSync } = await import("node:child_process");
-const { mkdtempSync, readFileSync, readdirSync } = await import("node:fs");
-const { tmpdir } = await import("node:os");
 const ROOT = new URL("../../", import.meta.url).pathname, PY = new URL("../tests/py/zero.py", import.meta.url).pathname;
 const lib = link.match(/EXC1\.(cp-[a-z0-9]+)\./)[1], key = link.match(/\.([A-Za-z0-9_-]{43})$/)[1];
 const dir = mkdtempSync(tmpdir() + "/vic0-");
@@ -179,7 +207,7 @@ await A.p.waitForFunction(() => (window.__vicPainted?.() || []).some(m => /grand
 // 1.0 -> 0.x: removing and restoring the book on 1.0 writes shelf ops under the 0.x key, which 0.x stores unchanged
 await A.p.goto(BASE + "/");
 await A.p.locator(".book-card-wrap", { hasText: "Meditations" }).locator(".card-more").click();
-await A.p.locator(".lookup-sheet button", { hasText: "Remove" }).click();
+await row(A.p, "Remove");
 const shelfOp = await until(async () => (await state(A.p)).ops.find(o => o.includes('"k":"shelf"') && o.includes(`"book":"${oldBook}"`) && o.includes('"trash"')), 10000, "1.0 did not write a shelf op under the 0.x key");
 await until(() => zeroOps().includes(shelfOp), 40000, "0.x did not store 1.0's shelf op unchanged");
 log("1.0 -> 0.x: shelf op identical in 0.x");

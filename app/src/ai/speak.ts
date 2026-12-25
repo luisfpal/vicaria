@@ -1,61 +1,18 @@
-// Spoken AI playback and hands-free Voice Activity Detection (VAD).
-// Strips markdown/LaTeX/diagram blocks into natural spoken prose, streams sentences directly into
-// native Supertonic 3 studio voice (or system voice fallback) as LLM tokens arrive, and provides
-// low-latency VAD recording for real-time voice conversations with a book.
-import { encodeWav } from "../core/wav";
-import { claimSound } from "../core/one-sound";
-import { rankVoices, detectTextLang, quickStart, speechLang } from "../core/speech";
+// What the app says besides a book: an answer, a lesson, a saved thought, a generated podcast. Markdown, mathematics and
+// diagrams become spoken prose; an answer still being written is read as its sentences arrive. The voice comes from
+// models/voice.ts and the sound goes out through core/speaker.ts, as for Listen; the player shows it (core/sound.ts).
+// Also here: the microphone's side of a spoken conversation (when a turn begins and when it ends).
+import "../core/i18n-more";
+import { t } from "../core/i18n";
+import { path } from "../core/path";
+import { mouth, type Clip } from "../core/speaker";
+import { change, drawLine, hush, report, silence, sound, tick, type Sound } from "../core/sound";
+import { estimateSeconds, skipBySeconds, SMART_REWIND_SEC } from "../core/listen-state";
+import { detectTextLang, quickStart } from "../core/speech";
 import { normalizeForSpeech } from "../core/tts-normalize";
-import { isNativeTts, initNativeTts, nativeTtsProgress, speakNativeTts, warmNativeTts, getStudioVoice, STUDIO_VOICES, supportsNativeLang } from "../models/native-tts";
-import { activeCloudProvider, shouldUseCloudTts, synthesizeActiveCloudTts, getCloudVoice, getGeminiVoice, CLOUD_VOICES, GEMINI_VOICES, getVoiceEngine } from "./cloud-tts";
-
-interface NativeMediaBridge { update(title: string, chapter: string, playing: boolean): void; stop(): void }
-const androidMedia = (): NativeMediaBridge | undefined =>
-  typeof window !== "undefined" ? (window as unknown as { VicariaMedia?: NativeMediaBridge }).VicariaMedia : undefined;
-
-// Shared background-audio session helper used by YouTube, Lessons, Summaries, and Book Podcasts so Android
-// MediaPlaybackService + browser MediaSession keep audio alive when switching apps or locking screen.
-export function updateBackgroundMedia(
-  meta: { title: string; subtitle: string; playing: boolean; artwork?: string } | null,
-  handlers?: { onPlay?: () => void; onPause?: () => void; onStop?: () => void; onBack?: () => void; onFwd?: () => void },
-): void {
-  const bridge = androidMedia();
-  if (!meta) {
-    try { bridge?.stop(); } catch { /* ignore */ }
-    if (typeof navigator !== "undefined" && "mediaSession" in navigator) {
-      try { navigator.mediaSession.playbackState = "none"; } catch { /* ignore */ }
-    }
-    return;
-  }
-  // a one-part item's chapter is its title: the lock screen said "Starship flight videos" twice
-  if (meta.subtitle.trim() === meta.title.trim()) meta = { ...meta, subtitle: "" };
-  try { bridge?.update(meta.title, meta.subtitle, meta.playing); } catch { /* ignore */ }
-  if (typeof window !== "undefined" && handlers) {
-    (window as unknown as { __vicMediaAction?: (cmd: string) => void }).__vicMediaAction = (cmd: string) => {
-      if (cmd === "pause") handlers.onPause?.();
-      else if (cmd === "play") handlers.onPlay?.();
-      else if (cmd === "toggle") (meta.playing ? handlers.onPause : handlers.onPlay)?.();
-      else if (cmd === "back") handlers.onBack?.();
-      else if (cmd === "fwd" || cmd === "forward") handlers.onFwd?.();
-      else if (cmd === "stop") handlers.onStop?.();
-    };
-  }
-  if (typeof navigator !== "undefined" && "mediaSession" in navigator) {
-    try {
-      navigator.mediaSession.metadata = new MediaMetadata({
-        title: meta.title,
-        artist: meta.subtitle || "Vicaria",
-        ...(meta.artwork ? { artwork: [{ src: meta.artwork }] } : {}),
-      });
-      navigator.mediaSession.playbackState = meta.playing ? "playing" : "paused";
-      if (handlers?.onPlay) navigator.mediaSession.setActionHandler("play", handlers.onPlay);
-      if (handlers?.onPause) navigator.mediaSession.setActionHandler("pause", handlers.onPause);
-      if (handlers?.onStop) navigator.mediaSession.setActionHandler("stop", handlers.onStop);
-      if (handlers?.onBack) navigator.mediaSession.setActionHandler("seekbackward", handlers.onBack);
-      if (handlers?.onFwd) navigator.mediaSession.setActionHandler("seekforward", handlers.onFwd);
-    } catch { /* ignore */ }
-  }
-}
+import { fetchStudio, hasStudio, hushDevice, initVoices, MAX_RATE, MIN_RATE, onVoices, sayOnDevice, setVoiceRate, speakStudio, studioDone, voiceNote, voiceRate, warmStudio } from "../models/voice";
+import { getStudioVoice, STUDIO_VOICES } from "../models/native-tts";
+import { activeCloudProvider, shouldUseCloudTts, synthesizeCloudTts, synthesizeGeminiTts, getCloudVoice, getGeminiVoice, CLOUD_VOICES, GEMINI_VOICES, getVoiceEngine } from "./cloud-tts";
 
 // Convert markdown / LaTeX / diagram answers into clean spoken prose.
 export function proseForSpeech(md: string, lang?: string): string {
@@ -82,6 +39,7 @@ export function proseForSpeech(md: string, lang?: string): string {
 export interface SpeechSegment {
   text: string;
   pauseAfterMs: number;
+  second?: boolean; // the other voice of a dialogue
 }
 
 // Common English & Spanish abbreviations whose trailing period must NOT end a spoken sentence.
@@ -97,7 +55,7 @@ function isFalsePeriod(before: string, after: string): boolean {
   return false;
 }
 
-function splitSentencesSafe(prose: string): string[] {
+export function splitSentencesSafe(prose: string): string[] {
   const out: string[] = [];
   let start = 0;
   const re = /([.!?…]["”’)]?)(?:\s+|$)/g;
@@ -281,341 +239,177 @@ export class VadDetector {
   }
 }
 
-// ---- Playback queue for AI answers, lessons & live voice replies ----
+// ---- saying it ----
 
-export interface SpeakPlaybackState {
-  active: boolean;
-  paused: boolean;
-  index: number;
-  total: number;
-  rate: number;
-  sourceId: string;
-  error: string;
-}
+// title: it shows in the player under this name. Without one (a word being looked up, the talk screen, which has its own
+// controls) it is only said.
+export interface Said { title?: string; author?: string; sourceId?: string; book?: string; duo?: boolean; at?: number } // at: seconds to start from
+interface Talk extends Said { id: string; to: string; lang: string; pieces: SpeechSegment[]; open: boolean; done: () => void; wake?: () => void; back?: () => void }
 
-let activeToken = 0;
-let speaking = false;
-let paused = false;
-let curSegments: SpeechSegment[] = [];
-let curIndex = 0;
-let curLang = "en";
-let curSourceId = "";
-let curTitle = "Vicaria";
-let curError = "";
-let audioEl: HTMLAudioElement | null = null;
-let activeUrl: string | null = null;
-let webAudioCtx: AudioContext | null = null;
-let webAudioSrc: AudioBufferSourceNode | null = null;
-const prefetchCache = new Map<number, Promise<{ pcm: Float32Array; sampleRate: number } | null>>();
-const cloudPrefetchCache = new Map<number, Promise<Blob | null>>();
-let streamAbort: AbortController | null = null;
-const subs = new Set<() => void>();
-const notify = () => { for (const s of subs) s(); };
+const BY = "speech", out = mouth(() => { pauseSpeaking(); return resumeSpeaking; });
+export const speechId = (sourceId: string) => `speech:${sourceId}`;
+let talk: Talk | null = null, i = 0, turn = 0, playing = false, waiting = false; // waiting: for a voice to arrive
+let heardAt = 0, rested = false, starts: number[] = [], total = 0, timer = 0, rateTimer = 0, cut = new AbortController();
+const ahead = new Map<number, Promise<Clip | null>>();
+const paid = new Map<string, Blob>(); // what a cloud voice said lately: heard again without paying again
 
 export function activeVoiceLabel(): string {
   const cloud = activeCloudProvider();
-  if (cloud === "openai") {
-    const v = CLOUD_VOICES.find(x => x.id === getCloudVoice());
-    return v ? `${v.name} · AI` : "Marin · AI";
-  }
-  if (cloud === "gemini") {
-    const v = GEMINI_VOICES.find(x => x.id === getGeminiVoice());
-    return v ? `${v.name} · Gemini` : "Kore · Gemini";
-  }
-  if (getVoiceEngine() !== "device" && isNativeTts() && nativeTtsProgress().status === "done") {
-    const v = STUDIO_VOICES.find(x => x.id === getStudioVoice());
-    return v ? v.name : "Sol";
-  }
+  if (cloud === "openai") return `${CLOUD_VOICES.find(x => x.id === getCloudVoice())?.name ?? "Marin"} · AI`;
+  if (cloud === "gemini") return `${GEMINI_VOICES.find(x => x.id === getGeminiVoice())?.name ?? "Kore"} · Gemini`;
+  if (getVoiceEngine() !== "device" && studioDone()) return STUDIO_VOICES.find(x => x.id === getStudioVoice())?.name ?? "Sol";
   return "Voice";
-}
-
-export const isSpeaking = () => speaking && !paused;
-export const getSpeakState = (): SpeakPlaybackState => ({
-  active: speaking,
-  paused,
-  index: curIndex,
-  total: curSegments.length,
-  rate: getSpeakRate(),
-  sourceId: curSourceId,
-  error: curError,
-});
-export function onSpeakChange(f: () => void) { subs.add(f); return () => subs.delete(f); }
-
-function haltAudio() {
-  if (audioEl) {
-    audioEl.onended = null;
-    audioEl.onerror = null;
-    try { audioEl.pause(); } catch { /* ignore */ }
-  }
-  if (webAudioSrc) {
-    webAudioSrc.onended = null;
-    try { webAudioSrc.stop(); } catch { /* ignore */ }
-    webAudioSrc = null;
-  }
-  if (activeUrl) { URL.revokeObjectURL(activeUrl); activeUrl = null; }
-  if (typeof speechSynthesis !== "undefined") {
-    try { speechSynthesis.cancel(); } catch { /* ignore */ }
-  }
-}
-
-export function stopSpeaking(): void {
-  activeToken++;
-  speaking = false;
-  paused = false;
-  curSegments = [];
-  curIndex = 0;
-  curSourceId = "";
-  curError = "";
-  prefetchCache.clear();
-  cloudPrefetchCache.clear();
-  streamAbort?.abort();
-  streamAbort = null;
-  haltAudio();
-  updateBackgroundMedia(null);
-  notify();
-}
-
-export function pauseSpeaking(): void {
-  if (!speaking || paused) return;
-  activeToken++;
-  paused = true;
-  streamAbort?.abort();
-  streamAbort = null;
-  haltAudio();
-  updateBackgroundMedia({ title: curTitle, subtitle: `${curIndex + 1} / ${Math.max(1, curSegments.length)}`, playing: false }, {
-    onPlay: resumeSpeaking,
-    onPause: pauseSpeaking,
-    onStop: stopSpeaking,
-  });
-  notify();
 }
 
 // A Listen button on screen means sound may be asked for: load the on-device voice now, once, so the first Listen does
 // not wait on the model (an Ask answer took 1.1 s cold and 0.3 s warm on a phone).
 let warming: Promise<unknown> | null = null;
 export function prewarmSpeech(): void {
-  if (warming || shouldUseCloudTts() || getVoiceEngine() === "device" || !isNativeTts()) return;
-  warming = initNativeTts().then(() => nativeTtsProgress().status === "done" ? warmNativeTts() : (warming = null)).catch(() => { warming = null; });
+  if (warming || shouldUseCloudTts() || getVoiceEngine() === "device") return;
+  warming = initVoices().then(() => studioDone() ? warmStudio() : (warming = null)).catch(() => { warming = null; });
 }
 
-async function ensureStudioReady(): Promise<boolean> {
-  if (getVoiceEngine() === "device" || !isNativeTts()) return false;
-  if (nativeTtsProgress().status === "idle") {
-    await initNativeTts().catch(() => {});
-  }
-  return nativeTtsProgress().status === "done";
+function measure(k: Talk) {
+  total = 0; starts = k.pieces.map(p => { const at = total; total += estimateSeconds(p.text); return at; });
+  if (k.title && !k.open) drawLine(k.id, k.pieces.map((p, n) => ({ at: starts[n], weight: p.text.length })));
+}
+function place() {
+  const at = starts[i] ?? total, end = starts[i + 1] ?? total;
+  return playing && heardAt ? Math.min(end, at + (out.at() || (Date.now() - heardAt) / 1000 * voiceRate.get())) : at;
+}
+const about = (k: Talk): Sound => ({
+  kind: "speech", id: k.id, to: k.to, title: k.title!, author: k.author ?? "", book: k.book, playing, busy: playing && !heardAt, rate: voiceRate.get(), min: MIN_RATE, max: MAX_RATE,
+  note: waiting ? voiceNote(k.lang) ?? { text: t("listen.noVoice") } : null,
+  act: { play: resumeSpeaking, pause: pauseSpeaking, stop: stopSpeaking, seek, skip: sec => jump(skipBySeconds(k.pieces, i, voiceRate.get(), sec)), rate: pace },
+});
+function tell() {
+  clearInterval(timer);
+  const k = talk; if (!k?.title) return;
+  const len = () => (k.open ? 0 : total);
+  if (sound.get()?.id === k.id) { sound.set(about(k)); tick(k.id, place(), len()); }
+  else if (playing || waiting) report(about(k), { at: place(), len: len() });
+  if (playing) timer = window.setInterval(() => tick(k.id, place(), len()), 1000);
 }
 
-function spokenText(text: string, lang: string): string {
-  return normalizeForSpeech(text, lang || "en") || text;
-}
-
-function prefetchStudio(idx: number, lang: string): Promise<{ pcm: Float32Array; sampleRate: number } | null> {
-  if (prefetchCache.has(idx)) return prefetchCache.get(idx)!;
-  const seg = curSegments[idx];
-  if (!seg) return Promise.resolve(null);
-  const segLang = detectTextLang(seg.text, lang || "en").toLowerCase().slice(0, 2);
-  const p = speakNativeTts(spokenText(seg.text, segLang), segLang, getRate(), getStudioVoice())
-    .then(r => (r.pcm.length ? r : null))
-    .catch(() => null);
-  prefetchCache.set(idx, p);
-  return p;
-}
-
-function prefetchCloud(idx: number, signal?: AbortSignal): Promise<Blob | null> {
-  if (cloudPrefetchCache.has(idx)) return cloudPrefetchCache.get(idx)!;
-  const seg = curSegments[idx];
-  if (!seg) return Promise.resolve(null);
-  const segLang = detectTextLang(seg.text, curLang || "en").toLowerCase().slice(0, 2);
-  const p = synthesizeActiveCloudTts(spokenText(seg.text, segLang), getRate(), signal).catch(() => null);
-  cloudPrefetchCache.set(idx, p);
-  return p;
-}
-
-async function playBlob(blob: Blob, myToken: number): Promise<boolean> {
-  if (myToken !== activeToken || !blob.size) return false;
-  return new Promise<boolean>(resolve => {
-    if (myToken !== activeToken) { resolve(true); return; }
-    if (!audioEl) {
-      audioEl = new Audio();
-      audioEl.preload = "auto";
-      audioEl.setAttribute("playsinline", "true");
-    }
-    const url = URL.createObjectURL(blob);
-    if (activeUrl) URL.revokeObjectURL(activeUrl);
-    activeUrl = url;
-    let settled = false;
-    const done = (ok: boolean) => { if (!settled) { settled = true; clearTimeout(timer); resolve(ok); } };
-    const timer = window.setTimeout(() => done(true), 45_000);
-    audioEl.src = url;
-    audioEl.onended = () => done(true);
-    audioEl.onerror = () => done(false);
-    audioEl.play().catch(() => done(false));
-  });
-}
-
-async function playPcm(pcm: Float32Array, sampleRate: number, myToken: number): Promise<void> {
-  if (myToken !== activeToken || !pcm.length) return;
-  const maxMs = Math.max(8000, Math.round((pcm.length / Math.max(8000, sampleRate)) * 1000) + 6000);
-  const played = await new Promise<boolean>(resolve => {
-    if (myToken !== activeToken) { resolve(true); return; }
-    if (!audioEl) {
-      audioEl = new Audio();
-      audioEl.preload = "auto";
-      audioEl.setAttribute("playsinline", "true");
-    }
-    const url = URL.createObjectURL(encodeWav(pcm, sampleRate));
-    if (activeUrl) URL.revokeObjectURL(activeUrl);
-    activeUrl = url;
-    let settled = false;
-    const done = (ok: boolean) => { if (!settled) { settled = true; clearTimeout(timer); resolve(ok); } };
-    const timer = window.setTimeout(() => done(true), maxMs);
-    audioEl.src = url;
-    audioEl.onended = () => done(true);
-    audioEl.onerror = () => done(false);
-    audioEl.play().catch(() => done(false));
-  });
-  if (played || myToken !== activeToken) return;
-  // Fallback to WebAudio AudioContext if HTMLAudioElement is blocked
-  try {
-    webAudioCtx ??= new AudioContext();
-    if (webAudioCtx.state === "suspended") await webAudioCtx.resume();
-    const buf = webAudioCtx.createBuffer(1, pcm.length, sampleRate);
-    buf.copyToChannel(pcm as Float32Array<ArrayBuffer>, 0);
-    await new Promise<void>(resolve => {
-      if (myToken !== activeToken) { resolve(); return; }
-      const src = webAudioCtx!.createBufferSource();
-      webAudioSrc = src;
-      src.buffer = buf;
-      src.connect(webAudioCtx!.destination);
-      src.onended = () => { if (webAudioSrc === src) webAudioSrc = null; resolve(); };
-      src.start();
-    });
-  } catch { /* ignore */ }
-}
-
-async function runSegmentsFrom(startIdx: number, lang: string, my: number): Promise<void> {
-  const cloud = shouldUseCloudTts();
-  const studio = !cloud && supportsNativeLang(lang) && await ensureStudioReady();
-  if (my !== activeToken) return;
-  if (!cloud && !studio && typeof speechSynthesis === "undefined") {
-    curError = "Download Studio Voices in Settings > On-Device Models to listen on this device.";
-    speaking = false;
-    paused = false;
-    updateBackgroundMedia(null);
-    notify();
-    return;
-  }
-
-  streamAbort?.abort();
-  const ac = new AbortController();
-  streamAbort = ac;
-
-  for (let i = startIdx; i < curSegments.length; i++) {
-    if (my !== activeToken) return;
-    curIndex = i;
-    updateBackgroundMedia({ title: curTitle, subtitle: `${i + 1} / ${curSegments.length}`, playing: true }, {
-      onPlay: resumeSpeaking,
-      onPause: pauseSpeaking,
-      onStop: stopSpeaking,
-    });
-    notify();
-    const seg = curSegments[i];
-    const segLang = detectTextLang(seg.text, lang);
+// one sentence, ready to play: a cloud voice when one is chosen, else the Studio voice, else null (the device says it)
+function clipFor(k: Talk, n: number): Promise<Clip | null> {
+  const p = k.pieces[n]; if (!p) return Promise.resolve(null);
+  let c = ahead.get(n); if (c) return c;
+  const lang = detectTextLang(p.text, k.lang).toLowerCase().slice(0, 2), cloud = activeCloudProvider(), rate = voiceRate.get(), signal = cut.signal;
+  c = (async () => {
     if (cloud) {
-      const curP = prefetchCloud(i, ac.signal);
-      if (i + 1 < curSegments.length) void prefetchCloud(i + 1, ac.signal);
-      cloudPrefetchCache.delete(i - 1);
-      const blob = await curP;
-      if (my !== activeToken) return;
-      const ok = blob ? await playBlob(blob, my) : false;
-      if (!ok && my === activeToken) await playOneSentence(seg.text, segLang, my);
-    } else if (studio && supportsNativeLang(segLang)) {
-      // Prefetch next 2 segments so transitions are smooth and never stall
-      const curP = prefetchStudio(i, segLang);
-      if (i + 1 < curSegments.length) void prefetchStudio(i + 1, lang);
-      if (i + 2 < curSegments.length) void prefetchStudio(i + 2, lang);
-      prefetchCache.delete(i - 1);
-      const res = await curP;
-      if (my !== activeToken) return;
-      if (res) await playPcm(res.pcm, res.sampleRate, my);
-      else await playOneSentence(seg.text, segLang, my);
-    } else {
-      await playOneSentence(seg.text, segLang, my);
+      // spoken once at normal speed and stretched by the speaker: another speed never pays for the same words
+      const words = normalizeForSpeech(p.text, lang) || p.text, open = cloud === "openai";
+      const voice = k.duo ? (open ? (p.second ? "marin" : "cedar") : (p.second ? "Kore" : "Charon")) : open ? getCloudVoice() : getGeminiVoice(), key = `${voice}|${words}`;
+      const blob = paid.get(key) ?? (open ? await synthesizeCloudTts(words, voice, signal) : await synthesizeGeminiTts(words, voice, signal));
+      if (blob) { paid.set(key, blob); if (paid.size > 80) paid.delete(paid.keys().next().value!); return { blob, sec: 0, spoken: 1 }; }
     }
-    if (my !== activeToken) return;
-    if (seg.pauseAfterMs > 0 && i < curSegments.length - 1) {
-      const scaled = Math.round(seg.pauseAfterMs / Math.max(0.75, Math.min(1.5, getSpeakRate())));
-      await new Promise(r => setTimeout(r, scaled));
-    }
-  }
-  if (my === activeToken) {
-    speaking = false;
-    paused = false;
-    curIndex = 0;
-    prefetchCache.clear();
-    cloudPrefetchCache.clear();
-    updateBackgroundMedia(null);
-    notify();
-  }
+    if (getVoiceEngine() === "device" || !hasStudio(lang) || !studioDone()) return null;
+    const say = () => speakStudio(p.text, lang, rate, k.duo ? (p.second ? "F5" : "M5") : getStudioVoice(), breath(p));
+    return say().catch(say);
+  })().catch(() => null);
+  ahead.set(n, c); return c;
 }
+const breath = (p: SpeechSegment) => Math.round(p.pauseAfterMs / Math.max(0.75, Math.min(1.5, voiceRate.get())));
 
-export function resumeSpeaking(): void {
-  if (!speaking || !paused || !curSegments.length) return;
-  paused = false;
-  curError = "";
-  const my = ++activeToken;
-  notify();
-  void runSegmentsFrom(curIndex, curLang, my);
-}
-
-export const SPEAK_RATES = [0.8, 0.9, 1.0, 1.15, 1.25, 1.5] as const;
-
-export function getSpeakRate(): number {
-  try {
-    const raw = localStorage.getItem("vicaria.rate");
-    if (raw === null) return 0.95; // calm, natural default pace (Android WebView TTS tends to rush at >= 1.0)
-    const n = Number(raw);
-    return Number.isFinite(n) && n >= 0.7 && n <= 2 ? n : 0.95;
-  } catch { return 0.95; }
-}
-
-export function setSpeakRate(rate: number): number {
-  const clamped = Math.max(0.5, Math.min(2.5, Math.round(rate * 100) / 100));
-  try { localStorage.setItem("vicaria.rate", String(clamped)); } catch { /* ignore */ }
-  notify();
-  return clamped;
-}
-
-function getRate(): number { return getSpeakRate(); }
-
-function canUseStudio(lang: string): boolean {
-  return getVoiceEngine() !== "device" && isNativeTts() && supportsNativeLang(lang) && nativeTtsProgress().status === "done";
-}
-
-function playOneSentence(sentence: string, lang: string, myToken: number): Promise<void> {
-  if (myToken !== activeToken || !sentence.trim()) return Promise.resolve();
-  const baseLang = detectTextLang(sentence, lang || "en").toLowerCase().slice(0, 2);
-  const text = spokenText(sentence, baseLang);
-  if (!text) return Promise.resolve();
-  if (canUseStudio(baseLang)) {
-    return speakNativeTts(text, baseLang, getRate(), getStudioVoice()).then(({ pcm, sampleRate }) => {
-      if (myToken !== activeToken || !pcm.length) return;
-      return playPcm(pcm, sampleRate, myToken);
-    }).catch(() => {});
-  }
-  return new Promise<void>(resolve => {
-    if (typeof speechSynthesis === "undefined" || myToken !== activeToken) { resolve(); return; }
-    const u = new SpeechSynthesisUtterance(text);
-    const v = rankVoices(speechSynthesis.getVoices(), baseLang || "en")[0];
-    if (v) u.voice = v;
-    u.lang = v?.lang || speechLang(baseLang || "en");
-    u.rate = getRate();
-    u.onend = () => resolve();
-    u.onerror = () => resolve();
-    speechSynthesis.speak(u);
+// says one sentence; false when nothing on this device can say it yet
+async function sayPiece(k: Talk, n: number, my: number): Promise<boolean> {
+  const p = k.pieces[n], c = await clipFor(k, n);
+  if (my !== turn) return true;
+  for (let m = 1; m <= (activeCloudProvider() ? 1 : 2); m++) void clipFor(k, n + m);
+  ahead.delete(n - 1);
+  const heard = () => { if (my === turn) { heardAt = Date.now(); tell(); } };
+  const ok = await new Promise<boolean>(r => {
+    if (c) { void out.play(c, voiceRate.get(), () => r(true), heard); return; }
+    const lang = detectTextLang(p.text, k.lang).toLowerCase().slice(0, 2);
+    if (sayOnDevice(normalizeForSpeech(p.text, lang) || p.text, lang, voiceRate.get(), { by: BY, done: () => r(true), failed: () => r(false), second: p.second })) heard(); else r(false);
   });
+  // the Studio voice carries its own silence; the others are given it here
+  const gap = c?.sec ? 0 : breath(p);
+  if (ok && gap && my === turn) await new Promise(r => setTimeout(r, gap));
+  return ok;
 }
+
+async function from(n: number) {
+  const my = ++turn, k = talk; if (!k) return;
+  out.stop(); hushDevice(BY); i = n; heardAt = 0; rested = false; waiting = false; playing = true;
+  if (k.pieces.length) tell();
+  for (;; i++, heardAt = 0) {
+    // an answer still being written: its next sentence is on its way
+    while (i >= k.pieces.length && k.open) { await new Promise<void>(r => { k.wake = r; }); if (my !== turn) return; tell(); }
+    if (i >= k.pieces.length) break;
+    const ok = await sayPiece(k, i, my);
+    if (my !== turn) return;
+    if (!ok && k.title) { playing = false; waiting = true; fetchStudio(k.lang); tell(); return; }
+  }
+  end(true);
+}
+
+// over: heard to its end. next: another text takes its place at once
+function end(over: boolean, next = false) {
+  const k = talk; if (!k) return;
+  turn++; talk = null; playing = waiting = rested = false; heardAt = 0; i = 0;
+  clearInterval(timer); clearTimeout(rateTimer); ahead.clear(); cut.abort(); cut = new AbortController();
+  out.stop(); hushDevice(BY);
+  k.open = false;
+  if (!k.title) { if (over) k.back?.(); } else if (next) change(k.id, { playing: false, busy: false }); else silence(k.id, over);
+  k.done();
+}
+
+let watching = false;
+function begin(pieces: SpeechSegment[], lang: string, o: Said, open: boolean): Talk {
+  end(false, !!o.title);
+  if (!watching) { watching = true; onVoices(() => { if (talk && waiting) { if (studioDone() && hasStudio(talk.lang)) void from(i); else tell(); } }); }
+  const k: Talk = { ...o, title: o.title?.slice(0, 120), id: speechId(o.sourceId || pieces[0]?.text.slice(0, 40) || "answer"), to: path(), lang, pieces, open, done: () => {} };
+  talk = k; measure(k); out.prime();
+  if (!k.title) k.back = hush();
+  return k;
+}
+async function start(k: Talk) {
+  if (!shouldUseCloudTts() && getVoiceEngine() !== "device" && !studioDone()) await initVoices().catch(() => { /* the device's voice says it */ });
+  if (talk === k) void from(k.at ? pieceAt(k.at) : 0);
+}
+
+// a sentence chosen by hand: said from there when it is speaking, waiting there when it is paused
+function jump(n: number) {
+  if (!talk) return;
+  n = Math.max(0, Math.min(talk.pieces.length - 1, n));
+  if (playing) { void from(n); return; }
+  i = n; rested = false; tell();
+}
+function pieceAt(sec: number) { let n = 0; while (n + 1 < starts.length && starts[n + 1] <= sec) n++; return n; }
+const seek = (sec: number) => jump(pieceAt(sec));
+// a new speed is heard at once; a device's voice starts the sentence again once the finger rests
+function pace(r: number) {
+  setVoiceRate(r); if (talk) change(talk.id, { rate: voiceRate.get() });
+  const live = out.pace(voiceRate.get());
+  clearTimeout(rateTimer);
+  rateTimer = window.setTimeout(() => {
+    if (!activeCloudProvider()) for (const n of [...ahead.keys()]) if (n > i + 1) ahead.delete(n);
+    if (playing && !live) void from(i);
+  }, 300);
+}
+
+export const isSpeaking = () => playing;
+export const stopSpeaking = () => end(false);
+export function pauseSpeaking(): void {
+  if (!talk || !playing) return;
+  turn++; playing = false; heardAt = 0; rested = true; out.stop(); hushDevice(BY); tell();
+}
+export function resumeSpeaking(): void {
+  if (!talk || playing) return;
+  void from(rested ? skipBySeconds(talk.pieces, i, voiceRate.get(), -SMART_REWIND_SEC) : i);
+}
+
+// Says finished text. The promise ends with it, whether it was heard to the end or stopped. The same text asked for
+// again while it is paused goes on from where it was.
+export function say(pieces: SpeechSegment[], lang: string, o: Said = {}): Promise<void> {
+  if (!pieces.length) return Promise.resolve();
+  if (talk && o.sourceId && talk.id === speechId(o.sourceId) && !talk.open && talk.pieces.length === pieces.length && talk.pieces[0].text === pieces[0].text) { resumeSpeaking(); return Promise.resolve(); }
+  const k = begin(pieces, detectTextLang(pieces.map(p => p.text).join(" "), lang || "en"), o, false);
+  return new Promise<void>(r => { k.done = r; void start(k); });
+}
+export const speakMarkdown = (md: string, lang: string, o: Said = {}): Promise<void> => say(segmentsForSpeech(md), lang, o);
 
 export interface SpeechQueue {
   pushDelta(delta: string): void;
@@ -623,117 +417,21 @@ export interface SpeechQueue {
   cancel(): void;
 }
 
-// Create a streaming speech queue: call pushDelta() on every LLM token and finish() at stream end.
-// Automatically detects English/Spanish per sentence and prefetches the next sentence for zero-gap flow.
-export function createSpeechStream(lang: string): SpeechQueue {
-  stopSpeaking();
-  const my = ++activeToken;
-  speaking = true;
-  claimSound("speak", () => { if (speaking && !paused) pauseSpeaking(); });
-  notify();
-  const ac = new AbortController();
-  streamAbort = ac;
-  const splitter = new SentenceStream();
-  type QueueItem = { text: string; lang: string; cloud?: Promise<Blob | null>; studio?: Promise<{ pcm: Float32Array; sampleRate: number } | null> };
-  const queue: QueueItem[] = [];
-  let running = false;
-  let ended = false;
-  let doneResolve: (() => void) | null = null;
-  const donePromise = new Promise<void>(r => { doneResolve = r; });
-
-  const startPrefetch = (item: QueueItem) => {
-    const clean = spokenText(item.text, item.lang);
-    if (!clean) return;
-    if (shouldUseCloudTts()) {
-      if (!item.cloud) item.cloud = synthesizeActiveCloudTts(clean, getRate(), ac.signal).catch(() => null);
-    } else if (canUseStudio(item.lang)) {
-      if (!item.studio) item.studio = speakNativeTts(clean, item.lang, getRate(), getStudioVoice()).then(r => (r.pcm.length ? r : null)).catch(() => null);
-    }
+// An answer read while it is written: pushDelta() with every piece of text that arrives, finish() when it is complete.
+export function createSpeechStream(lang: string, o: Said = {}): SpeechQueue {
+  const k = begin([], lang || "en", o, true), text = new SentenceStream();
+  const ended = new Promise<void>(r => { k.done = r; });
+  const add = (xs: string[]) => {
+    if (talk !== k || !xs.length) return;
+    for (const x of xs) k.pieces.push({ text: x, pauseAfterMs: /[,;:]$/.test(x.trim()) ? 35 : 115 });
+    measure(k); k.wake?.();
   };
-
-  const pump = async () => {
-    if (running) return;
-    running = true;
-    while (my === activeToken) {
-      const next = queue.shift();
-      if (next) {
-        startPrefetch(next);
-        if (queue[0]) startPrefetch(queue[0]);
-        if (next.cloud) {
-          const blob = await next.cloud;
-          if (my !== activeToken) break;
-          const ok = blob ? await playBlob(blob, my) : false;
-          if (!ok && my === activeToken) await playOneSentence(next.text, next.lang, my);
-        } else if (next.studio) {
-          const res = await next.studio;
-          if (my !== activeToken) break;
-          if (res) await playPcm(res.pcm, res.sampleRate, my);
-          else await playOneSentence(next.text, next.lang, my);
-        } else {
-          await playOneSentence(next.text, next.lang, my);
-        }
-        if (my !== activeToken) break;
-        // Subtle natural breath between spoken sentences; shorter after an opening clause comma
-        if (queue.length > 0 || !ended) {
-          const isSoft = /[,;:]$/.test(next.text.trim());
-          const breathMs = Math.round((isSoft ? 35 : 115) / Math.max(0.75, Math.min(1.5, getSpeakRate())));
-          await new Promise(r => setTimeout(r, breathMs));
-        }
-        continue;
-      }
-      if (ended) break;
-      await new Promise(r => setTimeout(r, 40));
-    }
-    running = false;
-    if (my === activeToken && ended) {
-      speaking = false;
-      notify();
-    }
-    doneResolve?.();
-  };
-
-  const enqueue = (items: string[]) => {
-    if (!items.length || my !== activeToken) return;
-    for (const text of items) {
-      const segLang = detectTextLang(text, lang || "en").toLowerCase().slice(0, 2);
-      const item: QueueItem = { text, lang: segLang };
-      queue.push(item);
-      if (queue.length <= 2) startPrefetch(item);
-    }
-    void pump();
-  };
-
+  void start(k);
   return {
-    pushDelta(delta: string) { enqueue(splitter.push(delta)); },
-    finish() {
-      enqueue(splitter.flush());
-      ended = true;
-      if (!running) void pump();
-      return donePromise;
-    },
-    cancel() { ac.abort(); if (my === activeToken) stopSpeaking(); ended = true; doneResolve?.(); },
+    pushDelta: d => add(text.push(d)),
+    finish() { add(text.flush()); k.open = false; if (talk === k) { measure(k); tell(); } k.wake?.(); return ended; },
+    cancel() { if (talk === k) end(false); },
   };
-}
-
-// Speak a completed markdown text block (reply, chapter card, or Wiser lesson) with natural pauses,
-// Studio Voice prefetching, Android background playback, and pause/resume.
-export function speakMarkdown(md: string, lang: string, opts?: { title?: string; sourceId?: string }): Promise<void> {
-  stopSpeaking();
-  const segs = segmentsForSpeech(md);
-  if (!segs.length) return Promise.resolve();
-  const my = ++activeToken;
-  speaking = true;
-  paused = false;
-  claimSound("speak", () => { if (speaking && !paused) pauseSpeaking(); });
-  curSegments = segs;
-  curIndex = 0;
-  curLang = detectTextLang(segs.map(s => s.text).join(" "), lang || "en");
-  curTitle = (opts?.title || "Vicaria").slice(0, 120);
-  curSourceId = opts?.sourceId || "";
-  curError = "";
-  prefetchCache.clear();
-  notify();
-  return runSegmentsFrom(0, curLang, my);
 }
 
 // Hands-free microphone capture with live RMS level callback and automatic silence-end detection.

@@ -1,0 +1,96 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R /Outlines 10 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Count 2 /Kids [5 0 R 7 0 R] >>
+endobj
+3 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >>
+endobj
+4 0 obj
+<< /Type /ExtGState /ca 0.5 >>
+endobj
+5 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> /ExtGState << /G0 4 0 R >> /XObject << /Fm0 9 0 R >> >> /Contents 6 0 R >>
+endobj
+6 0 obj
+<< /Length 1555 >>
+stream
+BT /F1 14.3 Tf 150 700 Td (Small Models that Read and See) Tj ET
+BT /F1 12 Tf 220 670 Td (Ana Ledger) Tj /F1 8 Tf 5 Ts (1) Tj 0 Ts /F1 12 Tf ( and Ben Quill) Tj ET
+BT /F1 12 Tf 72 640 Td (1. Introduction) Tj ET
+BT /F1 10 Tf 72 620 Td (Large multimodal models have become increas-) Tj ET
+BT /F1 10 Tf 72 608 Td (ingly popular in the research community, as they) Tj ET
+BT /F1 10 Tf 72 596 Td (are the key building blocks towards general-) Tj ET
+BT /F1 10 Tf 72 584 Td (purpose assistants. A vision-language model) Tj ET
+BT /F1 10 Tf 72 572 Td (reads a picture and the words beside it, and its) Tj ET
+BT /F1 10 Tf 72 560 Td (answers are judged by people who were not told) Tj ET
+BT /F1 10 Tf 72 548 Td (which model wrote them, so that no one is swayed) Tj ET
+q /G0 gs /Fm0 Do Q
+BT /F1 5 Tf 340 610 Td (VQAv2) Tj ET
+BT /F1 5 Tf 420 560 Td (85.3) Tj ET
+BT /F1 5 Tf 470 610 Td (TextVQA) Tj ET
+BT /F1 10 Tf 320 480 Td (by a name. To better understand what it is capa-) Tj ET
+BT /F1 10 Tf 320 468 Td (ble of, many tests have been proposed. The vision-) Tj ET
+BT /F1 10 Tf 320 456 Td (language model of this paper is small, and is) Tj ET
+BT /F1 10 Tf 320 444 Td (trained on data that anyone may use, in a day.) Tj ET
+BT /F1 10 Tf 72 218 Td (We thank the readers who kept a ledger of every) Tj ET
+BT /F1 10 Tf 72 206 Td (mistake they met, and who told us of each one of) Tj ET
+BT /F1 10 Tf 72 194 Td (them before the paper was sent, on a cold day.) Tj ET
+BT /F1 9 Tf 300 30 Td (1) Tj ET
+BT /F1 20 Tf 0 1 -1 0 36 200 Tm (arXiv:2612.01234v1 [cs.CV] 24 Dec 2026) Tj ET
+endstream
+endobj
+7 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents 8 0 R >>
+endobj
+8 0 obj
+<< /Length 623 >>
+stream
+BT /F1 12 Tf 72 700 Td (2. Related Work) Tj ET
+BT /F1 10 Tf 72 680 Td (Large multimodal models have become increas-) Tj ET
+BT /F1 10 Tf 72 668 Td (ingly popular in the research community, as they) Tj ET
+BT /F1 10 Tf 72 656 Td (are the key building blocks towards general-) Tj ET
+BT /F1 10 Tf 72 644 Td (purpose assistants. A vision-language model) Tj ET
+BT /F1 10 Tf 72 632 Td (reads a picture and the words beside it, and its) Tj ET
+BT /F1 10 Tf 72 620 Td (answers are judged by people who were not told) Tj ET
+BT /F1 10 Tf 72 608 Td (which model wrote them, so that no one is swayed) Tj ET
+BT /F1 9 Tf 300 30 Td (2) Tj ET
+endstream
+endobj
+9 0 obj
+<< /Type /XObject /Subtype /Form /BBox [0 0 612 792] /Group << /Type /Group /S /Transparency /I true >> /Length 70 >>
+stream
+0.2 0.4 0.9 rg 330 520 160 100 re f 0.9 0.3 0.2 rg 380 500 120 80 re f
+endstream
+endobj
+10 0 obj
+<< /Type /Outlines /First 11 0 R /Last 12 0 R /Count 2 >>
+endobj
+11 0 obj
+<< /Title (. Introduction) /Parent 10 0 R /Next 12 0 R /Dest [5 0 R /XYZ 72 655 0] >>
+endobj
+12 0 obj
+<< /Title (. Related Work) /Parent 10 0 R /Prev 11 0 R /Dest [7 0 R /XYZ 72 715 0] >>
+endobj
+xref
+0 13
+0000000000 65535 f 
+0000000009 00000 n 
+0000000075 00000 n 
+0000000138 00000 n 
+0000000210 00000 n 
+0000000256 00000 n 
+0000000435 00000 n 
+0000002042 00000 n 
+0000002168 00000 n 
+0000002842 00000 n 
+0000003063 00000 n 
+0000003137 00000 n 
+0000003239 00000 n 
+trailer
+<< /Size 13 /Root 1 0 R >>
+startxref
+3341
+%%EOF

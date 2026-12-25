@@ -1,12 +1,12 @@
-// Shrinks the screenshots from e2e/demo-shots.mjs for the README, the Get page and the store listings: desktop to 1600 px
-// wide, phone to 780 px, JPEG. Usage: node scripts/media.mjs <pngDir> <outDir>
+// Shrinks the screenshots from e2e/demo-shots.mjs for the README, the Get page and the store listings: desktop to 1800 px
+// wide (the README shows it at 900), phone to 1170 px, JPEG. Usage: node scripts/media.mjs <pngDir> <outDir>
 import { chromium } from "playwright";
 import { readdirSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
 const [IN, OUT] = process.argv.slice(2);
 mkdirSync(OUT, { recursive: true });
 const b = await chromium.launch(), p = await b.newPage();
 for (const f of readdirSync(IN).filter(f => f.endsWith(".png"))) {
-  const w = /phone/.test(f) ? 780 : 1600;
+  const w = /phone/.test(f) ? 1170 : 1800;
   const url = await p.evaluate(async ({ src, w }) => {
     const img = new Image(); img.src = src; await img.decode();
     const c = document.createElement("canvas"); c.width = w; c.height = Math.round(img.height * w / img.width);

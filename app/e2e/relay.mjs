@@ -30,5 +30,6 @@ export async function startRelay(port, opts = {}) {
     ws.on("close", () => { for (const s of mine.values()) subs.delete(s); });
   });
   await new Promise(ok => wss.on("listening", ok));
-  return { url: `ws://127.0.0.1:${port}`, close: () => new Promise(ok => { for (const c of wss.clients) c.terminate(); wss.close(ok); }), stats: () => stats, stored: () => events.size, opts };
+  const actual = wss.address().port;
+  return { url: `ws://127.0.0.1:${actual}`, close: () => new Promise(ok => { for (const c of wss.clients) c.terminate(); wss.close(ok); }), stats: () => stats, stored: () => events.size, opts };
 }

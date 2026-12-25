@@ -12,13 +12,13 @@ async function leaks(p, label) {
 { // Spanish browser
   const ctx = await b.newContext({ locale: "es-EC", viewport: { width: 1100, height: 800 } }); const p = await ctx.newPage();
   const errors = []; p.on("pageerror", e => errors.push(String(e)));
-  await p.goto(BASE + "/"); await p.getByRole("button", { name: "Añadir tu propio libro" }).first().waitFor({ timeout: 15000 }).catch(() => fail("es: shelf not in Spanish"));
+  await p.goto(BASE + "/"); await p.getByRole("button", { name: "Añadir lo tuyo" }).first().waitFor({ timeout: 15000 }).catch(() => fail("es: shelf not in Spanish"));
   // a first launch in Spanish offers the books in Spanish
   if (!(await p.locator(".startcard", { hasText: "De la brevedad de la vida" }).count())) fail("es: the first books are not in Spanish");
   if (await p.evaluate(() => document.documentElement.lang) !== "es") fail("es: html lang");
   for (const [path, word] of [["/", "Biblioteca"], ["/ideas", "Ideas"], ["/places", "Lugares"], ["/discover", "Descubrir"], ["/settings", "Ajustes"]]) {
     await p.goto(BASE + path); await p.waitForTimeout(500);
-    if (!(await p.locator("nav, header").first().innerText()).includes(word)) fail(`es: nav lacks ${word} on ${path}`);
+    if (!(await p.locator("header.bar").evaluate(h => h.innerText + " " + [...h.querySelectorAll("[aria-label]")].map(e => e.ariaLabel).join(" "))).includes(word)) fail(`es: nav lacks ${word} on ${path}`);
     await leaks(p, `es ${path}`);
   }
   await p.goto(BASE + "/settings");
@@ -41,7 +41,7 @@ for (const loc of ["es-ES", "en-US"]) { // a small phone (360 px): the bars fit 
   for (const path of ["/", "/ideas", "/places", "/discover", "/settings"]) {
     await p.goto(BASE + path); await p.waitForTimeout(600);
     if (!await fits(".bar") || !await fits(".bar nav")) fail(`${loc} 360 ${path}: the tabs do not fit`);
-    const inView = await p.evaluate(() => { const nav = document.querySelector(".bar nav"), on = nav?.querySelector("a.on"); if (!nav || !on) return false; const a = nav.getBoundingClientRect(), r = on.getBoundingClientRect(); return r.left >= a.left - 1 && r.right <= a.right + 1; });
+    const inView = await p.evaluate(() => { const nav = document.querySelector(".bar nav"), on = document.querySelector(".bar a.on"); if (!nav || !on) return false; if (on.matches(".gear")) { const r = on.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth; } const a = nav.getBoundingClientRect(), r = on.getBoundingClientRect(); return r.left >= a.left - 1 && r.right <= a.right + 1; });
     if (!inView) fail(`${loc} 360 ${path}: the open tab is cut off`);
   }
   await p.goto(BASE + "/ideas"); await p.waitForTimeout(600);
@@ -55,7 +55,7 @@ for (const loc of ["es-ES", "en-US"]) { // a small phone (360 px): the bars fit 
 }
 { // another language falls back to English
   const ctx = await b.newContext({ locale: "fr-FR" }); const p = await ctx.newPage();
-  await p.goto(BASE + "/"); await p.getByRole("button", { name: "Add your own book" }).first().waitFor({ timeout: 15000 }).catch(() => fail("fr: no English fallback"));
+  await p.goto(BASE + "/"); await p.getByRole("button", { name: "Add your own" }).first().waitFor({ timeout: 15000 }).catch(() => fail("fr: no English fallback"));
   await ctx.close();
 }
 await b.close();

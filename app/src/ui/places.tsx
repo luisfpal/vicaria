@@ -1,5 +1,6 @@
 // Places: bookmarks, loved places, notes from every book, and personal Clips (phrases, quotes, thoughts & gallery photos).
 import "../core/i18n-more";
+import { Icon, ICON } from "./icons";
 import { useEffect, useState } from "preact/hooks";
 import { books, go, library, route, use } from "./state";
 import { allOps, onOp } from "../core/ops";
@@ -15,15 +16,13 @@ type Mode = "reading" | "clips";
 const TABS: Tab[] = ["bookmarks", "loved", "notes", "tagged"];
 const inTab = (p: Place, x: Tab) => x === "bookmarks" ? p.bookmark : x === "loved" ? p.loved : x === "tagged" ? p.tags.length > 0 : !!p.note;
 
-function initialMode(r: string): Mode {
-  if (/[?&]tab=clips\b/.test(r)) return "clips";
+function initialMode(): Mode {
   const saved = sessionStorage.getItem("vic:places:mode");
   return saved === "clips" ? "clips" : "reading";
 }
 
 export function Places() {
-  const r = use(route);
-  const [mode, setMode] = useState<Mode>(() => initialMode(r));
+  const [mode, setMode] = useState<Mode>(initialMode);
   const [composerOpen, setComposerOpen] = useState(false);
   const [clipCount, setClipCount] = useState<number>(0);
   const [all, setAll] = useState<Place[] | null>(null);
@@ -32,9 +31,8 @@ export function Places() {
   const [q, setQ] = useState("");
   const lib = use(library);
 
-  useEffect(() => {
-    if (/[?&]tab=clips\b/.test(r)) setMode("clips");
-  }, [r]);
+  // something was shared while this page is open (share-intake.ts showClips)
+  useEffect(() => { const f = () => setMode("clips"); addEventListener("vicaria-clips", f); return () => removeEventListener("vicaria-clips", f); }, []);
 
   useEffect(() => {
     let live = true, timer = 0;
@@ -70,8 +68,7 @@ export function Places() {
           type="button"
           class="btn small"
           onClick={() => { setMode("clips"); setComposerOpen(o => (mode === "clips" ? !o : true)); }}
-        >
-          + {t("clips.capture")}
+        ><Icon d={ICON.add} size={18} w={2.2} /> {t("clips.capture")}
         </button>
       </div>
 
@@ -92,8 +89,8 @@ export function Places() {
         />
       ) : (
         <>
-          <div class="seg places-tabs" role="tablist">
-            {TABS.map(x => <button key={x} role="tab" aria-selected={tab === x} class={`chip ${tab === x ? "on" : ""}`} onClick={() => setTab(x)}>{{ bookmarks: t("places.bookmarks"), loved: t("places.loved"), notes: t("places.notes"), tagged: t("tags.tagged") }[x]} <small>{n(x)}</small></button>)}
+          <div class="strip places-tabs" role="tablist">
+            {TABS.map(x => <button key={x} role="tab" aria-selected={tab === x} class={`chip ${tab === x ? "on" : ""}`} onClick={() => setTab(x)}>{{ bookmarks: t("places.bookmarks"), loved: t("places.loved"), notes: t("places.notes"), tagged: t("tags.tagged") }[x]}{n(x) > 0 && <small> {n(x)}</small>}</button>)}
           </div>
           <TagFilter tags={vocab} active={tag} max={8} onPick={setTag} />
           {(all?.length || 0) > 8 && <input type="search" placeholder={t("places.search")} aria-label={t("places.search")} value={q} onInput={e => setQ((e.target as HTMLInputElement).value)} />}

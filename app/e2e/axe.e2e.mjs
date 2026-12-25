@@ -1,5 +1,5 @@
 // Accessibility: axe-core on every screen, light and dark, desktop and phone. Serious and critical findings fail.
-import { chromium } from "./engine.mjs";
+import { chromium, tool } from "./engine.mjs";
 import { createRequire } from "node:module";
 const axeSrc = createRequire(import.meta.url).resolve("axe-core/axe.min.js");
 const BASE = process.argv[2] || "http://127.0.0.1:47812/vicaria/next";
@@ -19,15 +19,22 @@ for (const [label, viewport] of [["desktop", { width: 1280, height: 860 }], ["ph
       for (const v of r.violations.filter(v => v.impact === "serious" || v.impact === "critical"))
         fail(`${label} ${scheme} ${path}: ${v.id} (${v.impact}) ${v.nodes.slice(0, 3).map(n => n.target.join(" ")).join(" | ")}`);
     }
-    // the reader with its text settings and its Ask panel open
-    for (const name of [/text settings/i, /^ask/i]) {
-      await p.goto(BASE + `/book/${id}`); await p.waitForTimeout(1500);
-      const btn = p.getByRole("button", { name }).first();
-      if (!await btn.count()) { fail(`${label} ${scheme}: no button ${name} in the reader`); continue; }
-      await btn.click(); await p.waitForTimeout(600); await p.addScriptTag({ path: axeSrc }).catch(() => {});
+    // the reader's panels, its menu, the player with its ruler and its sheet, and an item's menu in the library
+    const look = async name => {
+      await p.waitForTimeout(600); await p.addScriptTag({ path: axeSrc }).catch(() => {});
       const r = await p.evaluate(() => axe.run(document, { resultTypes: ["violations"] }));
-      for (const v of r.violations.filter(v => v.impact === "serious" || v.impact === "critical")) fail(`${label} ${scheme} reader ${name}: ${v.id} ${v.nodes.slice(0, 3).map(n => n.target.join(" ")).join(" | ")}`);
-    }
+      for (const v of r.violations.filter(v => v.impact === "serious" || v.impact === "critical")) fail(`${label} ${scheme} ${name}: ${v.id} ${v.nodes.slice(0, 3).map(n => n.target.join(" ")).join(" | ")}`);
+    };
+    const step = async (name, go) => { try { await go(); await look(name); } catch (e) { fail(`${label} ${scheme} ${name}: ${String(e).split("\n")[0]}`); } };
+    const book = async () => { await p.goto(BASE + `/book/${id}`); await p.locator(".prose [data-b]").first().waitFor(); await p.waitForTimeout(500); };
+    p.setDefaultTimeout(8000);
+    for (const name of ["Contents", "Search in this book", "Marks", "Text settings"]) { await book(); await step(name, () => tool(p, name)); }
+    await book(); await step("Ask", () => p.getByRole("button", { name: /^ask/i }).first().click());
+    await book(); await step("the reader's menu", () => p.locator(".rbar > button").last().click());
+    await book(); await step("the player", async () => { await p.getByRole("button", { name: "Listen", exact: true }).click(); await p.locator(".player.full").waitFor(); });
+    await step("the ruler", () => p.locator(".pl-rate").click());
+    await step("the player's sheet", async () => { await p.keyboard.press("Escape"); await p.locator("button.pl-more").click(); });
+    await p.goto(BASE + "/"); await step("an item's menu", () => p.locator(".card-more").first().click());
     // the graph view of Ideas and the reader's menus
     await p.goto(BASE + "/ideas"); const g = p.getByRole("tab", { name: /graph/i });
     if (await g.count()) { await g.first().click(); await p.waitForTimeout(1500); await p.addScriptTag({ path: axeSrc }).catch(() => {});

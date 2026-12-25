@@ -48,6 +48,34 @@ describe("library storage", () => {
     await removeBook(fresh);
     expect(await get("heads", a.id)).toBeUndefined();
   });
+  it("keeps the reader's place by its words when an importer counts paragraphs otherwise", async () => {
+    const { placeIn, carryPlace, findPlace, placeNow, wordsAt } = await import("../src/core/keep-place");
+    const { anchorsMap, resolver, position } = await import("../src/core/ops");
+    const a = await importBytes(new Uint8Array(readFileSync(CORPUS + "meditations-se.epub")));
+    const s = (await section(a.id, 4))!, here = s.blocks[6];
+    await addOp("pos", { book: a.id, section: 4, block: 3 });
+    // the older importer had read the first four paragraphs as one, so this place was counted three lower
+    await put("sections", { ...s, blocks: [s.blocks.slice(0, 4).join(" "), ...s.blocks.slice(4)] }, [a.id, 4]);
+    const place = (await placeIn(await allOps(), a.id))!;
+    expect(place.text).toBe(here);
+    const spot = (await wordsAt(a.id, { section: 4, block: 3 }))!; // what this device remembers without the log
+    await put("books", { ...a, v: 0 });
+    const fresh = await reparseIfStale((await listBooks())[0]);
+    await carryPlace(place); expect(await placeNow(spot)).toEqual({ section: 4, block: 6 });
+    const ops = await allOps();
+    expect(position(ops, a.id, resolver(ops, await anchorsMap()))).toEqual({ section: 4, block: 6 });
+    // a place inside what was one block goes to the first of its paragraphs; words that are gone leave it as it was
+    expect(findPlace({ ...place, block: 0, text: "One. Two. Three." }, [{ idx: 4, blocks: ["", "One.", "Two.", "Three."] }])).toEqual({ section: 4, block: 1 });
+    expect(findPlace({ ...place, text: "gone" }, [{ idx: 4, blocks: ["a"] }])).toBe(null);
+    // when they are gone because another kind of document took its place, it opens at the start of that one
+    const lost = { ...place, text: "Words of the page about the book." }, { start, startBlock = 0 } = (await head(a.id))!.meta;
+    expect(await placeNow(lost)).toEqual({ section: place.section, block: place.block }); expect(await placeNow(lost, true)).toEqual({ section: start, block: startBlock });
+    // a place moved after the update wins
+    await addOp("pos", { book: a.id, section: 5, block: 1 });
+    const now = await allOps();
+    expect(position(now, a.id, resolver(now, await anchorsMap()))).toEqual({ section: 5, block: 1 });
+    await removeBook(fresh);
+  });
   it("migrations run once, in order, and refuse newer data", async () => {
     const ran: number[] = [];
     const list = [{ to: 1, run: async () => { ran.push(1); } }, { to: 2, run: async () => { ran.push(2); } }];

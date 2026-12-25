@@ -18,6 +18,7 @@ class FEl {
     return null;
   }
   all(): (FEl | FText)[] { return this.kids.flatMap(k => (k instanceof FEl ? [k, ...k.all()] : [k])); }
+  getAttribute(name: string) { return name === "data-say" ? this.dataset.say ?? null : null; }
   querySelectorAll(sel: string) { return this.all().filter((k): k is FEl => k instanceof FEl && k.dataset.b !== undefined && sel === "[data-b]"); }
 }
 const p = (b: number, ...k: (FEl | FText)[]) => new FEl("P", "", b).add(...k);
@@ -54,6 +55,11 @@ describe("speechText", () => {
 });
 
 describe("utterances", () => {
+  it("says a formula in its words, and marks it on the screen as it is drawn", () => {
+    const math = new FEl("math").add(new FText("p"), new FText("(x."), new FText(" Y)")); math.dataset.say = "p of x given Y";
+    const u = player.utterances(root(p(0, new FText("Here "), math, new FText(" is small. The rest follows from it."))) as unknown as HTMLElement, 0, "en");
+    expect(u.map(x => x.speech)).toEqual(["Here p of x given Y is small.", "The rest follows from it."]); expect(u[0].text.trim()).toBe("Here p(x. Y) is small.");
+  });
   it("reads every block from the top, keeping exact on-screen ranges while the voice text is clean", () => {
     const t1 = "Start with the question [1] that bothers you. It is a good one.";
     const el = root(
@@ -117,6 +123,15 @@ describe("utterances", () => {
     expect(player.utterances(later as unknown as HTMLElement, 0, "en", "George Orwell").map(x => x.speech)).toEqual(["A first paragraph that opens the essay and runs on.", "George Orwell"]);
   });
 
+  it("reads a paper's text, not the labels of its charts, and goes on where a page cut the sentence", () => {
+    const label = p(2, new FText("85.3")); label.dataset.aside = "";
+    const el = Object.assign(root(p(1, new FText("It is trained on images. To this")), label, p(3, new FText("end, we present a study. It is")), p(4, new FText("Large.")), p(5, new FText("apples"))), { querySelector: () => ({}) });
+    const u = player.utterances(el as unknown as HTMLElement, 0, "en");
+    expect(u.map(x => x.speech)).toEqual(["It is trained on images.", "To this", "end, we present a study.", "It is", "Large.", "apples"]);
+    expect(u.map(x => !!x.runs)).toEqual([false, true, false, false, false, false]);
+    // a list in a book has lines like these too, and keeps its pauses
+    expect(player.utterances(root(p(1, new FText("pears")), p(2, new FText("apples"))) as unknown as HTMLElement, 0, "en").some(x => x.runs)).toBe(false);
+  });
   it("skips a footnote's hidden text, which the screen does not show", () => {
     const note = new FEl("ASIDE", "").add(p(1, new FText("For instance, tutoring systems tried this.")));
     (note as unknown as { hidden: boolean }).hidden = true;
@@ -161,13 +176,14 @@ describe("startIndex", () => {
 
 describe("resolveResumeIndex", () => {
   const mk = (n: number) => Array.from({ length: n }, (_, k) => ({ block: k, text: "A short sentence of prose here." }));
-  it("resumes mid-essay even when scrolled to the top instead of restarting from sentence 0", () => {
+  it("resumes mid-essay with 10s rewind even when scrolled to the top instead of restarting from sentence 0", () => {
     const full = mk(40);
     const now = 1_000_000;
     const saved = { bookId: "b1", section: 0, block: 22, sentence: 22, snippet: "", updatedAt: now - 5_000 };
     const r = player.resolveResumeIndex(full, 0, 0, saved, 0, 1, now);
-    expect(r.index).toBe(22);
-    expect(r.rewound).toBe(false);
+    expect(r.index).toBeLessThan(22);
+    expect(r.index).toBeGreaterThan(10);
+    expect(r.rewound).toBe(true);
   });
   it("resumes with smart rewind when returning after being away", () => {
     const full = mk(40);
@@ -179,11 +195,12 @@ describe("resolveResumeIndex", () => {
     expect(r.rewound).toBe(true);
   });
   it("falls back to saved block when sentence indexing shifted (e.g. after translation)", () => {
-    const full = [0, 0, 1, 2, 5, 5, 10, 10, 15].map(block => ({ block, text: "Oración traducida." }));
+    const full = [0, 0, 1, 2, 5, 5, 10, 10, 15].map(block => ({ block, text: "Oración traducida de prueba con varias palabras." }));
     const now = 1_000_000;
     const saved = { bookId: "b1", section: 0, block: 10, sentence: 3, snippet: "", updatedAt: now - 2_000 };
     const r = player.resolveResumeIndex(full, 0, 0, saved, 0, 1, now);
-    expect(r.index).toBe(6);
+    expect(r.index).toBeLessThan(6);
+    expect(r.rewound).toBe(true);
   });
   it("honors scrolling far away to start somewhere else", () => {
     const full = mk(40);
@@ -197,6 +214,6 @@ describe("resolveResumeIndex", () => {
     const now = 1_000_000;
     const saved = { bookId: "b1", section: 0, block: 11, sentence: 11, snippet: "", updatedAt: now - 2_000 };
     expect(player.resolveResumeIndex(full, 18, 5600, saved, 0, 1, now, [17, 18]).index).toBe(18);
-    expect(player.resolveResumeIndex(full, 10, 2000, saved, 0, 1, now, [10, 13]).index).toBe(11);
+    expect(player.resolveResumeIndex(full, 10, 2000, saved, 0, 1, now, [10, 13]).rewound).toBe(true);
   });
 });

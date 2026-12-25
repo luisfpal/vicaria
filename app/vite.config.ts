@@ -1,12 +1,21 @@
 import { defineConfig } from "vite";
 import preact from "@preact/preset-vite";
 import { execSync } from "node:child_process";
+import { readdirSync, readFileSync } from "node:fs";
 import pkg from "./package.json" with { type: "json" };
 
+// the files PDF.js asks for by name (src/core/pdf-data.ts), with their licences; not its script engine, which is never run, nor the fonts under the GPL
+const pdfData = {
+  name: "pdf-data",
+  generateBundle(this: { emitFile(f: { type: "asset"; fileName: string; source: Uint8Array }): void }) {
+    for (const folder of ["cmaps", "standard_fonts", "wasm"]) for (const f of readdirSync(`node_modules/pdfjs-dist/${folder}`))
+      if (!/quickjs|fallback|qcms|liberation/i.test(f)) this.emitFile({ type: "asset", fileName: `assets/pdfjs/${folder}/${f}`, source: readFileSync(`node_modules/pdfjs-dist/${folder}/${f}`) });
+  },
+};
 const build = (() => { try { return execSync("git rev-parse --short HEAD").toString().trim(); } catch { return "dev"; } })();
 export default defineConfig({
   base: process.env.VIC_BASE || "/",
-  plugins: [preact()],
+  plugins: [preact(), pdfData],
   define: {
     __APP_VERSION__: JSON.stringify(pkg.version),
     __BUILD__: JSON.stringify(build),

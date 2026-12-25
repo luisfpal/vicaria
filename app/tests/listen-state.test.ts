@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { encodeWavBytes } from "../src/core/wav";
-import { computeSmartRewind, skipBySeconds, estimateSeconds } from "../src/core/listen-state";
+import { computeSmartRewind, computeVideoResume, rewindOnResume, skipBySeconds, estimateSeconds } from "../src/core/listen-state";
 
 describe("wav encoder", () => {
   it("writes a valid 16-bit mono RIFF WAVE header and clamps PCM", () => {
@@ -42,10 +42,26 @@ describe("audiobook smart rewind and skip", () => {
     expect(r.index).toBeGreaterThanOrEqual(3);
   });
 
-  it("does not rewind for brief pauses under 20 seconds", () => {
+  it("rewinds about 10 seconds on every pause-resume so context reloads immediately", () => {
     const r = computeSmartRewind(sample, 6, 1, 5_000, 10);
-    expect(r.rewound).toBe(false);
-    expect(r.index).toBe(6);
+    expect(r.rewound).toBe(true);
+    expect(r.index).toBeLessThan(6);
+  });
+
+  it("counts from the moment of the pause, also in the middle of a long sentence", () => {
+    const long = Array.from({ length: 9 }, () => ({ text: "word ".repeat(50) })), one = estimateSeconds(long[0].text, 1); expect(one).toBeGreaterThan(15);
+    expect(computeSmartRewind(long, 4, 1, 60_000, 10, 12).index).toBe(4); // 12 s heard: its beginning is already 12 s back
+    expect(computeSmartRewind(sample, 6, 1, 60_000, 10, 4).index).toBeGreaterThanOrEqual(computeSmartRewind(sample, 6, 1, 60_000, 10).index);
+    expect(skipBySeconds(long, 4, 1, -15, 14)).toBe(4); expect(skipBySeconds(long, 4, 1, 15, one - 1)).toBe(6); expect(skipBySeconds(long, 4, 1, -15, 1)).toBe(3);
+  });
+
+  it("rewinds audio and video by 10 seconds on pause or reopen and clamps to zero", () => {
+    expect(rewindOnResume(45)).toEqual({ sec: 35, rewound: true });
+    expect(rewindOnResume(6)).toEqual({ sec: 0, rewound: true });
+    expect(rewindOnResume(0)).toEqual({ sec: 0, rewound: false });
+    expect(computeVideoResume({ sec: 120, updatedAt: Date.now() - 1000 })).toEqual({ sec: 110, rewound: true });
+    expect(computeVideoResume({ sec: 5, updatedAt: Date.now() - 1000 })).toEqual({ sec: 0, rewound: true });
+    expect(computeVideoResume(null)).toEqual({ sec: 0, rewound: false });
   });
 
   it("skips backward 10s and forward 15s clamping to sentence bounds", () => {

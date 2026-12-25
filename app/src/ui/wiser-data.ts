@@ -5,6 +5,7 @@ import { activeRoute } from "../ai/providers";
 import { todayThought, type Today } from "../wiser/today";
 import { readAll, type BundledThought, type BundledLesson, type Thought } from "../wiser/data";
 import type { Cand, Say, Source } from "../wiser/pick";
+import { section } from "../core/read";
 import { lang, t } from "../core/i18n";
 
 export const loadSource = () => books.call("wiserSource");
@@ -33,6 +34,7 @@ export const loadBundled = async (): Promise<{ thoughts: BundledThought[]; lesso
 // turning the daily thought off in Settings also keeps it from asking a model: it then comes from the reader's own marks or the bundled lines
 const dailyOff = () => { try { return localStorage.getItem("vic:wiser:off") === "1"; } catch { return false; } };
 const say: Say = (k, a) => t(k, a);
+const paragraph = async (c: Cand) => c.at && (await section(c.book, c.at.s))?.blocks[c.at.b];
 let pending: Promise<Today> | null = null;
 export function getToday(): Promise<Today> {
   return pending ??= readAll().then(({ thoughts }) => todayThought({
@@ -40,6 +42,7 @@ export function getToday(): Promise<Today> {
     bundled: async () => (await loadBundled()).thoughts,
     say,
     lang,
+    paragraph,
     ai: dailyOff() ? null : activeRoute(),
     recent: thoughts.slice(0, 3).map(x => x.text),
   })).finally(() => { pending = null; });
@@ -50,6 +53,7 @@ export function getAnotherThought(recentText?: string): Promise<Today> {
     bundled: async () => (await loadBundled()).thoughts,
     say,
     lang,
+    paragraph,
     ai: dailyOff() ? null : activeRoute(),
     recent: [recentText, ...thoughts.slice(0, 3).map(x => x.text)].filter((x): x is string => !!x),
     fresh: true,

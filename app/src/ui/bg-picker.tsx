@@ -4,6 +4,7 @@ import { useEffect } from "preact/hooks";
 import { use, toast } from "./state";
 import { get, put, del } from "../core/idb";
 import { AA, AAA, type RGB } from "../core/contrast";
+import "../core/i18n-more";
 import { t } from "../core/i18n";
 import type { Key } from "../core/i18n";
 import {
@@ -120,7 +121,7 @@ export function BgPicker() {
   const extraPhotos = gallery.length > 1 ? gallery : [];
   return (
     <div class="bgpick">
-      <div class="row">
+      <div class="bggrid">
         <button type="button" class={`swb none ${b.kind === "none" ? "on" : ""}`} onClick={() => setBg({ kind: "none" })} aria-label={t("reader.bgNoneLabel")}>{t("reader.bgNone")}</button>
         {Object.entries(PRESETS).map(([k, p]) => { const name = t(("reader.preset." + k) as Key); return <button key={k} type="button" class={`swb ${b.kind === "preset" && b.preset === k ? "on" : ""}`} style={{ backgroundImage: css(p) }} aria-label={name} title={name} onClick={() => setBg({ kind: "preset", preset: k })} />; })}
         {extraPhotos.map((item, idx) => (

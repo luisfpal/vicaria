@@ -1,6 +1,7 @@
 // Lazy-loaded 1-tap Share Card dialog: museum-grade PNG quote card + copy + X / WhatsApp / Telegram.
 // Loaded only when the user clicks Share, so initial JS stays untouched.
 import "../core/i18n-more";
+import { Icon, ICON } from "./icons";
 import { render } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { cleanShareText, formatAttribution, formatShareText, shareUrls, wrapCardLines, type CardTheme, type SharePayload } from "../core/share-card";
@@ -169,7 +170,7 @@ function ShareDialog({ payload, onClose }: { payload: SharePayload; onClose: () 
       <div class="share-modal" onClick={e => e.stopPropagation()}>
         <div class="row share-head">
           <b>{t("share.title")}</b>
-          <button type="button" class="icon" aria-label={t("wiser.close")} onClick={onClose}>×</button>
+          <button type="button" class="icon" aria-label={t("wiser.close")} onClick={onClose}><Icon d={ICON.close} size={20} /></button>
         </div>
         <canvas ref={canvasRef} class="share-preview" aria-label={t("share.cardPreview")} />
         <div class="row share-themes">

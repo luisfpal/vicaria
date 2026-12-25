@@ -3,7 +3,7 @@ import { describe, it, expect } from "vitest";
 import { readFileSync, readdirSync, existsSync } from "node:fs";
 import fc from "fast-check";
 import { unzipSync, zipSync } from "fflate";
-import { cleanAuthor, parseEpub, EpubError } from "../src/core/epub";
+import { cleanAuthor, parseEpub, BookError } from "../src/core/epub";
 import type { BookDoc } from "../src/core/types";
 import { makeEpub } from "./fixtures";
 
@@ -88,6 +88,21 @@ describe("fixtures", () => {
     expect(doc.sections[0].html).toContain("<msup><mi>r</mi><mn>2</mn></msup>");
     expect(doc.sections[0].blocks[0]).toContain("pi r squared");
     expect(doc.stats.noterefs).toBe(0); // the superscript 2 is math, never a footnote
+  });
+  it("a formula holds the sign that closes after it, and the text stays the same", async () => {
+    const m = '<math alttext="t=0"><mi>t</mi><mo>=</mo><mn>0</mn></math>';
+    const { doc } = await parseEpub(makeEpub({ "a.xhtml": `<p>close to ${m}. Then ${m} goes on</p>` }));
+    const { html, blocks } = doc.sections[0];
+    expect(html).toMatch(/close to <span class="held"><math[\s\S]*?<\/math>\.<\/span> Then <math/);
+    expect(html.match(/class="held"/g)).toHaveLength(1);
+    expect(blocks[0]).toBe("close to t=0 t=0. Then t=0 t=0 goes on");
+  });
+  it("a chapter named with a formula shows its signs, not the source beside them", async () => {
+    const long = `<p>${"Words of the chapter that make it long enough to have contents. ".repeat(120)}</p>`;
+    const h = '<h2>Parameterization of <math alttext="\\beta_t"><msub><mi>β</mi><mi>t</mi></msub></math></h2>';
+    const { doc } = await parseEpub(makeEpub({ "a.xhtml": `<p>A verse that is long enough to stand alone.<br/><br/>Alone stands <math alttext="x_0"><mi>x</mi></math></p><h2>Forward <em>process</em></h2>${long}${h}${long}` }));
+    expect(doc.toc.map(t => t.title)).toEqual(["Forward process", "Parameterization of βt"]);
+    expect(doc.sections.flatMap(s => s.blocks).join(" ")).toContain("\\beta_t"); // search and Ask still read the source
   });
   it("Gutenberg style bracket footnotes become notes", async () => {
     const { doc } = await parseEpub(makeEpub({ "a.xhtml": `<p>Text<a href="#fn1" id="r1">[1]</a> more text<sup><a href="#fn2">2</a></sup>.</p><p>x</p><div class="footnotes"><p><a id="fn1" href="#r1">[1]</a> First note.</p><p id="fn2"><a href="#r1">2</a> Second note.</p></div>` }));
@@ -249,7 +264,7 @@ describe("fuzz", () => {
   const seed = new Uint8Array(readFileSync(CORPUS + "meditations-se.epub"));
   const entries = unzipSync(seed);
   const names = Object.keys(entries);
-  const ok = (e: unknown) => e instanceof EpubError;
+  const ok = (e: unknown) => e instanceof BookError;
   it("random byte damage never crashes the importer", async () => {
     await fc.assert(fc.asyncProperty(fc.array(fc.tuple(fc.nat(seed.length - 1), fc.integer({ min: 0, max: 255 })), { minLength: 1, maxLength: 40 }), async muts => {
       const b = seed.slice(); for (const [i, v] of muts) b[i] = v;
@@ -264,7 +279,7 @@ describe("fuzz", () => {
     }), { numRuns: 80 });
   }, 120000);
   it("not a zip at all", async () => {
-    await expect(parseEpub(new TextEncoder().encode("hello"))).rejects.toThrow(EpubError);
+    await expect(parseEpub(new TextEncoder().encode("hello"))).rejects.toThrow(BookError);
   });
 });
 

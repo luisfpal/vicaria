@@ -4,6 +4,7 @@
 // address). KaTeX and Mermaid are passed in only once loaded, so a plain answer costs neither.
 import { Marked, type Tokens } from "marked";
 import { renderDiagram } from "./diagram";
+import { TEX } from "../core/tex";
 
 type Slot = { k: "math"; tex: string; display: boolean } | { k: "cite"; ids: string[] } | { k: "ts"; sec: number; label: string };
 export interface KatexLike { renderToString(tex: string, o: { displayMode: boolean; throwOnError: boolean; output?: "html" | "htmlAndMathml" | "mathml" }): string }
@@ -11,7 +12,6 @@ export interface RenderOpts { sent?: Set<string>; katex?: KatexLike | null; labe
 
 const esc = (s: string) => s.replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!));
 const OPEN = "\uE000", CLOSE = "\uE001"; // private-use characters: never in a model's answer, kept as they are by marked
-const MATH = /\$\$([\s\S]+?)\$\$|\\\[([\s\S]+?)\\\]|\\\(([\s\S]+?)\\\)|\$(?=[^\s$\d])((?:\\\$|[^$\n])+?)(?<=[^\s\\])\$(?!\d)/g;
 const CITE_WS = /([ \t]*)\[(\d+\.\d+(?:\s*[,;]\s*\d+\.\d+)*)\]/g;
 const TS_RE = /\[(\d{1,2}):(\d{2})(?::(\d{2}))?\]/g;
 
@@ -20,7 +20,7 @@ function protect(md: string, sent: Set<string> | undefined, slots: Slot[], video
   const parts = md.split(/(```[\s\S]*?(?:```|$)|`[^`\n]*`)/g);
   return parts.map((p, i) => {
     if (i % 2) return p;
-    p = p.replace(MATH, (_m, a, b, c, d) => { slots.push({ k: "math", tex: (a ?? b ?? c ?? d).trim(), display: a !== undefined || b !== undefined }); return OPEN + (slots.length - 1) + CLOSE; });
+    p = p.replace(TEX, (_m, a, b, c, d) => { slots.push({ k: "math", tex: (a ?? b ?? c ?? d).trim(), display: a !== undefined || b !== undefined }); return OPEN + (slots.length - 1) + CLOSE; });
     if (videoTimestamps) {
       p = p.replace(TS_RE, (_m, a: string, b: string, c?: string) => {
         const sec = c != null ? (+a) * 3600 + (+b) * 60 + (+c) : (+a) * 60 + (+b);
@@ -103,7 +103,8 @@ function onceEach(html: string): string {
       const endsSentence = /^\s*(?:[.;!?]|<button|$)/.test(all.slice(at + m.length));
       return endsSentence && ids.indexOf(id, i + 1) > i ? "" : m;
     });
-  }).join("");
+  }).join("").replace(/(<button type="button" class="cite" data-cite="[^"]+">([^<]*)<\/button>)(?:\s*<button type="button" class="cite" data-cite="[^"]+">\2<\/button>)+/g, "$1") // two places of one source side by side read as the same number twice
+    .replace(/(<button type="button" class="cite[^>]*>[^<]*<\/button>)\s*([.,;:!?)\]]+)/g, '<span class="cited">$1$2</span>'); // the full stop never starts a line alone
 }
 
 // A citation chip's label: the chapter's own short name (its number, or "Book X"), never a title cut mid-word.

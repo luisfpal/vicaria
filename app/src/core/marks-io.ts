@@ -1,7 +1,7 @@
 // Writing marks. Every change is one "mark" op; the fold in marks.ts turns the log back into marks.
 import { addOp } from "./ops";
 import { invariantProblem, validMarkV, validNote, validSet, NOTE_MAX, type Mark, type MarkSet, type MarkOpV } from "./marks";
-import { PARSER_VERSION, type Op } from "./types";
+import { PARSER_VERSION, type Anchor, type Op } from "./types";
 import { hasTag, tagKey, normTag } from "./tags";
 
 export class MarkError extends Error {}
@@ -20,6 +20,16 @@ export async function createMark(book: string, set: MarkSet, extra: { note?: str
   const op = await write(id => ({ id, book, set: { ...set, made: Date.now() }, ...(extra.note ? { note: extra.note, base: null } : {}) }));
   for (const t of extra.tags || []) await addTag({ id: op.id, book } as Mark, t);
   return op;
+}
+const sameWords = (a: Anchor, b: Anchor) => a.section === b.section && a.block === b.block && a.offset === b.offset && (a.endBlock ?? a.block) === (b.endBlock ?? b.block) && (a.endOffset ?? a.offset) === (b.endOffset ?? b.offset);
+// The same words marked again are the same mark: it takes the new colour, line, tag or note. Two marks on one sentence were
+// drawn one over the other, and removing one left the other there. A second note stands beside the first.
+export async function markWords(book: string, marks: Mark[], at: Anchor, set: MarkSet, extra: { note?: string; tags?: string[] } = {}): Promise<unknown> {
+  const m = marks.find(x => !x.gone && x.color && x.book === book && x.at && sameWords(x.at, at));
+  if (!m || (extra.note && m.note)) return createMark(book, { at, ...set }, extra);
+  if (Object.keys(set).length) await updateMark(m, set);
+  if (extra.note) await setNote(m, extra.note);
+  for (const x of extra.tags ?? []) if (!hasTag(m.tags, x)) await addTag(m, x);
 }
 // Fields to change; null removes a facet ({ bookmark: null } un-bookmarks).
 export async function updateMark(m: Mark, set: { [K in keyof MarkSet]?: MarkSet[K] | null }) {

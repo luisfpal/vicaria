@@ -43,17 +43,17 @@ onDoc(k => { if (k === "skills") emit(); }); // changed on another device
 export function exampleSkills(lang = "en"): Skill[] {
   if (lang.toLowerCase().startsWith("es")) {
     return [
-      { id: "simple", name: "Explícamelo simple", prompt: "Explica la idea central de esta parte a alguien listo que no ha leído el libro: primero la idea en una frase, luego por qué es cierta (el mecanismo, paso a paso, con palabras de todos los días) y un ejemplo concreto del propio libro. Presenta a cada persona y término la primera vez que aparezca. Menos de 200 palabras." },
+      { id: "simple", name: "Explícamelo simple", prompt: "Explica la idea central de esta parte a alguien listo que no ha leído el texto: primero la idea en una frase, luego por qué es cierta (el mecanismo, paso a paso, con palabras de todos los días) y un ejemplo concreto del propio texto. Presenta a cada persona y término la primera vez que aparezca. Menos de 200 palabras." },
       { id: "argument", name: "El argumento", prompt: "Reconstruye el argumento del autor en esta parte: la tesis en una frase, luego las premisas y los pasos en orden, cada uno con la cita del pasaje que lo sostiene. Señala qué es afirmación del autor y qué es tu interpretación. Menos de 250 palabras." },
       { id: "weak", name: "¿Dónde falla?", prompt: "Expón la versión más fuerte del argumento del autor y luego su punto más débil: el supuesto oculto, la prueba que falta o el contraejemplo más claro. Sé justo y concreto; cita los pasajes. Menos de 250 palabras." },
-      { id: "use", name: "Úsalo hoy", prompt: "Convierte la idea principal de esta parte en una sola acción concreta que pueda hacer hoy o esta semana: qué hacer, cuándo, cómo sabré si funcionó, y la frase del libro que la justifica. Menos de 150 palabras." },
+      { id: "use", name: "Úsalo hoy", prompt: "Convierte la idea principal de esta parte en una sola acción concreta que pueda hacer hoy o esta semana: qué hacer, cuándo, cómo sabré si funcionó, y la frase del texto que la justifica. Menos de 150 palabras." },
     ];
   }
   return [
-    { id: "simple", name: "Explain it simply", prompt: "Explain the central idea of this part to a smart person who has not read the book: the idea in one sentence first, then why it holds (the mechanism, step by step, in everyday words) and one concrete example from the book itself. Introduce every person and term the first time. Under 200 words." },
+    { id: "simple", name: "Explain it simply", prompt: "Explain the central idea of this part to a smart person who has not read the text: the idea in one sentence first, then why it holds (the mechanism, step by step, in everyday words) and one concrete example from the text itself. Introduce every person and term the first time. Under 200 words." },
     { id: "argument", name: "The argument", prompt: "Rebuild the author's argument in this part: the claim in one sentence, then the premises and steps in order, each with the citation of the passage it rests on. Say what is the author's claim and what is your reading. Under 250 words." },
     { id: "weak", name: "Where is it weak?", prompt: "State the strongest version of the author's argument, then its weakest point: the hidden assumption, the missing evidence or the clearest counterexample. Be fair and concrete; cite the passages. Under 250 words." },
-    { id: "use", name: "Use it today", prompt: "Turn the main idea of this part into one concrete action I can take today or this week: what to do, when, how I will know it worked, and the line of the book that backs it. Under 150 words." },
+    { id: "use", name: "Use it today", prompt: "Turn the main idea of this part into one concrete action I can take today or this week: what to do, when, how I will know it worked, and the line of the text that backs it. Under 150 words." },
   ];
 }
 

@@ -2,15 +2,17 @@
 // and its text sits over it in invisible, selectable blocks. Blocks never cross a page, so a highlight is anchored
 // by page and quote like any other, and search, listening, sync and questions work on PDFs unchanged.
 import type { BookDoc, Section, TocEntry } from "./types";
-import { buildPassages } from "./epub";
+import { BookError, buildPassages } from "./epub";
 import { MAX_BOOK_BYTES } from "./book-safety";
+import { PdfData } from "./pdf-data";
 
 export const isPdf = (b: Uint8Array) => b[0] === 0x25 && b[1] === 0x50 && b[2] === 0x44 && b[3] === 0x46; // %PDF
 export const PAGES_PER_PART = 20; // a PDF with no outline is read in parts of this many pages
 
 type Pdfjs = typeof import("pdfjs-dist");
-interface Item { str: string; x: number; y: number; size: number; w: number; asc: number; rtl?: boolean }
-interface Block { page: number; items: Item[]; text: string; x0: number; y0: number; x1: number; y1: number; rtl?: boolean }
+// sp: a space stands before it; side: the box of text that runs up or down the page (a stamp in the margin)
+interface Item { str: string; x: number; y: number; size: number; w: number; asc: number; rtl?: boolean; sp?: boolean; side?: [x0: number, y0: number, x1: number, y1: number] }
+interface Block { page: number; items: Item[]; text: string; x0: number; y0: number; x1: number; y1: number; rtl?: boolean; aside?: boolean }
 export interface PdfPage { w: number; h: number; blocks: Block[] }
 
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -26,20 +28,61 @@ function inReadingOrder(items: Item[]): Item[] {
   for (const it of items) { if (line.length && Math.abs(it.y - line[line.length - 1].y) > line[line.length - 1].size * 0.5) flush(); line.push(it); }
   flush(); return out;
 }
+// a raised note number is still on its line
+const newLine = (a: Item, b: Item) => Math.abs(b.y - a.y) > Math.max(a.size, b.size) * 0.5;
+// Pieces that touch are one word: small capitals, a word in italics and the comma after it. A raised number is not.
+const touch = (a: Item, b: Item) => !b.sp && !a.rtl && !b.rtl && Math.abs(b.y - a.y) < a.size * 0.1 && Math.abs(b.x - a.x - a.w) < a.size * 0.25;
+const textOf = (b: Block) => b.items.map((i, k) => (k && i.sp ? " " : "") + i.str).join("");
 export function blocksOf(raw: Item[], page: number): Block[] {
   const items = raw.some(i => i.rtl) ? inReadingOrder(raw) : raw;
   const out: Block[] = []; let cur: Block | null = null; let prev: Item | null = null;
   for (const it of items) {
-    const newLine = !prev || Math.abs(it.y - prev.y) > prev.size * 0.5;
-    const brk = !cur || (newLine && prev && (Math.abs(it.size - prev.size) > prev.size * 0.15 || it.y - prev.y > prev.size * 1.75 || it.y < prev.y - prev.size));
+    const brk = !cur || !prev || it.side || prev.side || (newLine(prev, it) && (Math.abs(it.size - prev.size) > prev.size * 0.15 || it.y - prev.y > prev.size * 1.75 || it.y < prev.y - prev.size));
     if (brk) { cur = { page, items: [], text: "", x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity }; out.push(cur); }
-    cur!.items.push(it);
-    cur!.x0 = Math.min(cur!.x0, it.x); cur!.x1 = Math.max(cur!.x1, it.x + it.w);
-    cur!.y0 = Math.min(cur!.y0, it.y - it.size * it.asc); cur!.y1 = Math.max(cur!.y1, it.y + it.size * (1 - it.asc));
+    const [x0, y0, x1, y1] = it.side ?? [it.x, it.y - it.size * it.asc, it.x + it.w, it.y + it.size * (1 - it.asc)];
+    cur!.items.push({ ...it, sp: !prev || !touch(prev, it) });
+    cur!.x0 = Math.min(cur!.x0, x0); cur!.x1 = Math.max(cur!.x1, x1); cur!.y0 = Math.min(cur!.y0, y0); cur!.y1 = Math.max(cur!.y1, y1);
     prev = it;
   }
-  for (const b of out) { b.text = b.items.map(i => i.str).join(" "); if (rtlShare(b.items) > 0.5) b.rtl = true; }
+  for (const b of out) { b.text = textOf(b); if (rtlShare(b.items) > 0.5) b.rtl = true; }
   return out;
+}
+
+// A word cut at the end of a line ("represen-", "tation") is whole again. Whether the hyphen is the word's own is asked
+// of the paper: it stays where the paper writes it inside a line, or where both halves are words there and the whole is not.
+const LEFT = /[\p{L}\p{N}]+(?:[-\u2010][\p{L}\p{N}]+)*(?=[-\u2010]$)/u, RIGHT = /^(?!(?:and|or|to|und|oder|bis|y|o|e|et|ou) )[\p{L}\p{N}]+/u;
+function mendWords(blocks: Block[]) {
+  const words = new Set<string>(), cuts: { b: Block; a: Item; z: Item; l: string; r: string }[] = [];
+  for (const b of blocks) {
+    let line = "", cut = "";
+    b.items.forEach((a, k) => {
+      const z = b.items[k + 1], l = z && !a.rtl && newLine(a, z) ? a.str.match(LEFT)?.[0] : undefined, r = l && z.str.match(RIGHT)?.[0];
+      line += (a.sp ? " " : "") + a.str.slice(cut.length, l && r ? -l.length - 1 : undefined); cut = "";
+      if (l && r) { cuts.push({ b, a, z, l, r }); cut = r; }
+    });
+    for (const m of line.toLowerCase().matchAll(/[\p{L}\p{N}]+(?:[-\u2010][\p{L}\p{N}]+)*/gu)) words.add(m[0].replace(/\u2010/g, "-"));
+  }
+  for (const { b, a, z, l, r } of cuts) {
+    const x = l.toLowerCase(), y = r.toLowerCase();
+    const own = !words.has(x + y) && (words.has(`${x}-${y}`) || (words.has(x) && words.has(y)) || /[-\u2010\p{N}]/u.test(l) || /^(?:\p{N}|\p{L}+[-\u2010])/u.test(z.str) || (/\p{Ll}$/u.test(l) && /^\p{Lu}/u.test(r)) || /[/@]\S*$/.test(a.str));
+    if (!own) { a.str = a.str.slice(0, -1); a.w -= a.size / 3; }
+    z.sp = false; b.text = textOf(b);
+  }
+}
+
+// The size most of the words are set in
+function bodySize(blocks: Block[]): number {
+  const by = blocks.flatMap(b => b.items.map(i => [i.size, i.str.length])).sort((a, b) => a[0] - b[0]);
+  let half = by.reduce((n, x) => n + x[1], 0) / 2;
+  return by.find(x => (half -= x[1]) <= 0)?.[0] ?? 0;
+}
+// What is on the page and is not its text: a stamp in the margin, a page number, the line repeated on every page, the
+// labels of a chart (in six papers no running text was under 0.72 of the body's size). The voice passes over these.
+function markAsides(pages: PdfPage[]) {
+  const body = bodySize(pages.flatMap(p => p.blocks)), seen = new Map<string, number>();
+  const size = (b: Block) => Math.max(...b.items.map(i => i.size)), spot = (b: Block, p: PdfPage) => `${b.text.replace(/\d+/g, "#")}@${Math.round(b.y0 / p.h * 50)}`;
+  for (const p of pages) for (const k of new Set(p.blocks.map(b => spot(b, p)))) seen.set(k, (seen.get(k) ?? 0) + 1);
+  for (const p of pages) for (const b of p.blocks) b.aside = !!b.items[0].side || !/\p{L}{2}/u.test(b.text) || size(b) < body * 0.72 || (seen.get(spot(b, p))! > 2 && size(b) < body * 1.15);
 }
 
 // One page as html: the canvas PDF.js draws into, then each block as a box at its place holding its words.
@@ -48,19 +91,32 @@ export function pageHtml(pg: PdfPage, idx: number, first: number): string {
   const blocks = pg.blocks.length ? pg.blocks : [{ page: idx, items: [], text: "", x0: 0, y0: 0, x1: pg.w, y1: 1 } as Block];
   const inner = blocks.map((b, k) => {
     const bw = Math.max(b.x1 - b.x0, 1), bh = Math.max(b.y1 - b.y0, 1);
-    const spans = b.items.map(i => `<span style="left:${pct((i.x - b.x0) / bw * 100)}%;top:${pct((i.y - i.size * i.asc - b.y0) / bh * 100)}%;font-size:${pct(i.size / pg.w * 100)}cqw" data-w="${pct(i.w / pg.w * 100)}">${esc(i.str)}</span>`).join(" ");
-    return `<p class="pl" data-b="${first + k}"${b.rtl ? ' dir="rtl"' : ""} style="left:${pct(b.x0 / pg.w * 100)}%;top:${pct(b.y0 / pg.h * 100)}%;width:${pct(bw / pg.w * 100)}%;height:${pct(bh / pg.h * 100)}%">${spans}</p>`;
+    // text that runs up the page is held inside its box: it lay across the page, over the words there
+    const spans = b.items.map((i, n) => (n && i.sp ? " " : "") + (i.side ? `<span style="left:0;top:0;font-size:${pct(i.size / pg.w * 100)}cqw">${esc(i.str)}</span>`
+      : `<span style="left:${pct((i.x - b.x0) / bw * 100)}%;top:${pct((i.y - i.size * i.asc - b.y0) / bh * 100)}%;font-size:${pct(i.size / pg.w * 100)}cqw" data-w="${pct(i.w / pg.w * 100)}">${esc(i.str)}</span>`)).join("");
+    return `<p class="pl" data-b="${first + k}"${b.aside ? " data-aside" : ""}${b.rtl ? ' dir="rtl"' : ""} style="${b.items[0]?.side ? "overflow:hidden;" : ""}left:${pct(b.x0 / pg.w * 100)}%;top:${pct(b.y0 / pg.h * 100)}%;width:${pct(bw / pg.w * 100)}%;height:${pct(bh / pg.h * 100)}%">${spans}</p>`;
   }).join("");
   return `<div class="pdfpage" data-page="${idx}" style="aspect-ratio:${pct(pg.w)}/${pct(pg.h)}"><canvas aria-hidden="true"></canvas>${inner}</div>`;
 }
 
 export async function loadPdfjs(): Promise<Pdfjs> {
-  const [pdfjs, { default: url }] = await Promise.all([import("pdfjs-dist"), import("pdfjs-dist/build/pdf.worker.min.mjs?url")]);
+  // The build for the browsers of the last years. The plain one asks for features that only the newest engines have, and
+  // on a phone some months behind (Chrome 133) no PDF opened at all.
+  const [pdfjs, { default: url }] = await Promise.all([import("pdfjs-dist/legacy/build/pdf.mjs"), import("pdfjs-dist/legacy/build/pdf.worker.min.mjs?url")]);
   // PDF.js parses in its own worker, started from the books worker; the same file the reader draws pages with.
   // Where a worker cannot start another one, it runs inside this one.
   if (typeof Worker !== "undefined") pdfjs.GlobalWorkerOptions.workerSrc = url;
-  else { const g = globalThis as { pdfjsWorker?: unknown }; g.pdfjsWorker ??= await import("pdfjs-dist/build/pdf.worker.min.mjs"); }
+  else { const g = globalThis as { pdfjsWorker?: unknown }; g.pdfjsWorker ??= await import("pdfjs-dist/legacy/build/pdf.worker.min.mjs"); }
   return pdfjs;
+}
+
+// PDF.js asks the page for the extra canvases a picture needs, and a worker has no page: every paper with a figure on
+// its first page went without its cover.
+class WorkerCanvas {
+  create(w: number, h: number) { const canvas = new OffscreenCanvas(w, h); return { canvas, context: canvas.getContext("2d", { willReadFrequently: true }) }; }
+  getNoAlphaContext(c: OffscreenCanvas) { return c.getContext("2d", { alpha: false, willReadFrequently: true }); }
+  reset(c: { canvas: OffscreenCanvas }, w: number, h: number) { c.canvas.width = w; c.canvas.height = h; }
+  destroy(c: { canvas: OffscreenCanvas | null; context: unknown }) { if (c.canvas) c.canvas.width = c.canvas.height = 0; c.canvas = c.context = null; }
 }
 
 export async function readPages(pdfjs: Pdfjs, bytes: Uint8Array) {
@@ -75,6 +131,8 @@ export async function readPages(pdfjs: Pdfjs, bytes: Uint8Array) {
     disableAutoFetch: true,
     disableStream: true,
     verbosity: 0,
+    BinaryDataFactory: PdfData,
+    ...(typeof document === "undefined" && typeof OffscreenCanvas !== "undefined" ? { CanvasFactory: WorkerCanvas } : {}),
   });
   const doc = await task.promise;
   const pages: PdfPage[] = [];
@@ -82,18 +140,23 @@ export async function readPages(pdfjs: Pdfjs, bytes: Uint8Array) {
     const page = await doc.getPage(i);
     const vp = page.getViewport({ scale: 1 });
     const tc = await page.getTextContent();
-    const items: Item[] = [];
+    const items: Item[] = []; let sp = true;
     for (const raw of tc.items) {
       if (!("str" in raw)) continue;
-      const str = raw.str.replace(/\s+/g, " ").trim(); if (!str) continue;
+      const str = raw.str.replace(/\s+/g, " ").trim(), before: boolean = sp || /^\s/.test(raw.str);
+      sp = raw.hasEOL || /\s$/.test(raw.str) || (!raw.str && before); if (!str) continue;
       const t = pdfjs.Util.transform(vp.transform, raw.transform);
       const size = Math.hypot(t[2], t[3]); if (!size) continue;
-      const asc = (tc.styles[raw.fontName] as { ascent?: number } | undefined)?.ascent || 0.8;
-      items.push({ str, x: t[4], y: t[5], size, w: raw.width * (vp.width / page.view[2] || 1), asc: Math.min(Math.max(asc, 0.6), 1), ...(raw.dir === "rtl" ? { rtl: true } : {}) });
+      const x = t[4], y = t[5], w = raw.width * (vp.width / page.view[2] || 1);
+      const asc = Math.min(Math.max((tc.styles[raw.fontName] as { ascent?: number } | undefined)?.ascent || 0.8, 0.6), 1);
+      const up = t[1] < 0, over = size * (up ? asc : 1 - asc);
+      const side = Math.abs(t[1]) > Math.abs(t[0]) ? { side: [x - over, up ? y - w : y, x - over + size, up ? y : y + w] as Item["side"] } : {};
+      items.push({ str, x, y, size, w, asc, sp: before, ...side, ...(raw.dir === "rtl" ? { rtl: true } : {}) });
     }
     pages.push({ w: vp.width, h: vp.height, blocks: blocksOf(items, i - 1) });
     page.cleanup();
   }
+  mendWords(pages.flatMap(p => p.blocks)); markAsides(pages);
   return { doc, pages, task };
 }
 
@@ -106,7 +169,8 @@ async function outline(doc: import("pdfjs-dist").PDFDocumentProxy) {
         if (Array.isArray(dest) && dest[0]) {
           const page = typeof dest[0] === "number" ? dest[0] : await doc.getPageIndex(dest[0]);
           const top = (dest[1] as { name?: string })?.name === "XYZ" && typeof dest[3] === "number" ? dest[3] : null;
-          if (o.title.trim()) out.push({ title: o.title.replace(/\s+/g, " ").trim(), page, top, depth });
+          const title = o.title.replace(/\s+/g, " ").replace(/^[ .:]+/, "").trim(); // ". Introduction": the point its number left behind
+          if (title) out.push({ title, page, top, depth });
         }
       } catch { /* a broken entry is left out */ }
       if (depth < 2) await walk(o.items, depth + 1);
@@ -122,10 +186,10 @@ async function cover(doc: import("pdfjs-dist").PDFDocumentProxy): Promise<Uint8A
     const page = await doc.getPage(1); const vp1 = page.getViewport({ scale: 1 });
     const vp = page.getViewport({ scale: 400 / vp1.width });
     const c = new OffscreenCanvas(Math.ceil(vp.width), Math.ceil(vp.height));
-    const ctx = c.getContext("2d")!; ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, c.width, c.height);
+    const ctx = c.getContext("2d", { willReadFrequently: true })!; ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, c.width, c.height);
     await page.render({ canvas: c as unknown as HTMLCanvasElement, canvasContext: ctx as unknown as CanvasRenderingContext2D, viewport: vp }).promise;
     return new Uint8Array(await (await c.convertToBlob({ type: "image/jpeg", quality: 0.82 })).arrayBuffer());
-  } catch { return null; }
+  } catch (e) { console.warn("this PDF's cover could not be drawn", e); return null; }
 }
 
 // Without an outline, contents come from the headings: short lines in type clearly larger than the body text
@@ -134,7 +198,7 @@ export function headings(pages: PdfPage[], sectionOf: Map<number, number>, first
   const mid = body[body.length >> 1]; if (!mid) return null;
   const out: TocEntry[] = [];
   pages.forEach((p, i) => p.blocks.forEach((b, k) => {
-    if (b.text.length >= 3 && b.text.length <= 100 && b.items[0].size > mid * 1.5 && /\p{L}/u.test(b.text)) out.push({ title: b.text, section: sectionOf.get(i) ?? 0, block: (firstBlock.get(i) ?? 0) + k, depth: 0 });
+    if (!b.aside && b.text.length >= 3 && b.text.length <= 100 && b.items[0].size > mid * 1.5 && /\p{L}/u.test(b.text)) out.push({ title: b.text, section: sectionOf.get(i) ?? 0, block: (firstBlock.get(i) ?? 0) + k, depth: 0 });
   }));
   return out.length >= 2 && out.length <= pages.length * 2 ? out : null;
 }
@@ -142,16 +206,18 @@ export function headings(pages: PdfPage[], sectionOf: Map<number, number>, first
 // A paper often has no title in its metadata (LaTeX leaves it empty) or a tool's leftover ("Microsoft Word -
 // draft.docx"); "Attention Is All You Need" was saved as "attention 1706.03762". The title is then the largest
 // horizontal line in the top half of the first page, if it stands out from the text around it.
-const JUNK_TITLE = /^(?:microsoft (?:word|powerpoint)\b|untitled\b|document\s*\d*$|slide\s*\d*$|presentation\s*\d*$)|\.(?:docx?|pptx?|pdf|tex|dvi|indd|odt)$|^\d{4}\.\d{4,5}(?:v\d+)?$/i;
+const JUNK_TITLE = /^(?:microsoft (?:word|powerpoint)\b|untitled\b|document\s*\d*$|slide\s*\d*$|presentation\s*\d*$)|\.(?:docx?|pptx?|pdf|tex|dvi|indd|odt)$|^\d{4}\.\d{4,5}(?:v\d+)?$|^arxiv:/i;
 const NOT_TITLE = /^(?:arxiv:|doi:|https?:|www\.)|\u00a9|copyright|permission|preprint|proceedings|journal of|\bvol\.|issn/i;
 export function pageTitle(p: PdfPage | undefined): string {
   if (!p) return "";
-  const sizes = p.blocks.map(b => b.items[0]?.size ?? 0).filter(x => x > 0).sort((a, b) => a - b), mid = sizes[sizes.length >> 1];
+  const sizes = p.blocks.map(b => b.items[0]?.size ?? 0).filter(x => x > 0).sort((a, b) => a - b);
+  // by blocks and by words: twelve authors in larger type than the text hid a title, a cover page has few words
+  const mid = Math.min(sizes[sizes.length >> 1] ?? 0, bodySize(p.blocks));
   if (!mid) return "";
   const best = p.blocks
     .filter(b => b.items.length && b.y1 < p.h * 0.5 && b.text.length >= 4 && b.text.length <= 200 && /\p{L}{3}/u.test(b.text) && !NOT_TITLE.test(b.text) && b.x1 - b.x0 > b.y1 - b.y0)
     .sort((a, b) => b.items[0].size - a.items[0].size)[0];
-  return best && best.items[0].size >= mid * 1.3 ? best.text.replace(/\s+/g, " ").trim() : "";
+  return best && best.items[0].size >= mid * 1.3 ? best.text.replace(/\s+/g, " ").replace(/[\s*\u2217\u2020\u2021]+$/, "").trim() : "";
 }
 export const metaTitle = (t?: string) => { const v = (t || "").replace(/\s+/g, " ").trim(); return v && !JUNK_TITLE.test(v) ? v : ""; };
 
@@ -159,7 +225,7 @@ export async function parsePdf(bytes: Uint8Array, hash: string, addedAt: number,
   const lib = pdfjs ?? await loadPdfjs();
   let r;
   try { r = await readPages(lib, bytes); }
-  catch (e) { throw new Error((e as Error).name === "PasswordException" ? "this PDF is locked with a password" : "this PDF could not be read"); }
+  catch (e) { console.warn("PDF", e); throw new BookError((e as Error).name === "PasswordException" ? "this PDF is locked with a password" : "this PDF could not be read"); }
   const { doc, pages, task } = r;
   const info = ((await doc.getMetadata().catch(() => null))?.info || {}) as { Title?: string; Author?: string; Language?: string };
   const marks = await outline(doc);

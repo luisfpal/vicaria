@@ -1,19 +1,17 @@
+import { extractArticle } from "../src/core/article";
 import { describe, expect, it } from "vitest";
 import {
-  appleHint, appleIds, cuesToHtml, feedItems, feedsFromSearch, isPodcastEpisodeUrl, matchEpisode, notesLines, notesSummary,
-  parseDuration, parseTranscript, pickTranscript, resolveEpisode, spotifyEpisodeId, spotifyHint, spreadTimes,
+  appleHint, appleIds, cuesToHtml, feedItems, feedsFromSearch, isPodcastUrl, matchEpisode, notesLines, notesSummary,
+  pageEpisode, parseDuration, parseTranscript, pickTranscript, resolveEpisode, spotifyHint, spotifyPath, spreadTimes,
 } from "../src/core/podcast-source";
 
-// The shape of Spotify's public episode page (2026-12): the show only in "Show · Episode" and in the description
-const SPOTIFY = `<html><head>
-<meta name="description" content="Listen to this episode from The Long Table on Spotify. A historian on how cities feed themselves.OUTLINE:(00:00) - Introduction(07:54) - Grain(1:03:11) - Ports"/>
-<meta name="music:duration" content="5400"/>
-<meta name="music:release_date" content="2026-09-17T00:42:00Z"/>
-<meta property="og:title" content="#88 &#x2013; Bread, Ports &amp; Power"/>
-<meta property="og:description" content="The Long Table · Episode"/>
-<meta property="og:image" content="https://i.scdn.co/image/abc"/>
-<script type="application/ld+json">[{"@type":"PodcastEpisode","name":"#88 – Bread, Ports & Power"}]</script>
-</head><body></body></html>`;
+// The data in Spotify's small player page (2026-12), for an episode and for a show, which names its newest one
+const player = (entity: object) => `<html><body><script id="__NEXT_DATA__" type="application/json">${JSON.stringify({ props: { pageProps: { state: { data: { entity } } } } })}</script></body></html>`;
+const SPOTIFY = player({
+  type: "episode", id: "4FGbK3JPx54D3MuFGm2cmA", title: "#88 \u2013 Bread, Ports & Power", subtitle: "The Long Table", duration: 5400123,
+  releaseDate: { isoString: "2026-09-17T00:42:00Z" },
+  visualIdentity: { image: [{ url: "https://image.example/300", maxWidth: 300 }, { url: "https://image.example/640", maxWidth: 640 }, { url: "https://image.example/64", maxWidth: 64 }] },
+});
 
 const FEED = `<?xml version="1.0"?><rss xmlns:itunes="x" xmlns:podcast="y" xmlns:content="z"><channel><title>The Long Table</title>
 <item><title><![CDATA[#89 – Salt]]></title><pubDate>Wed, 24 Sep 2026 10:00:00 GMT</pubDate>
@@ -28,21 +26,23 @@ const FEED = `<?xml version="1.0"?><rss xmlns:itunes="x" xmlns:podcast="y" xmlns
 </channel></rss>`;
 
 describe("podcast links", () => {
-  it("knows Spotify and Apple episode links, and nothing else", () => {
-    expect(spotifyEpisodeId("https://open.spotify.com/episode/082a1V6nazH9ZZqskV1vfz?si=abc")).toBe("082a1V6nazH9ZZqskV1vfz");
+  it("knows Spotify and Apple links to an episode or a show, and nothing else", () => {
+    expect(spotifyPath("https://open.spotify.com/episode/082a1V6nazH9ZZqskV1vfz?si=abc")).toBe("episode/082a1V6nazH9ZZqskV1vfz");
+    expect(spotifyPath("https://open.spotify.com/intl-es/show/2MAi0BvDc6GTFvKFPXnkCL")).toBe("show/2MAi0BvDc6GTFvKFPXnkCL");
+    expect(spotifyPath("https://open.spotify.com/track/11dFghVXANMlKmJXsNCbNl")).toBeNull();
     expect(appleIds("https://podcasts.apple.com/us/podcast/founders/id1141877104?i=1000713212121")).toEqual({ showId: "1141877104", episodeId: "1000713212121" });
-    expect(isPodcastEpisodeUrl("https://podcasts.apple.com/us/podcast/founders/id1141877104")).toBe(false);
-    expect(isPodcastEpisodeUrl("https://open.spotify.com/show/2MAi0BvDc6GTFvKFPXnkCL")).toBe(false);
-    expect(isPodcastEpisodeUrl("https://example.com/episode/1")).toBe(false);
+    expect(isPodcastUrl("https://podcasts.apple.com/us/podcast/founders/id1141877104")).toBe(true);
+    expect(isPodcastUrl("https://open.spotify.com/show/2MAi0BvDc6GTFvKFPXnkCL")).toBe(true);
+    expect(isPodcastUrl("https://example.com/episode/1")).toBe(false);
   });
 
-  it("reads the show name from Spotify's page (the old regex on og:description found nothing)", () => {
-    const h = spotifyHint(SPOTIFY)!;
-    expect(h.title).toBe("#88 – Bread, Ports & Power");
-    expect(h.show).toBe("The Long Table");
-    expect(h.durationSec).toBe(5400);
-    expect(h.date).toBe(Date.parse("2026-09-17T00:42:00Z"));
-    expect(h.notes!.startsWith("A historian")).toBe(true);
+  it("reads the episode, its show, length, date and square cover from Spotify's player page", () => {
+    expect(spotifyHint(SPOTIFY)).toEqual({
+      id: "4FGbK3JPx54D3MuFGm2cmA", title: "#88 – Bread, Ports & Power", show: "The Long Table", durationSec: 5400,
+      date: Date.parse("2026-09-17T00:42:00Z"), image: "https://image.example/640",
+    });
+    expect(spotifyHint("<html><title>Spotify – Web Player</title></html>")).toBeNull();
+    expect(spotifyHint(player({ type: "track", id: "1", title: "A song", subtitle: "A singer" }))).toBeNull();
   });
 
   it("parses durations in every form feeds use", () => {
@@ -104,6 +104,33 @@ describe("podcast links", () => {
     expect(asked.some(u => u.includes("term=The%20Long%20Table"))).toBe(true);
   });
 
+  it("saves a Spotify link in a browser, which Spotify lets read its player page alone", async () => {
+    const text = async (u: string) => {
+      if (u === "https://open.spotify.com/embed/episode/abc123") return SPOTIFY;
+      if (u.includes("entity=podcast&")) return JSON.stringify({ results: [{ collectionName: "The Long Table", feedUrl: "https://right.example/rss" }] });
+      if (u === "https://right.example/rss") return FEED;
+      throw new TypeError("Failed to fetch");
+    };
+    expect(await resolveEpisode("https://open.spotify.com/episode/abc123", { text })).toMatchObject({ audioUrl: "https://cdn.example.com/88.mp3?x=1", show: "The Long Table", sourceUrl: "https://open.spotify.com/episode/abc123" });
+  });
+
+  it("takes the file the directory lists when a browser may not read the feed, and never another show's episode of the same name", async () => {
+    const listed = [
+      { wrapperType: "podcastEpisode", trackId: 1, trackName: "#88 – Bread, Ports & Power", collectionName: "A Copy of the Table", episodeUrl: "https://copy.example/88.mp3", trackTimeMillis: 5400000 },
+      { wrapperType: "podcastEpisode", trackId: 2, trackName: "#88 - Bread, Ports and Power", collectionName: "The Long Table", episodeUrl: "https://cdn.example.com/88.mp3", trackTimeMillis: 5431000, releaseDate: "2026-09-17T00:40:00Z", description: "How cities feed themselves.\n(07:54) Grain" },
+    ];
+    const text = (episodes: object[]) => async (u: string) => {
+      if (u.startsWith("https://open.spotify.com/embed/")) return SPOTIFY;
+      if (u.includes("entity=podcastEpisode")) return JSON.stringify({ results: episodes });
+      if (u.includes("entity=podcast&")) return JSON.stringify({ results: [{ collectionName: "The Long Table", feedUrl: "https://closed.example/rss" }] });
+      throw new TypeError("Failed to fetch");
+    };
+    const ep = (await resolveEpisode("https://open.spotify.com/episode/abc123", { text: text(listed) }))!;
+    expect(ep).toMatchObject({ audioUrl: "https://cdn.example.com/88.mp3", show: "The Long Table", durationSec: 5431 });
+    expect(notesLines(ep.notesHtml)).toContain("(07:54) Grain");
+    expect(await resolveEpisode("https://open.spotify.com/episode/abc123", { text: text(listed.slice(0, 1)) })).toBeNull();
+  });
+
   it("follows Spotify's short share link to the episode, and saves it under the episode's own address", async () => {
     const text = async (u: string) => {
       if (u === "https://spotify.link/6tpneu0iVIb") return '<meta property="og:url" content="https://open.spotify.com/episode/4FGbK3JPx54D3MuFGm2cmA">';
@@ -112,10 +139,29 @@ describe("podcast links", () => {
       if (u === "https://right.example/rss") return FEED;
       throw new Error("unexpected " + u);
     };
-    expect(isPodcastEpisodeUrl("https://spotify.link/6tpneu0iVIb")).toBe(true);
+    expect(isPodcastUrl("https://spotify.link/6tpneu0iVIb")).toBe(true);
     const ep = (await resolveEpisode("https://spotify.link/6tpneu0iVIb", { text }))!;
     expect(ep.sourceUrl).toBe("https://open.spotify.com/episode/4FGbK3JPx54D3MuFGm2cmA");
     expect(await resolveEpisode("https://spotify.link/x", { text: async () => "<html>a playlist</html>" })).toBeNull();
+  });
+
+  it("takes a show's link for its newest episode, saved under the episode's own address", async () => {
+    const lookup = JSON.stringify({ results: [
+      { wrapperType: "track", kind: "podcast", collectionId: 7, collectionName: "The Long Table", feedUrl: "https://right.example/rss" },
+      { wrapperType: "podcastEpisode", trackId: 41, trackName: "#87 Older", episodeUrl: "https://cdn.example.com/87.mp3", releaseDate: "2026-09-01T00:00:00Z" },
+      { wrapperType: "podcastEpisode", trackId: 42, trackName: "Newest", episodeUrl: "https://cdn.example.com/88.mp3", releaseDate: "2026-09-17T00:00:00Z", trackViewUrl: "https://podcasts.apple.com/us/podcast/newest/id7000?i=42&uo=4" },
+    ] });
+    const text = async (u: string) => {
+      if (u.includes("itunes.apple.com/lookup")) return lookup;
+      if (u.includes("itunes.apple.com/search")) return JSON.stringify({ results: [{ collectionName: "The Long Table", feedUrl: "https://right.example/rss" }] });
+      if (u === "https://open.spotify.com/embed/show/2MAi0BvDc6GTFvKFPXnkCL") return SPOTIFY;
+      if (u === "https://right.example/rss") return FEED;
+      throw new Error("unexpected " + u);
+    };
+    const a = (await resolveEpisode("https://podcasts.apple.com/us/podcast/the-long-table/id7000", { text }))!;
+    expect([a.audioUrl, a.sourceUrl]).toEqual(["https://cdn.example.com/88.mp3?x=1", "https://podcasts.apple.com/us/podcast/newest/id7000?i=42"]);
+    const b = (await resolveEpisode("https://open.spotify.com/show/2MAi0BvDc6GTFvKFPXnkCL", { text }))!;
+    expect([b.audioUrl, b.sourceUrl]).toEqual(["https://cdn.example.com/88.mp3?x=1", "https://open.spotify.com/episode/4FGbK3JPx54D3MuFGm2cmA"]);
   });
 
   it("gives up honestly when no feed has the episode", async () => {
@@ -175,6 +221,29 @@ describe("podcast transcripts", () => {
     expect(notesSummary("<p>Andrew Scull is a historian of psychiatry.</p><p>Thank you for listening ❤ Check out our sponsors: https://lexfridman.com/sponsors/ep502-sc</p><p>See below for timestamps, transcript, and to give feedback.</p><p>Transcript:<br>https://lexfridman.com/andrew-scull-transcript</p>")).toEqual(["Andrew Scull is a historian of psychiatry."]);
     expect(notesSummary("<p>My new book, “Own Or Be Owned”, is all about building a business so good it doesn't need you. More profit, less pain. It's out NOW.</p><p><a href=\"https://x.y/b\">Grab it here!</a></p><p>David Senra studies the lives of the greatest founders.</p>")).toEqual(["David Senra studies the lives of the greatest founders."]);
     expect(notesSummary("<p>Tickets for the live tour are on sale now.</p><p>Leave us a review on Apple Podcasts.</p><p>A conversation about our first book club, and what it taught us.</p>")).toEqual(["A conversation about our first book club, and what it taught us."]);
+    // Founders: a label stays only with what it announces
+    expect(notesSummary("<p>What I learned from reading Iron Ambition.</p><p>Made possible by:</p><p>Ramp: https://ramp.com</p><p>Some of my favorite quotes:</p><p>(3:23) You wait</p>")).toEqual(["What I learned from reading Iron Ambition."]);
+    expect(notesSummary("<p>We talk about:</p><ul><li>Bread</li><li>Ports</li></ul>")).toEqual(["We talk about:", "Bread", "Ports"]);
     expect(notesLines("OUTLINE:(00:00) - Introduction(01:07) - Sponsors").split("\n")).toEqual(["OUTLINE:", "(00:00) - Introduction", "(01:07) - Sponsors"]);
+  });
+});
+
+describe("an episode's own web page", () => {
+  const page = (audio: string, links: string) => `<html><head><meta property="og:site_name" content="The Long Table"><meta property="og:title" content="#88 The one | The Long Table"></head><body><h1><a href="/">The Long Table</a></h1><h1>#88 The one</h1>${audio}${links}<p>Notes about the talk with enough words in them to be read as an article if nothing else were known here.</p></body></html>`;
+  const text = async (u: string) => { if (u.includes("lookup?id=7000")) return JSON.stringify({ results: [{ kind: "podcast", collectionName: "The Long Table", feedUrl: "https://right.example/rss" }] }); throw new Error("unexpected " + u); };
+  const feed = async (u: string) => { if (u !== "https://right.example/rss") throw new Error("unexpected " + u); return FEED; };
+  const apple = '<a href="https://podcasts.apple.com/us/podcast/x/id7000">Apple</a>', sound = '<audio controls><source src="https://cdn.example.com/88.mp3?_=1"></audio>';
+  it("is the episode, when the show's feed holds the file the page plays", async () => {
+    const ep = await pageEpisode(page(sound, apple), "https://longtable.example/88", { text, feed });
+    expect(ep).toMatchObject({ show: "The Long Table", audioUrl: "https://cdn.example.com/88.mp3?x=1", sourceUrl: "https://longtable.example/88" });
+    // no Apple link: the page names its feed
+    expect(await pageEpisode(page(sound, '<link rel="alternate" type="application/rss+xml" href="https://right.example/rss">'), "https://longtable.example/88", { text, feed })).toBeTruthy();
+  });
+  it("stays an article when the sound is its own (an essay read aloud) or there is none", async () => {
+    expect(await pageEpisode(page('<audio src="/read-aloud.mp3"></audio>', apple), "https://longtable.example/88", { text, feed })).toBeNull();
+    expect(await pageEpisode(page("", apple), "https://longtable.example/88", { text, feed })).toBeNull();
+  });
+  it("is not named after the site, whose name stands in the first heading", () => {
+    expect(extractArticle(page("", ""), "https://longtable.example/88").title).toBe("#88 The one");
   });
 });

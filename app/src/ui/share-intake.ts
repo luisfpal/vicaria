@@ -7,13 +7,12 @@ import { allOps } from "../core/ops";
 import { foldThoughts } from "../wiser/data";
 import { importClipImages, saveTextClip } from "../wiser/clips";
 import { dismiss, go, toast } from "./state";
+import { isClipImageFile } from "./intake";
+
+// Places, on its Clips side, also when it is the page already open
+export function showClips() { sessionStorage.setItem("vic:places:mode", "clips"); dispatchEvent(new Event("vicaria-clips")); go("/places"); }
 
 const SHARE_DB = "vic-share-queue";
-
-export function isClipImageFile(f: { name?: string; type?: string }): boolean {
-  if (f.type && f.type.startsWith("image/")) return true;
-  return /\.(png|jpe?g|webp|gif|avif|heic|heif|bmp)$/i.test(f.name || "");
-}
 
 export function mimeForIncomingName(name: string): string {
   const low = name.toLowerCase();
@@ -51,7 +50,7 @@ export async function importSharedClips(files: File[], opts?: { from?: string; n
       toast(t("clips.importFailed"));
     }
     if (opts?.navigate !== false) {
-      go("/places?tab=clips");
+      showClips();
     }
     return res.added.length;
   } catch {
@@ -67,7 +66,7 @@ export async function saveSharedPhraseClip(text: string, opts?: { from?: string;
   try {
     await saveTextClip({ text: clean, from: opts?.from });
     toast(t("clips.saved"));
-    if (opts?.navigate !== false) go("/places?tab=clips");
+    if (opts?.navigate !== false) showClips();
     return true;
   } catch {
     toast(t("reader.saveFailed"));

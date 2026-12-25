@@ -1,6 +1,8 @@
 // Choosing today's thought without a model: which tier can run, the spaced repetition and serendipity weighting that
 // picks a highlight, the lattice thought, and the bundled rotation. Pure: time and randomness come in as arguments.
 import type { BundledThought, Thought } from "./data";
+import { sentences } from "../core/speech";
+import { withoutNoteMarks } from "./note-marks";
 
 export interface Cand { id: string; book: string; title: string; author: string; text: string; note: string; tags: string[]; made: number; at?: { s: number; b: number } }
 export interface SrcBook { id: string; title: string; author: string; tags: string[]; marks: number; cluster: number }
@@ -58,6 +60,17 @@ export function seenAfter(seen: Seen, ids: string[], now: number, cap = 5000): S
   const keys = Object.keys(out);
   if (keys.length > cap) for (const k of keys.sort((a, b) => out[a].last - out[b].last).slice(0, keys.length - cap)) delete out[k];
   return out;
+}
+
+// The whole sentences of a page's paragraph that hold a highlight: three words marked on the page mean nothing alone
+// on another day. A highlight that crosses paragraphs, or sits in a sentence too long for the card, stays as it is.
+export function inSentences(piece: string, paragraph: string, max = 400): string {
+  const flat = withoutNoteMarks(paragraph.replace(/\s+/g, " ").trim()), i = flat.indexOf(piece);
+  if (i < 0) return piece;
+  const hit = sentences(flat).filter(x => x.end > i && x.start < i + piece.length);
+  if (!hit.length) return piece;
+  const all = flat.slice(Math.min(i, hit[0].start), Math.max(i + piece.length, hit[hit.length - 1].end)).trim();
+  return all.length <= max ? all : piece;
 }
 
 const clip = (s: string, n: number) => s.length <= n ? s : s.slice(0, n - 1).replace(/\s+\S*$/, "") + "…";

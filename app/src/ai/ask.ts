@@ -4,7 +4,7 @@ import type { ContentKind } from "../core/types";
 import type { Passage } from "../core/types";
 import { get, put, del } from "../core/idb";
 import { passages as readPassages } from "../core/read";
-import { contextFor, cite, type Scope } from "./retrieve";
+import { contextFor, cite, sentenceOf, staysOnSelection, type Scope } from "./retrieve";
 import { inferSubject } from "../core/subjects";
 import { stream, type Msg, type Part, type Route, type Result } from "./providers";
 
@@ -51,7 +51,7 @@ export function systemPrompt(b: BookInfo, s: Scope, chapter?: string, way: Way =
     "- Quote at most a short phrase at a time, exactly as written. Never put words in quotation marks that are not in the passages.",
     ...(work === "episode" || work === "video" ? [`- The passages are a transcript of speech, often written by a machine: a word, and most of all a name, can be misheard ("Robert Michaels" for "Robert Michels", "the iron lore"). Read through such slips to what was meant, use the right spelling when you are sure of it, and never build an answer on a word that only looks odd because it was misheard.`] : []),
     ...(s.whole ? [] : [`- The reader has not finished the ${work}. Never reveal what happens after the passages you were given, and do not hint at it (no "later the author will show..."). If the question needs later material, say that the ${work} has not reached it yet.`]),
-    ...(s.selection ? ["- The reader selected a passage: answer about that passage first, in its context, before widening out."] : []),
+    ...(s.selection ? ["- The reader selected a passage: answer about exactly that text, as it is used there, and nothing else. The other passages are only there so that you understand it: bring in one of them only when the selected text cannot be understood without it, or when the question itself asks for more."] : []),
     "",
     "Shape of the answer:",
     `- ${way === "think" ? "When you give the complete answer, lead with it" : "Lead with the answer"} in one or two crisp sentences. Then give the reasoning: the underlying mechanism in plain words, built from first principles, using the author's own concrete examples.`,
@@ -76,20 +76,20 @@ export function systemPrompt(b: BookInfo, s: Scope, chapter?: string, way: Way =
 export function extractFollowUps(raw: string): { body: string; followUps: string[] } {
   // Match FOLLOWUPS: at the end of the reply in either single-line pipe form ("FOLLOWUPS: A | B | C")
   // or multi-line bullet/numbered form ("FOLLOWUPS:\n- A\n- B\n- C"), with optional bold/heading markers.
-  const m = raw.match(/(?:\r?\n)+\s*(?:#{1,4}\s*)?(?:\*\*)?FOLLOW[- ]?UPS(?:\*\*)?:\s*([\s\S]+?)\s*$/i);
+  const m = raw.match(/(?:\r?\n)+\s*(?:#{1,4}\s*)?(?:\*\*)?FOLLOW[- ]?UPS(?:\*\*)?:(?:\*\*)?\s*([\s\S]*?)\s*$/i);
   if (!m) return { body: raw, followUps: [] };
   const tail = m[1].trim();
-  const parts = tail.includes("|") && !/\r?\n\s*[-•*\d]/.test(tail)
-    ? tail.split(/\s*\|\s*/)
-    : tail.split(/\r?\n/).flatMap(line => line.split(/\s*\|\s*/));
-  const followUps = parts
+  const parts = tail.split(/\s*\|\s*|\r?\n/).filter(x => x.trim());
+  // some models leave the bars out and write the questions one after another
+  const followUps = (parts.length === 1 ? parts[0].match(/[^?？]+[?？]*/g) ?? [] : parts)
     .map(q => q.replace(/^[-•*\d.)\s]+/, "").replace(/^["“]|["”]$/g, "").trim())
     .filter(q => q.length >= 6 && q.length <= 140)
     .slice(0, 3);
-  if (!followUps.length) return { body: raw, followUps: [] };
-  const body = raw.slice(0, m.index).trimEnd();
-  return { body, followUps };
+  return { body: raw.slice(0, m.index).trimEnd(), followUps }; // the marker is never for the reader, even half written
 }
+
+// an answer outside its screen (copied, kept, sent back as history): each number becomes the name of its source
+export const namedCites = (text: string, sources: { id: string; title: string }[] = []) => text.replace(/\s*\[(\d+\.\d+(?:\s*[,;]\s*\d+\.\d+)*)\]/g, (_, list: string) => { const n = [...new Set(list.split(/\s*[,;]\s*/).map(id => sources.find(s => s.id === id)?.title).filter(Boolean))]; return n.length ? ` [${n.join("; ")}]` : ""; });
 
 export function tldrPrompt(lang: string): string {
   return lang === "es"
@@ -104,8 +104,10 @@ export function buildMessages(b: BookInfo, s: Scope, ps: Passage[], history: Tur
   const work = workOf(b);
   const parts = [`Passages from the ${work}:\n\n${material(ps) || "(none matched)"}`];
   if (webContext?.trim()) parts.push(`Live web context (outside the ${work}; mark clearly as outside context when used, never confuse with citations from the ${work}):\n${webContext.trim()}`);
-  if (s.selection) parts.push(`The reader selected this text [${s.selection.section}.${s.selection.block}]:\n"${s.selection.text}"`);
+  if (s.selection) { const sentence = sentenceOf(ps, s.selection); parts.push(`The reader selected this text [${s.selection.section}.${s.selection.block}]:\n"${s.selection.text}"${sentence && `\nin this sentence: "${sentence}"`}`); }
   parts.push(`Question: ${question}`);
+  // said again beside the question: from the system prompt alone, "What does this mean?" about one line became a tour of the essay
+  if (staysOnSelection(question, s)) parts.push(`(About the selected text only${way === "explain" ? ", in under 100 words unless the question sets another length" : ""}. Say what was asked and stop: no other part of the ${work}, no closing lesson. You have only the passages around the selection, so if the answer is not in them say "That is not in the passages around it.", never that the ${work} does not say.)`);
   // in Think it through the step is restated next to the message: one run of the live scenario answered a "why" in
   // full on the first turn when the rules were only in the system prompt
   if (way === "think") {

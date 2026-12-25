@@ -1,11 +1,14 @@
 // EPUB to BookDoc: one intact semantic copy per book. Runs in a worker (no DOM needed) and in Node tests.
 import { strFromU8, strToU8 } from "fflate";
+import { mendLost } from "./lost-letters";
 import { parseDocument, DomUtils } from "htmlparser2";
 import type { Element, AnyNode, Document } from "domhandler";
 import { PARSER_VERSION, type BookDoc, type BookMeta, type Note, type Passage, type Section, type SectionKind, type TocEntry } from "./types";
 import { safeUnzip, sanitizeSvgBytes, sanitizeSvgText } from "./book-safety";
+import { known } from "./essays";
+import { formulaInWords, hasAlphabet, letters } from "./formula";
 
-export class EpubError extends Error {}
+export class BookError extends Error { name = "BookError"; } // the file itself cannot be opened: no matter of the connection or the disk
 
 type Files = Record<string, Uint8Array>;
 const isEl = (n: AnyNode | null | undefined): n is Element => !!n && (n.type === "tag" || n.type === "script" || n.type === "style");
@@ -82,7 +85,7 @@ function parseXml(text: string): Document {
 }
 const xml = (files: Files, path: string): Document => {
   const f = files[path];
-  if (!f) throw new EpubError(`missing file ${path}`);
+  if (!f) throw new BookError(`missing file ${path}`);
   return parseXml(strFromU8(f).replace(/^\uFEFF/, ""));
 };
 const findAll = (root: AnyNode | AnyNode[], pred: (e: Element) => boolean) => DomUtils.findAll(pred as (e: Element) => boolean, Array.isArray(root) ? root : [root]);
@@ -289,6 +292,7 @@ interface Ctx {
   images: Record<string, string>;
   mediaTypes: Map<string, string>;
   stats: BookDoc["stats"];
+  language: string;
   backlinks?: Set<Element>;
 }
 
@@ -303,6 +307,21 @@ function containsBlock(e: Element): boolean {
   return false;
 }
 
+// The paragraphs of a <p> that holds several, separated by two or more <br> (old sites wrap a whole essay in one).
+// One paragraph, single line breaks included (verse, an address), comes back as it was.
+const blank = (n: AnyNode) => n.type === "comment" || (n.type === "text" && !n.data.trim());
+const isBr = (n: AnyNode | undefined) => !!n && isEl(n) && local(n.name) === "br";
+function paragraphsIn(kids: AnyNode[]): AnyNode[][] {
+  const out: AnyNode[][] = [[]];
+  for (let i = 0; i < kids.length; i++) {
+    let j = i, breaks = 0;
+    while (j < kids.length && (isBr(kids[j]) || (breaks > 0 && blank(kids[j])))) { if (isBr(kids[j])) breaks++; j++; }
+    if (breaks > 1) { out.push([]); i = j - 1; } else out[out.length - 1].push(kids[i]);
+  }
+  const full = out.filter(g => g.some(n => !blank(n) && !isBr(n)));
+  return full.length > 1 ? full : [kids];
+}
+
 class SectionWriter {
   out: string[] = [];
   blocks: string[] = [];
@@ -311,6 +330,7 @@ class SectionWriter {
   noterefs: { noteEl: Element; label: string; block: number; id: string }[] = [];
   math = 0; imgs = 0; links = 0;
   private cur: string[] | null = null; // text of the block being written
+  private sources = new Set<number>(); // the pieces of it that are a formula's source, which its signs follow
   private looseBlock = -1; // implicit <p data-b> for bare text / <br><br> runs outside any block
   private suppressLoose = 0; // inside noteref label where cur is temporarily nulled
   constructor(private ctx: Ctx, private idx: number, private path: string, private hidden: Set<Element>) {}
@@ -334,7 +354,7 @@ class SectionWriter {
 
   write(nodes: AnyNode[], inMath = false) {
     if (inMath || this.suppressLoose > 0 || (this.cur && this.looseBlock < 0)) {
-      for (const n of nodes) this.node(n, inMath);
+      for (let i = 0; i < nodes.length; i++) i += this.held(nodes, i, inMath) || (this.node(nodes[i], inMath), 0);
       return;
     }
     const hadLoose = this.looseBlock >= 0;
@@ -382,7 +402,7 @@ class SectionWriter {
         }
         continue;
       }
-      const isStructural = this.hidden.has(n) || BLOCK.has(name) || name === "svg" || name === "math" || name === "switch" || name === "img" || (!KEEP.has(name) && containsBlock(n));
+      const isStructural = this.hidden.has(n) || BLOCK.has(name) || name === "svg" || (name === "math" && n.attribs.display === "block") || name === "switch" || name === "img" || (!KEEP.has(name) && containsBlock(n));
       if (isStructural) {
         this.closeLoose();
         this.node(n, inMath);
@@ -391,9 +411,23 @@ class SectionWriter {
       if (this.looseBlock < 0 && DomUtils.textContent(n).trim().length > 0) {
         this.openLoose();
       }
+      const more = this.held(nodes, idx, inMath);
+      if (more) { idx += more; continue; }
       this.node(n, inMath);
     }
     if (!hadLoose) this.closeLoose();
+  }
+
+  // A formula and the sign that closes after it stand on one line: Safari puts the full stop alone on the next one.
+  // Answers how many more nodes it has written, 0 when there is nothing to hold.
+  private held(nodes: AnyNode[], i: number, inMath: boolean): number {
+    const m = nodes[i], next = nodes[i + 1];
+    if (inMath || !isEl(m) || local(m.name) !== "math" || m.attribs.display === "block" || next?.type !== "text") return 0;
+    const sign = /^[.,;:!?%)\]}”’»…]+/.exec((next as { data: string }).data)?.[0]; if (!sign) return 0;
+    const say = (s: string) => { this.out.push(esc(s)); this.cur?.push(s); };
+    this.out.push('<span class="held">'); this.node(m, inMath); say(sign); this.out.push("</span>");
+    say((next as { data: string }).data.slice(sign.length));
+    return 1;
   }
 
   private node(n: AnyNode, inMath: boolean) {
@@ -440,23 +474,39 @@ class SectionWriter {
     if (name === "img") { const src = attr(n, "src"); if (src) this.img(resolvePath(this.path, src), n.attribs.alt || ""); return; }
     if (name === "a") { this.anchor(n, attrs); return; }
 
+    if (isLeaf && name === "p" && !noteId && !this.hidden.has(n)) {
+      const parts = paragraphsIn(n.children);
+      if (parts.length > 1) {
+        if (id) this.blockOfId.set(id, this.blocks.length);
+        const rest = attrs.filter(a => !a.startsWith("id=")); // the id stays with the first
+        parts.forEach((kids, i) => {
+          const at = this.blocks.length; this.blocks.push(""); this.cur = [];
+          this.out.push(`<p ${[...(i ? rest : attrs), `data-b="${at}"`].join(" ")}>`); this.write(kids, inMath); this.out.push("</p>");
+          this.blocks[at] = this.cur.join("").replace(/\s+/g, " ").trim(); this.cur = null;
+        });
+        return;
+      }
+    }
+
     let b = -1;
     if (isLeaf) {
-      b = this.blocks.length; this.blocks.push(""); this.cur = [];
+      b = this.blocks.length; this.blocks.push(""); this.cur = []; this.sources.clear();
       attrs.push(`data-b="${b}"`);
     }
     if (id) this.blockOfId.set(id, isLeaf ? b : this.blocks.length);
     this.out.push(`<${name}${attrs.length ? " " + attrs.join(" ") : ""}>`);
+    if (name === "br") this.cur?.push(" "); // a new line parts two words for the search and the AI (player.ts does it for the voice)
     if (name !== "br" && name !== "hr" && name !== "wbr" && name !== "col") {
       this.write(n.children, inMath);
       this.out.push(`</${name}>`);
     }
     if (isLeaf) {
       const txt = this.cur!.join("").replace(/\s+/g, " ").trim();
+      const named = this.sources.size ? this.cur!.filter((_, i) => !this.sources.has(i)).join("").replace(/\s+/g, " ").trim() : txt;
       this.blocks[b] = txt;
       this.cur = null;
-      if (/^h[1-4]$/.test(name) && txt.length > 0 && txt.length <= 140) {
-        this.headings.push({ block: b, level: +name[1], text: txt });
+      if (/^h[1-4]$/.test(name) && named.length > 0 && named.length <= 140) {
+        this.headings.push({ block: b, level: +name[1], text: named });
       }
     }
   }
@@ -528,23 +578,32 @@ class SectionWriter {
     this.write(n.children);
   }
 
-  private mathEl(n: Element, name: string) {
+  private mathEl(n: Element, name: string, outer = "") {
     if (!MATH_TAGS.has(name)) { this.write(n.children, true); return; }
+    const alt = name === "math" && n.attribs.alttext, variant = n.attribs.mathvariant ?? outer;
+    const attrs: string[] = name === "math" ? [`xmlns="http://www.w3.org/1998/Math/MathML"`, `data-say="${escA(formulaInWords(n, this.ctx.language))}"`] : [];
     if (name === "math") this.math++;
-    const attrs: string[] = name === "math" ? [`xmlns="http://www.w3.org/1998/Math/MathML"`] : [];
+    if (name === "mtable" && n.attribs.columnalign) alignCells(n);
     for (const k in n.attribs) {
       const l = local(k);
-      if (l.startsWith("on") || l === "href" || l === "src" || l === "style" || l === "class" || k.startsWith("xmlns") || l === "altimg") continue;
+      if (l.startsWith("on") || l === "href" || l === "src" || l === "style" || l === "class" || k.startsWith("xmlns") || l === "altimg" || (l === "mathvariant" && hasAlphabet(variant))) continue;
       attrs.push(`${l}="${escA(n.attribs[k])}"`);
     }
-    if (name === "math" && n.attribs.alttext) this.cur?.push(` ${n.attribs.alttext} `);
+    if (alt && text(n)) this.sources.add(this.cur?.length ?? -1);
+    if (alt) this.cur?.push(` ${alt.replace(/^\{\\displaystyle\s*([\s\S]*)\}$/, "$1")} `);
     this.out.push(`<${name}${attrs.length ? " " + attrs.join(" ") : ""}>`);
     for (const c of n.children) {
-      if (c.type === "text") { this.out.push(esc(c.data)); if (name !== "annotation" && !(name === "math" && n.attribs.alttext)) this.cur?.push(c.data); }
-      else if (isEl(c)) this.mathEl(c, local(c.name));
+      if (c.type === "text") { this.out.push(esc(letters(c.data, variant))); if (name !== "annotation" && !alt) this.cur?.push(c.data); }
+      else if (isEl(c)) this.mathEl(c, local(c.name), variant);
     }
     this.out.push(`</${name}>`);
   }
+}
+
+// a table says once how its columns stand; the browser reads it only from each cell
+function alignCells(table: Element) {
+  const sides = table.attribs.columnalign.trim().split(/\s+/);
+  for (const row of table.children) if (isEl(row)) row.children.filter(isEl).forEach((cell, i) => { cell.attribs.columnalign ??= sides[Math.min(i, sides.length - 1)]; });
 }
 
 function sectionKind(body: Element, path: string, landmarks: Map<string, string>, isNav: boolean): SectionKind {
@@ -573,15 +632,15 @@ export function parseEpubSync(bytes: Uint8Array, hash: string, addedAt: number):
   let files: Files;
   try { files = safeUnzip(bytes); } catch (e) {
     const msg = (e as Error)?.message || "";
-    if (/too large|too many files|zip bomb|unsafe compression/i.test(msg)) throw new EpubError(msg);
-    throw new EpubError("This file is not a readable EPUB (the zip archive is damaged).");
+    if (/too large|too many files|zip bomb|unsafe compression/i.test(msg)) throw new BookError(msg);
+    throw new BookError("This file is not a readable EPUB (the zip archive is damaged).");
   }
   for (const k of Object.keys(files)) if (k.startsWith("/")) { files[k.slice(1)] = files[k]; delete files[k]; }
-  if (Object.keys(files).some(k => /^META-INF\/(encryption|rights)\.xml$/.test(k)) && isDrm(files)) throw new EpubError("This book is locked with DRM, so it cannot be opened here.");
+  if (Object.keys(files).some(k => /^META-INF\/(encryption|rights)\.xml$/.test(k)) && isDrm(files)) throw new BookError("This book is locked with DRM, so it cannot be opened here.");
   const container = files["META-INF/container.xml"] ? xml(files, "META-INF/container.xml") : null;
   const rootfile = container && findOne(container.children, e => local(e.name) === "rootfile");
   const opfPath = (rootfile && attr(rootfile, "full-path")) || Object.keys(files).find(k => k.endsWith(".opf"));
-  if (!opfPath) throw new EpubError("This file is not an EPUB (no package document).");
+  if (!opfPath) throw new BookError("This file is not an EPUB (no package document).");
   const opf = xml(files, opfPath);
   const pkg = findOne(opf.children, e => local(e.name) === "package");
   const md = findOne(opf.children, e => local(e.name) === "metadata");
@@ -595,11 +654,11 @@ export function parseEpubSync(bytes: Uint8Array, hash: string, addedAt: number):
     mediaTypes.set(href, it.attribs["media-type"] || "");
   }
   const spineEl = findOne(opf.children, e => local(e.name) === "spine");
-  if (!spineEl) throw new EpubError("This EPUB has no reading order (spine).");
+  if (!spineEl) throw new BookError("This EPUB has no reading order (spine).");
   const spine = findAll(spineEl.children, e => local(e.name) === "itemref")
     .map(e => ({ item: manifest.get(e.attribs.idref), linear: e.attribs.linear !== "no" }))
     .filter(x => x.item && files[x.item.href] && /x?html|xml/.test(x.item.type || "xhtml"));
-  if (!spine.length) throw new EpubError("This EPUB has no readable chapters.");
+  if (!spine.length) throw new BookError("This EPUB has no readable chapters.");
   const navItem = [...manifest.values()].find(i => /\bnav\b/.test(i.props));
   const ncxItem = manifest.get(spineEl.attribs.toc || "") || [...manifest.values()].find(i => i.type === "application/x-dtbncx+xml");
 
@@ -610,7 +669,7 @@ export function parseEpubSync(bytes: Uint8Array, hash: string, addedAt: number):
 
   const sectionOf = new Map<string, number>();
   spine.forEach((s, i) => sectionOf.set(s.item!.href, i));
-  const doms = spine.map(s => { try { return xml(files, s.item!.href); } catch { return parseXml("<html><body></body></html>"); } });
+  const doms = spine.map(s => { try { return parseXml(mendLost(strFromU8(files[s.item!.href]).replace(/^\uFEFF/, ""))); } catch { return parseXml("<html><body></body></html>"); } });
 
   // landmarks (EPUB 3 nav) and guide (EPUB 2) give section kinds
   const landmarks = new Map<string, string>();
@@ -623,7 +682,8 @@ export function parseEpubSync(bytes: Uint8Array, hash: string, addedAt: number):
   for (const r of findAll(opf.children, e => local(e.name) === "reference")) landmarks.set(resolvePath(opfPath, attr(r, "href") || ""), (r.attribs.type || "").toLowerCase().replace("text", "bodymatter"));
 
   const stats: BookDoc["stats"] = { sections: spine.length, blocks: 0, words: 0, noterefs: 0, resolved: 0, unresolved: [], notes: 0, math: 0, images: 0, links: 0 };
-  const ctx: Ctx = { files, sectionOf, ids: new Map(), noteTargets: new Map(), images: {}, mediaTypes, stats };
+  const language = (dc("language")[0] || "en").toLowerCase();
+  const ctx: Ctx = { files, sectionOf, ids: new Map(), noteTargets: new Map(), images: {}, mediaTypes, stats, language };
   // one walk per document: ids, document order, explicit notes and candidate links (big books have 100k+ elements)
   const order = new Map<Element, number>();
   let seq = 0;
@@ -854,7 +914,6 @@ export function parseEpubSync(bytes: Uint8Array, hash: string, addedAt: number):
   const title = dc("title")[0] || spine[0].item!.href.replace(/.*\//, "").replace(/\.x?html?$/, "") || "Untitled";
   const creators = md ? findAll(md.children, e => local(e.name) === "creator") : [];
   const authors = creators.filter(c => !c.attribs.id || (roles => !roles.length || roles.includes("aut"))(metaTags.filter(m => m.attribs.refines === `#${c.attribs.id}` && m.attribs.property === "role").map(text))).map(c => cleanAuthor(text(c))).filter(Boolean);
-  const language = (dc("language")[0] || "en").toLowerCase();
   const rtl = (spineEl.attribs["page-progression-direction"] === "rtl" && !/^(ja|zh|ko)/.test(language)) || /^(ar|he|fa|ur|yi|ps|sd|ug)\b/.test(language);
   const css = Object.keys(files).filter(k => k.endsWith(".css")).map(k => strFromU8(files[k])).join("\n");
   const vertical = /writing-mode\s*:\s*vertical-(rl|lr)/i.test(css) && /^(ja|zh|ko)/.test(language);
@@ -910,7 +969,7 @@ export function parseEpubSync(bytes: Uint8Array, hash: string, addedAt: number):
   }
 
   const meta: BookMeta = {
-    id: hash.slice(0, 16), sha256: hash, title: title.slice(0, 300), author: (authors[0] ? authors.join(", ") : "").slice(0, 300),
+    id: hash.slice(0, 16), sha256: hash, title: title.slice(0, 300), author: (joinedAuthor || (sourceUrl && known(sourceUrl).author) || "").slice(0, 300),
     language, dir: rtl ? "rtl" : "ltr", vertical, cover, size: bytes.length, addedAt, start,
     ...(startBlock ? { startBlock } : {}),
     ...(kind ? { kind } : {}),

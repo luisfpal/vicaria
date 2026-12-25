@@ -1,4 +1,5 @@
 import "../core/i18n-more";
+import { Icon, ICON } from "./icons";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { books, library, use, toast, setLibrary, progressStore, store, BASE, prefs, setPrefs } from "./state";
 import { BgPicker } from "./bg-picker";
@@ -83,14 +84,14 @@ export function Settings() {
     return (
       <section class="page settings">
         <div class="set-subhead">
-          <button type="button" class="link" onClick={() => openSub(null)}>← {t("settings.title")}</button>
+          <button type="button" class="icon" aria-label={t("settings.back")} onClick={() => openSub(null)}><Icon d={ICON.back} size={24} /></button>
+          <h1>{{ skills: t("skills.heading"), wiser: t("wiser.set.heading"), models: t("settings.onDeviceHeading"), appearance: t("settings.appearanceHeading") }[sub]}</h1>
         </div>
         {sub === "skills" && <div class="setcard"><SkillsSettings /></div>}
         {sub === "wiser" && <div class="setcard"><WiserSettings /></div>}
         {sub === "models" && <div class="setcard"><OnDevice /></div>}
         {sub === "appearance" && (
           <div class="setcard">
-            <h2>{t("settings.appearanceHeading")}</h2>
             <p class="muted small">{t("settings.appearanceBody")}</p>
             <div class="seg" style="margin-bottom:14px">
               {(["auto", "light", "sepia", "dark"] as const).map(th => (
@@ -458,7 +459,7 @@ function AiKey() {
             if (g && g !== id) setId(g);
           }} />
           <button class="btn" disabled={!val.trim()}>{t("settings.addKey")}</button>
-          <a href={r.keyUrl} target="_blank" rel="noopener" onClick={e => { if (isNative()) { e.preventDefault(); void openExternal(r.keyUrl); } }}>{t("settings.getKey")}</a>
+          <a class="link" href={r.keyUrl} target="_blank" rel="noopener" onClick={e => { if (isNative()) { e.preventDefault(); void openExternal(r.keyUrl); } }}>{t("settings.getKey")}</a>
         </form>
       )}
       {state && <p class="muted small" role="status">{state}</p>}
@@ -513,7 +514,6 @@ function SkillsSettings() {
 
   return (
     <div class="skills-set">
-      <h2>{t("skills.heading")}</h2>
       <p class="muted small">{t("skills.body")}</p>
       {ai && (
         <form class="row skill-creator" onSubmit={async e => {
