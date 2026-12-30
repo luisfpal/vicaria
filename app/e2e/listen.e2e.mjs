@@ -241,7 +241,7 @@ for (const [label, viewport] of [["desktop", { width: 1280, height: 860 }], ["ph
 // clearer voice, and reading starts by itself once it is on the device, from the sentence the reader is at
 {
   const ctx = await b.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, hasTouch: true });
-  await ctx.addInitScript(() => { delete window.speechSynthesis; delete window.SpeechSynthesisUtterance; });
+  await ctx.addInitScript(() => { delete window.speechSynthesis; delete window.SpeechSynthesisUtterance; const play = HTMLMediaElement.prototype.play; HTMLMediaElement.prototype.play = function () { window.__voice = this; return play.call(this); }; });
   await ctx.route(/huggingface\.co/, serveModel); cut = false;
   const p = await ctx.newPage(); const errors = []; p.on("pageerror", e => errors.push(String(e)));
   const id = await importClassic(p);
@@ -252,6 +252,17 @@ for (const [label, viewport] of [["desktop", { width: 1280, height: 860 }], ["ph
   await p.waitForFunction(() => document.querySelector(".player")?.dataset.voice === "vicaria" && !document.querySelector(".pl-note") && document.querySelector(".pl-play")?.getAttribute("aria-label") === "Pause", null, { timeout: 120000 }).catch(async () => fail(`no-engine: reading did not start by itself with the clearer voice (${await st()})`));
   const h0 = await p.evaluate(() => [...(CSS.highlights.get("vic-speaking") || [])][0]?.toString());
   await p.waitForFunction(h => { const x = [...(CSS.highlights.get("vic-speaking") || [])][0]?.toString(); return x && x !== h; }, h0, { timeout: 25000 }).catch(() => fail("no-engine: the clearer voice does not move through the text"));
+  // stopped in the middle of a sentence, it goes on there: after a pause, and after the app was closed
+  const said = () => p.evaluate(() => ({ at: window.__voice?.currentTime ?? 0, words: [...(CSS.highlights.get("vic-speaking") || [])][0]?.toString() })), key = p.locator(".pl-play");
+  const mid = async () => { for (let k = 0; k < 200; k++) { const x = await said(); if (x.at > 1.5 && await p.evaluate(() => window.__voice.duration - window.__voice.currentTime > 1.5)) return; await p.waitForTimeout(100); } fail("no-engine: no sentence long enough to stop in"); };
+  const goesOn = (a, b, what) => { if (b.words !== a.words || b.at < a.at - 0.3 || b.at > a.at + 2) fail(`no-engine: ${what}, the voice went from second ${a.at.toFixed(1)} of a sentence to ${b.at.toFixed(1)}${b.words === a.words ? "" : " of another"}`); };
+  await mid(); await key.click(); const paused = await said(), clock = () => p.evaluate(() => +document.querySelector(".pl-seek").value), was = await clock(); await p.waitForTimeout(700);
+  await p.evaluate(() => { const s = document.querySelector(".pl-seek"); window.__line = []; new MutationObserver(() => window.__line.push(+s.value)).observe(s, { attributes: true, attributeFilter: ["aria-valuetext"] }); });
+  await key.click(); await p.waitForFunction(() => window.__voice && !window.__voice.paused); await p.waitForTimeout(150); goesOn(paused, await said(), "after a pause");
+  const low = Math.min(was, ...await p.evaluate(() => window.__line)); if (low < was - 1) fail(`no-engine: after a pause the line fell from ${was} to ${low}`);
+  await mid(); await key.click(); const left = await said(), stood = await p.evaluate(() => +document.querySelector(".pl-seek").value); await p.reload(); await p.locator(".prose [data-b]").first().waitFor(); await p.waitForTimeout(600);
+  await p.getByRole("button", { name: "Listen", exact: true }).click(); await p.waitForFunction(() => window.__voice && !window.__voice.paused && window.__voice.duration > 1, null, { timeout: 60000 }); await p.waitForTimeout(150); goesOn(left, await said(), "after a reload");
+  const back = await p.evaluate(() => +document.querySelector(".pl-seek").value); if (back < stood - 1) fail(`no-engine: after a reload the line fell from ${stood} to ${back}`);
   if (errors.length) fail(`no-engine: page errors: ${errors.join(" | ").slice(0, 300)}`);
   console.log("no speech engine: one tap on Listen, the clearer voice downloaded and read on by itself");
   await ctx.close();

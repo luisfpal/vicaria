@@ -35,7 +35,7 @@ input[type=search] { width: 100%; }
 .link { background: none; border: 0; padding: 4px 6px; color: var(--accent); text-decoration: none; }
 .link.danger { color: #b52b2b; }
 [data-theme=dark] .link.danger { color: #f27b7b; }
-.icon { display: inline-flex; align-items: center; justify-content: center; background: none; border: 0; font-size: 18px; padding: 7px 9px; color: var(--ink); text-decoration: none; line-height: 1; border-radius: 10px; transition: background .14s ease; }
+.icon { display: inline-flex; align-items: center; justify-content: center; background: none; border: 0; font-size: 18px; padding: 7px 9px; color: var(--ink); text-decoration: none; line-height: 1; border-radius: 10px; transition: background-color .14s ease; }
 .icon:hover { background: var(--line); }
 button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 input:focus-visible, select:focus-visible, textarea:focus-visible { outline: none; border-color: color-mix(in srgb, var(--accent) 68%, var(--line)); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent); }
@@ -225,7 +225,7 @@ h3.src { font-size: 13px; letter-spacing: .06em; text-transform: uppercase; colo
 .rtitle { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.25; padding: 0 6px; }
 .rtitle > * { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; transition: opacity .2s ease; }
 .rtitle b { font-size: 14.5px; font-weight: 600; } .rtitle span { font-size: 12.5px; color: var(--muted); }
-.rtitle > span { max-height: 1.25em; transition: opacity .2s ease, max-height .24s ease; }
+.rtitle > span { max-height: 1.25em; }
 .rtitle[data-said=all] > b, .rtitle[data-said] > span:not(:has(.rback)), .rtitle[data-said] .rwhere { opacity: 0; } .rtitle[data-said=chapter] > span:not(:has(.rback)) { max-height: 0; }
 /* while its player is whole, the player is the way to play it */
 body:has(.player.full:not([data-kind=speech])) .rlisten { display: none; }
@@ -421,6 +421,10 @@ mark.hl[data-s][data-c=pink] { text-decoration-color: #d0507f; } mark.hl[data-s]
 
 .toasts { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(16px + var(--sab) + var(--dock, 0px) + var(--tabs, 0px)); z-index: 120; display: flex; flex-direction: column; gap: 8px; width: min(520px, calc(100vw - 24px)); }
 body:has(.seltools.dock) .toasts { bottom: calc(126px + var(--sab)); } /* above the tools of a selection, never on them */
+/* what is used at the bottom of the screen (a mark's Remove and Done, a sheet, a chat's field) is never under a message */
+body:has(.libchat-composer, .studio-composer) .toasts { bottom: calc(132px + var(--sab) + var(--dock, 0px) + max(56px, var(--tabs, 0px))); }
+@media (pointer: coarse), (max-width: 760px) { body:has(.popover.sheet) .toasts { bottom: auto; top: calc(64px + var(--sat)); } }
+@media (max-width: 699px) { body:has(.sheetwrap, .panel > .ask) .toasts { bottom: auto; top: calc(64px + var(--sat)); } }
 .toast { display: flex; align-items: center; gap: 10px; background: var(--ink); color: var(--paper); padding: 10px 14px; border-radius: 12px; box-shadow: 0 4px 18px #0004; font-size: 15px; }
 .toast div { flex: 1; max-height: 40vh; overflow: auto; } .toast p { margin: 0; } .toast p + p { margin-top: 7px; }
 .toast button { background: none; border: 0; color: var(--paper); font-weight: 600; }
@@ -974,12 +978,15 @@ details.keys[open] > summary { margin-bottom: 8px; }
 .yt-dock.playing:not(.cinema)::before { content: ""; position: absolute; inset: -64px 0 50%; background: var(--paper); }
 html.hasbg .yt-dock.playing:not(.cinema)::before { background: color-mix(in srgb, var(--paper) 46%, transparent); backdrop-filter: blur(24px) saturate(1.6); }
 @media (max-width: 719px) { html.down .yt-dock.playing:not(.cinema) { top: calc(4px + var(--sat)); } }
-.yt-dock.cinema { position: fixed; inset: 0; z-index: 80; width: auto; margin: 0; background: #000; display: flex; justify-content: center; align-items: center; padding: var(--sat) var(--sar) var(--sab) var(--sal); }
-.yt-dock.cinema .yt-frame { border-radius: 0; }
+.yt-dock.cinema { position: fixed; inset: 0; z-index: 80; width: auto; margin: 0; pointer-events: none; display: flex; justify-content: center; align-items: center; padding: var(--sat) var(--sar) var(--sab) var(--sal); }
+.yt-dock.cinema .yt-frame { border-radius: 0; background: none; } .yt-dock.cinema button { pointer-events: auto; }
+/* the picture (.yt-host) lies under the dock, so that the way out is above it also when it fills the screen */
 @media (orientation: landscape) { .yt-dock.cinema .yt-frame { width: 100vw; height: 100dvh; aspect-ratio: auto; } }
 .yt-exit { position: fixed; top: calc(10px + var(--sat)); right: calc(12px + var(--sar)); z-index: 85; width: 44px; height: 44px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 50%; background: rgb(28 28 30 / .72); backdrop-filter: blur(20px) saturate(1.8); color: #fff; }
-body:has(.yt-dock.cinema) .player { z-index: 85; }
-@media (orientation: landscape) and (max-height: 520px) { body:has(.yt-dock.cinema) .player { display: none; } }
+body:has(.yt-dock.cinema) .player { z-index: 85; } body:has(.yt-dock.cinema) .rbar { visibility: hidden; }
+/* on a phone held sideways the player leaves the picture free after three seconds; paused, it is back */
+@media (orientation: landscape) and (max-height: 520px) { body:has(.yt-dock.cinema.playing) :is(.player, .yt-exit) { animation: pl-away .3s 3s both; } }
+@keyframes pl-away { to { opacity: 0; visibility: hidden; } }
 .yt-blocked { position: absolute; inset: 0; z-index: 2; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 16px 20px; background: #111 center / cover no-repeat; color: #fff; text-align: center; font-size: 15px; }
 .yt-blocked::before { content: ""; position: absolute; inset: 0; background: rgb(0 0 0 / 0.45); }
 .yt-blocked > * { position: relative; }
@@ -1138,7 +1145,7 @@ html.hasbg .clip-composer, html.hasbg .clip-card, html.hasbg .clip-progress { ba
 /* the one YouTube player (video-host.ts): over its slot in the reader, or in the corner while the reader is elsewhere */
 .yt-host { position: absolute; z-index: 18; background: #000; border-radius: 20px; overflow: hidden; }
 .yt-host iframe { width: 100%; height: 100%; border: 0; display: block; }
-.yt-host.cinema { z-index: 81; border-radius: 0; }
+.yt-host.cinema { z-index: 79; box-shadow: 0 0 0 200vmax #000; /* black all around: the page's own ::after is the background picture */ border-radius: 0; }
 .yt-host:is(.hidden, :empty) { display: none; } /* empty: the video was closed, and nothing of it may lie over the app */
 .yt-host.away { position: fixed; left: -10000px; top: 0; width: 480px; height: 270px; opacity: 0; pointer-events: none; } /* playing on, unseen: only the player shows */
 /* --dock: what the player takes at the bottom (--player: its height, measured in now-playing.tsx: a message or a button makes it taller); --side: what an open panel takes at the right */

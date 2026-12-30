@@ -40,6 +40,12 @@ describe("the speaker", () => {
     expect(FakeAudio.last.playbackRate).toBe(1); expect(m.pace(2.5)).toBe(true); expect(FakeAudio.last.playbackRate).toBe(2);
     m.stop(); expect(m.pace(1)).toBe(false);
   });
+  it("goes on in the middle of a clip, as a paused sentence does", async () => {
+    const { mouth } = await load(), m = mouth(); await m.play(clip(8, 1.25), 1.25, vi.fn()); FakeAudio.last.currentTime = 3; const at = m.at(); m.stop();
+    FakeAudio.last.currentTime = 0; await m.play(clip(8, 1.25), 1.25, vi.fn(), undefined, at); expect(FakeAudio.last.currentTime).toBeCloseTo(3); expect(m.at()).toBeCloseTo(at);
+    // spoken again at another speed, the same words are at another second of the file
+    m.stop(); await m.play(clip(10, 1), 1, vi.fn(), undefined, at); expect(FakeAudio.last.currentTime).toBeCloseTo(3.75);
+  });
   it("a clip nothing here can play ends instead of hanging", async () => {
     const { mouth } = await load(), m = mouth(), done = vi.fn(); m.prime(); FakeAudio.last.refuse = true;
     await m.play(clip(), 1, done); expect(done).toHaveBeenCalledOnce();

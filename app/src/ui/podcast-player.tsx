@@ -6,7 +6,7 @@ import type { JobState } from "./podcast-import";
 import { t } from "../core/i18n";
 import "../core/i18n-reader";
 import "../core/i18n-more";
-import { computeVideoResume, loadVideoPos, podKey, saveVideoPos, clearVideoPos, rewindOnResume } from "../core/listen-state";
+import { loadVideoPos, podKey, saveVideoPos, clearVideoPos, resumeAt } from "../core/listen-state";
 import { change, clampRate, report, ready, silence, sound, tick, type Sound } from "../core/sound";
 
 const RATE_KEY = "vic:pod:rate", MIN = 0.5, MAX = 3;
@@ -15,7 +15,6 @@ interface Ep { url: string; book: string; title: string; author: string; len: nu
 let el: HTMLAudioElement | null = null;
 let ep: Ep | null = null;  // the episode the element holds
 let want = -1;             // where it must start, until the file is open and can be told
-let rested = false;        // paused since it was last heard: playing again goes back a few seconds
 let savedAt = 0;
 const STALLED = 2000;
 
@@ -40,16 +39,15 @@ function element(): HTMLAudioElement {
     if (!a.paused && !a.seeking && a.currentTime > was && a.currentTime - was < 8) { moved = Date.now(); busy(false)(); }
     was = a.currentTime;
     tick(idNow(), a.currentTime, length());
-    if (Date.now() - savedAt > 5000) { savedAt = Date.now(); keep(); }
+    if (Date.now() - savedAt > 900) { savedAt = Date.now(); keep(); }
   });
   a.addEventListener("waiting", busy(true));
   a.addEventListener("play", () => {
     moved = Date.now();
-    if (rested) { rested = false; a.currentTime = rewindOnResume(a.currentTime).sec; } // given back by the system after a call
     change(idNow(), { playing: true, note: null });
   });
-  a.addEventListener("pause", () => { if (!a.paused) return; rested = true; keep(); change(idNow(), { playing: false, busy: false }); again(); });
-  a.addEventListener("ended", () => { const id = idNow(); clearVideoPos(id); a.currentTime = 0; rested = false; again(); silence(id, true); });
+  a.addEventListener("pause", () => { if (!a.paused) return; keep(); change(idNow(), { playing: false, busy: false }); again(); });
+  a.addEventListener("ended", () => { const id = idNow(); clearVideoPos(id); a.currentTime = 0; again(); silence(id, true); });
   a.addEventListener("error", () => { if (ep) change(idNow(), { playing: false, busy: false, note: failed(ep) }); });
   addEventListener("pagehide", keep);
   return a;
@@ -63,36 +61,33 @@ function about(e: Ep, playing: boolean): Sound {
   };
 }
 
-// play from a place, or from where it was left, a few seconds back so the listener finds the thread
+// play from a place, or from where it was left
 function play(e: Ep, from?: number) {
   const a = element(), id = podKey(e.url);
   let start = from;
   if (ep?.url !== e.url) {
     if (ep && at() > 1) saveVideoPos(idNow(), at());
-    a.pause(); a.src = e.url; want = -1; rested = false;
+    a.pause(); a.src = e.url; want = -1;
     start ??= resumeAt(id);
   } else {
     if (a.error) { start ??= a.currentTime || loadVideoPos(id)?.sec; a.src = e.url; }
-    start ??= rested ? rewindOnResume(at()).sec : a.currentTime < 1 && want < 0 ? resumeAt(id) : undefined;
+    if (a.currentTime < 1 && want < 0) start ??= resumeAt(id);
   }
-  ep = e; rested = false; explicit.delete(id);
+  ep = e;
   if (start !== undefined) { if (a.readyState >= 1) a.currentTime = start; else { want = start; try { a.currentTime = start; } catch { /* told once the file is open */ } } }
   a.defaultPlaybackRate = a.playbackRate = savedRate();
   report({ ...about(e, true), busy: a.readyState < 3 }, { at: at(), len: length() });
   void a.play().catch(err => { if ((err as Error).name !== "AbortError") change(id, { playing: false, busy: false, note: failed(e) }); });
 }
 
-// a place chosen by hand before play is where it starts, to the second; one left by listening starts a little earlier
-const explicit = new Set<string>();
-const resumeAt = (id: string) => { const s = loadVideoPos(id); return explicit.has(id) ? s?.sec ?? 0 : computeVideoResume(s).sec; };
 function seek(e: Ep, sec: number) {
   const id = podKey(e.url);
   if (sound.get()?.id === id && el && ep?.url === e.url) {
     const s = Math.max(0, Math.min((length() || Infinity) - 1, sec));
     if (el.readyState >= 1) el.currentTime = s; else want = s;
-    rested = false; tick(id, s, length()); saveVideoPos(id, s);
+    tick(id, s, length()); saveVideoPos(id, s);
   } else {
-    explicit.add(id); if (sec > 1) saveVideoPos(id, sec); else clearVideoPos(id);
+    if (sec > 1) saveVideoPos(id, sec); else clearVideoPos(id);
     const r = ready.get(); if (r?.id === id) ready.set({ ...r, at: sec });
   }
 }

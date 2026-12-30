@@ -32,6 +32,7 @@ import { RichStudioAnswer } from "./model-studio";
 import { useDictation, MicButton } from "./mic";
 import { VoicePickerButton } from "./voice-picker";
 import { books as worker, go, toast } from "./state";
+import { needKey } from "./need-key";
 import type { Shelves } from "../core/shelves";
 
 const L = lang === "es" ? "es" : "en";
@@ -275,7 +276,7 @@ export function LibraryChat({
     if (autoSpeak) wakeVoice();
     const { activeRoute } = await import("../ai/providers");
     const r = activeRoute();
-    if (!r) { stopRef.current = null; toast(t("ideas.aiNeedKey")); return; }
+    if (!r) { stopRef.current = null; needKey(); return; }
 
     stickBottom.current = true;
     setBusy(true);

@@ -36,7 +36,6 @@ export const enReader = {
   "reader.pictureText": "Text",
   "reader.hidePictureText": "Hide text",
   "reader.loading": "Loading…",
-  "reader.bookmarked": "Bookmarked",
   "reader.copied": "Copied",
   "reader.startOfBook": "Start of {k, select, article {the article} pdf {the PDF} video {the video} podcast {the episode} post {the post} other {the book}}",
   "reader.endOfBook": "End of {k, select, article {the article} pdf {the PDF} video {the video} podcast {the episode} post {the post} other {the book}}",

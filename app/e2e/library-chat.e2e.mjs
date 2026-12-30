@@ -58,7 +58,7 @@ for (const [label, viewport] of [["desktop", { width: 1280, height: 860 }], ["ph
   // renamed, its chats follow; taken away, its items stay, and undo brings it back
   await p.goto(BASE + "/"); await p.locator(".shelf-bar .chip", { hasText: "Luck (2)" }).click(); await p.getByRole("button", { name: "Edit shelf" }).click();
   await p.getByRole("textbox", { name: "Shelf name" }).fill("Fortune"); await p.keyboard.press("Enter"); await p.locator(".shelf-bar .chip", { hasText: "Fortune (2)" }).waitFor(); await p.locator(".sheetwrap").waitFor({ state: "detached" });
-  await p.getByRole("button", { name: "Edit shelf" }).click(); await p.getByRole("button", { name: "Remove shelf" }).click(); await p.locator(".shelf-bar .chip", { hasText: "Fortune" }).waitFor({ state: "detached" });
+  await p.getByRole("button", { name: "Remove shelf" }).click(); await p.locator(".shelf-bar .chip", { hasText: "Fortune" }).waitFor({ state: "detached" });
   if (await p.locator(".book-card").count() !== 4) fail(`${label}: removing a shelf changed the library`);
   await p.locator(".toast button", { hasText: "Undo" }).click(); await p.locator(".shelf-bar .chip", { hasText: "Fortune (2)" }).waitFor({ timeout: 5000 }).catch(() => fail(`${label}: undo did not bring the shelf back`));
   await p.waitForTimeout(400); await p.goto(BASE + "/ideas?tab=chat"); await p.locator(".scope span", { hasText: "Fortune" }).waitFor({ timeout: 5000 }).catch(() => fail(`${label}: the chat did not follow the shelf's new name`));

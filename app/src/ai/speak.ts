@@ -7,7 +7,7 @@ import { t } from "../core/i18n";
 import { path } from "../core/path";
 import { mouth, type Clip } from "../core/speaker";
 import { change, drawLine, hush, report, silence, sound, tick, type Sound } from "../core/sound";
-import { estimateSeconds, skipBySeconds, SMART_REWIND_SEC } from "../core/listen-state";
+import { estimateSeconds, skipBySeconds } from "../core/listen-state";
 import { detectTextLang, quickStart } from "../core/speech";
 import { normalizeForSpeech } from "../core/tts-normalize";
 import { fetchStudio, hasStudio, hushDevice, initVoices, MAX_RATE, MIN_RATE, onVoices, sayOnDevice, setVoiceRate, speakStudio, studioDone, voiceNote, voiceRate, warmStudio } from "../models/voice";
@@ -249,7 +249,8 @@ interface Talk extends Said { id: string; to: string; lang: string; pieces: Spee
 const BY = "speech", out = mouth(() => { pauseSpeaking(); return resumeSpeaking; });
 export const speechId = (sourceId: string) => `speech:${sourceId}`;
 let talk: Talk | null = null, i = 0, turn = 0, playing = false, waiting = false; // waiting: for a voice to arrive
-let heardAt = 0, rested = false, starts: number[] = [], total = 0, timer = 0, rateTimer = 0, cut = new AbortController();
+let mid = 0; // paused: the seconds of its sentence that were heard, where it goes on
+let heardAt = 0, starts: number[] = [], total = 0, timer = 0, rateTimer = 0, cut = new AbortController();
 const ahead = new Map<number, Promise<Clip | null>>();
 const paid = new Map<string, Blob>(); // what a cloud voice said lately: heard again without paying again
 
@@ -275,7 +276,7 @@ function measure(k: Talk) {
 }
 function place() {
   const at = starts[i] ?? total, end = starts[i + 1] ?? total;
-  return playing && heardAt ? Math.min(end, at + (out.at() || (Date.now() - heardAt) / 1000 * voiceRate.get())) : at;
+  return playing && heardAt ? Math.min(end, at + (out.at() || (Date.now() - heardAt) / 1000 * voiceRate.get())) : Math.min(end, at + mid);
 }
 const about = (k: Talk): Sound => ({
   kind: "speech", id: k.id, to: k.to, title: k.title!, author: k.author ?? "", book: k.book, playing, busy: playing && !heardAt, rate: voiceRate.get(), min: MIN_RATE, max: MAX_RATE,
@@ -313,14 +314,14 @@ function clipFor(k: Talk, n: number): Promise<Clip | null> {
 const breath = (p: SpeechSegment) => Math.round(p.pauseAfterMs / Math.max(0.75, Math.min(1.5, voiceRate.get())));
 
 // says one sentence; false when nothing on this device can say it yet
-async function sayPiece(k: Talk, n: number, my: number): Promise<boolean> {
+async function sayPiece(k: Talk, n: number, my: number, at: number): Promise<boolean> {
   const p = k.pieces[n], c = await clipFor(k, n);
   if (my !== turn) return true;
   for (let m = 1; m <= (activeCloudProvider() ? 1 : 2); m++) void clipFor(k, n + m);
   ahead.delete(n - 1);
   const heard = () => { if (my === turn) { heardAt = Date.now(); tell(); } };
   const ok = await new Promise<boolean>(r => {
-    if (c) { void out.play(c, voiceRate.get(), () => r(true), heard); return; }
+    if (c) { void out.play(c, voiceRate.get(), () => r(true), heard, at); return; }
     const lang = detectTextLang(p.text, k.lang).toLowerCase().slice(0, 2);
     if (sayOnDevice(normalizeForSpeech(p.text, lang) || p.text, lang, voiceRate.get(), { by: BY, done: () => r(true), failed: () => r(false), second: p.second })) heard(); else r(false);
   });
@@ -330,15 +331,15 @@ async function sayPiece(k: Talk, n: number, my: number): Promise<boolean> {
   return ok;
 }
 
-async function from(n: number) {
+async function from(n: number, at = 0) {
   const my = ++turn, k = talk; if (!k) return;
-  out.stop(); hushDevice(BY); i = n; heardAt = 0; rested = false; waiting = false; playing = true;
+  out.stop(); hushDevice(BY); i = n; heardAt = 0; mid = at; waiting = false; playing = true;
   if (k.pieces.length) tell();
   for (;; i++, heardAt = 0) {
     // an answer still being written: its next sentence is on its way
     while (i >= k.pieces.length && k.open) { await new Promise<void>(r => { k.wake = r; }); if (my !== turn) return; tell(); }
     if (i >= k.pieces.length) break;
-    const ok = await sayPiece(k, i, my);
+    const ok = await sayPiece(k, i, my, i === n ? at : 0);
     if (my !== turn) return;
     if (!ok && k.title) { playing = false; waiting = true; fetchStudio(k.lang); tell(); return; }
   }
@@ -348,7 +349,7 @@ async function from(n: number) {
 // over: heard to its end. next: another text takes its place at once
 function end(over: boolean, next = false) {
   const k = talk; if (!k) return;
-  turn++; talk = null; playing = waiting = rested = false; heardAt = 0; i = 0;
+  turn++; talk = null; playing = waiting = false; heardAt = 0; i = mid = 0;
   clearInterval(timer); clearTimeout(rateTimer); ahead.clear(); cut.abort(); cut = new AbortController();
   out.stop(); hushDevice(BY);
   k.open = false;
@@ -375,7 +376,7 @@ function jump(n: number) {
   if (!talk) return;
   n = Math.max(0, Math.min(talk.pieces.length - 1, n));
   if (playing) { void from(n); return; }
-  i = n; rested = false; tell();
+  i = n; mid = 0; tell();
 }
 function pieceAt(sec: number) { let n = 0; while (n + 1 < starts.length && starts[n + 1] <= sec) n++; return n; }
 const seek = (sec: number) => jump(pieceAt(sec));
@@ -394,11 +395,11 @@ export const isSpeaking = () => playing;
 export const stopSpeaking = () => end(false);
 export function pauseSpeaking(): void {
   if (!talk || !playing) return;
-  turn++; playing = false; heardAt = 0; rested = true; out.stop(); hushDevice(BY); tell();
+  turn++; mid = out.at() || mid; playing = false; heardAt = 0; out.stop(); hushDevice(BY); tell();
 }
 export function resumeSpeaking(): void {
   if (!talk || playing) return;
-  void from(rested ? skipBySeconds(talk.pieces, i, voiceRate.get(), -SMART_REWIND_SEC) : i);
+  void from(i, mid);
 }
 
 // Says finished text. The promise ends with it, whether it was heard to the end or stopped. The same text asked for

@@ -132,6 +132,16 @@ for (const d of [A, B]) { // a restart applies what the log says about every ite
 await openBook(B.p, shaOf(fuller).slice(0, 16)); await B.p.waitForFunction(() => (window.__vicPainted?.() || []).some(m => m.c === "blue"), null, { timeout: 10000 }).catch(() => fail("B does not draw the mark made on the first copy"));
 log("a replaced article is the same on both");
 
+// ---- 1c. an item added while both are open and connected arrives without a restart (until 1.4.1 only after "Sync now") ----
+for (const [X, Y, name] of [[A, B, "Late one"], [B, A, "Late two"]]) {
+  for (const d of [A, B]) { await d.p.goto(BASE + "/settings"); await d.p.locator(".devices", { hasText: "Connected to 1 device" }).waitFor({ timeout: 30000 }); }
+  await X.p.waitForTimeout(2500); await X.p.locator('a[href$="/"]').first().click();
+  const file = Buffer.from(buildArticleEpub({ title: name, author: "Ada", lang: "en", kind: "article", sourceUrl: `https://site.example/${name.replace(" ", "-")}`, bodyHtml: `<p>${words}</p>`, wordCount: 150 }));
+  await X.p.locator('.lib-tools input[type="file"]').setInputFiles({ name: "late.epub", mimeType: "application/epub+zip", buffer: file });
+  await until(async () => (await state(Y.p)).books.includes(shaOf(file)), 15000, `${name}, added on ${X.label} while connected, did not reach ${Y.label}`);
+}
+log("an item added while connected arrives at once");
+
 // ---- 2. a 50 MB book, interrupted on B, resumed ----
 const big = bigEpub(50), bigSha = createHash("sha256").update(big).digest("hex");
 await A.p.goto(BASE + "/");

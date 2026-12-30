@@ -42,6 +42,11 @@
     </screenshot>
   </screenshots>
   <releases>
+    <release version="1.4.1" date="2026-12-30">
+      <description>
+        <p>Videos, episodes and text read aloud go on from the exact moment they stopped. No menus of YouTube over the picture. Shelves, and the models and disciplines you add to Ideas, are removed with one tap and an undo. Messages no longer cover the buttons you need.</p>
+      </description>
+    </release>
     <release version="1.4.0" date="2026-12-25">
       <description>
         <p>Ask everything you have saved, or one shelf, with citations that open the exact paragraph. One player for podcasts, videos and text read aloud. Whole articles with their pictures, tables, code and formulas, threads on X as one item, and papers as papers. Search inside a book with counts by chapter.</p>

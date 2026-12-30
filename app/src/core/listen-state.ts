@@ -1,19 +1,17 @@
-// Exact audiobook listen position persistence and smart rewind (Audible/Spotify-style 10 s backtrack).
-// Pure helpers so tests can verify rewind math deterministically without audio hardware.
+// Where a voice, an episode or a video was left: a pause, a call, a locked screen, another app or the app closed for a week
+// all go on from that same moment (his word, 2026-12-30; until 1.4.0 each of them went ten seconds back).
 
 export interface ListenMark {
   bookId: string;
   section: number;
   block: number;
   sentence: number;
+  into?: number; // seconds of the sentence heard, in the voice's own file
   snippet: string;
   updatedAt: number;
 }
 
 const PREFIX = "vicaria.listen:";
-export const SMART_REWIND_SEC = 10;
-// Always rewind 10 seconds on pause-resume or reopen so the listener reloads context immediately.
-export const SMART_REWIND_AWAY_MS = 0;
 
 export function saveListenMark(mark: ListenMark): void {
   if (!mark.bookId) return;
@@ -34,6 +32,7 @@ export function loadListenMark(bookId: string): ListenMark | null {
       section: m.section,
       block: m.block,
       sentence: m.sentence,
+      into: typeof m.into === "number" ? m.into : 0,
       snippet: typeof m.snippet === "string" ? m.snippet : "",
       updatedAt: typeof m.updatedAt === "number" ? m.updatedAt : 0,
     };
@@ -77,23 +76,6 @@ export function skipBySeconds(
   return idx;
 }
 
-// Compute the smart rewind index when resuming after being away.
-// Returns `{ index, rewound }` where `rewound` is true when we stepped back to help the reader reconnect.
-export function computeSmartRewind(
-  utterances: { text: string }[],
-  savedIdx: number,
-  rate: number,
-  awayMs: number,
-  rewindSec = SMART_REWIND_SEC,
-  into = 0,
-): { index: number; rewound: boolean } {
-  if (!utterances.length) return { index: 0, rewound: false };
-  const idx = Math.max(0, Math.min(utterances.length - 1, savedIdx));
-  if (idx === 0 || awayMs < SMART_REWIND_AWAY_MS) return { index: idx, rewound: false };
-  const back = skipBySeconds(utterances, idx, rate, -rewindSec, into);
-  return { index: back, rewound: back < idx };
-}
-
 // the place in an episode is kept by its file (without the query, which ad trackers change on every request)
 export const podKey = (url: string) => {
   let h = 5381;
@@ -101,7 +83,7 @@ export const podKey = (url: string) => {
   return `pod:${h.toString(36)}`;
 };
 
-// Persisted YouTube video playback position + Audible/Brave-style 10-second smart rewind after a break.
+// The place reached in a video or an episode
 const YT_POS_PREFIX = "vic:yt:pos:";
 
 export function loadVideoPos(videoId: string): { sec: number; updatedAt: number } | null {
@@ -127,21 +109,4 @@ export function saveVideoPos(videoId: string, sec: number): void {
   } catch { /* ignore */ }
 }
 
-export function rewindOnResume(
-  currentSec: number,
-  rewindSec = SMART_REWIND_SEC,
-): { sec: number; rewound: boolean } {
-  if (!Number.isFinite(currentSec) || currentSec <= 1) return { sec: Math.max(0, Math.floor(currentSec || 0)), rewound: false };
-  const floored = Math.floor(currentSec);
-  const sec = Math.max(0, floored - rewindSec);
-  return { sec, rewound: sec < floored };
-}
-
-export function computeVideoResume(
-  saved: { sec: number; updatedAt: number } | null,
-  _now = Date.now(),
-  rewindSec = SMART_REWIND_SEC,
-): { sec: number; rewound: boolean } {
-  if (!saved || saved.sec <= 1) return { sec: 0, rewound: false };
-  return rewindOnResume(saved.sec, rewindSec);
-}
+export const resumeAt = (id: string) => loadVideoPos(id)?.sec ?? 0;

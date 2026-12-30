@@ -4,7 +4,7 @@
 // it. When the reader goes elsewhere it plays on unseen, and the app's own player is all that shows; coming back puts
 // it over the slot again, still playing. On Android the page is told it is always visible (a document-start script in
 // MainActivity, as Brave does), so it also goes on with the screen off.
-import { clearVideoPos, computeVideoResume, loadVideoPos, rewindOnResume, saveVideoPos } from "../core/listen-state";
+import { clearVideoPos, resumeAt, saveVideoPos } from "../core/listen-state";
 import { change, clampRate, ready, report, silence, sound, tick, type Sound } from "../core/sound";
 import { lang as uiLang, t } from "../core/i18n";
 import { toast } from "./state";
@@ -19,7 +19,7 @@ export const captions = () => saved(CC_KEY) === "1";
 
 let host: HTMLDivElement | null = null, frame: HTMLIFrameElement | null = null, slot: HTMLElement | null = null;
 let vid: Vid | null = null, raf = 0, last = "", savedAt = 0;
-let at = 0, len = 0, playing = false, rested = false, restAt = 0, up = false, wish = false; // up: the embed answers; wish: play as soon as it does
+let at = 0, len = 0, playing = false, up = false, wish = false; // up: the embed answers; wish: play as soon as it does
 let onBlocked: ((code: number) => void) | null = null;
 // YouTube can refuse without a word to the page (it asks for a sign-in, inside its own picture): the player said
 // "loading" for ever. After this long it stops and says so
@@ -32,13 +32,14 @@ function refused() {
 }
 const idOf = (v: Vid) => `yt:${v.videoId}`;
 
-// Pure builder for the YouTube embed URL. `startSec` is the place to open at, never the live position: a changed
+// Pure builder for the YouTube embed URL. No controls of its own: its settings opened inside the picture, over the video,
+// and nothing on the page could close them; speed, captions and full screen are in the app's one player. `startSec` is the place to open at, never the live position: a changed
 // address reloads the video.
 export function buildYouTubeEmbedUrl(o: { videoId: string; startSec?: number; cc?: boolean; uiLang?: string; origin?: string }): string {
   const start = o.startSec && o.startSec > 2 ? `&start=${Math.floor(o.startSec)}` : "";
   const cc = o.cc ? `&cc_load_policy=1&cc_lang_pref=${encodeURIComponent((o.uiLang || "en").slice(0, 2))}` : "";
   const origin = o.origin ? `&origin=${encodeURIComponent(o.origin)}` : "";
-  return `https://www.youtube.com/embed/${o.videoId}?enablejsapi=1&rel=0&modestbranding=1&playsinline=1&iv_load_policy=3${cc}${start}${origin}`;
+  return `https://www.youtube.com/embed/${o.videoId}?enablejsapi=1&controls=0&rel=0&modestbranding=1&playsinline=1&iv_load_policy=3${cc}${start}${origin}`;
 }
 export function isYouTubeOrigin(origin: unknown): boolean {
   if (typeof origin !== "string") return false;
@@ -65,8 +66,6 @@ const offer = () => { if (vid && slot) ready.set({ ...about(vid, false), at, len
 
 function play() {
   if (!vid) return;
-  if (rested && at > 1) { at = rewindOnResume(at).sec; cmd("seekTo", [at, true]); }
-  rested = false;
   report({ ...about(vid, true), busy: true }, { at, len });
   if (up) { cmd("setPlaybackRate", [rateNow()]); cmd("playVideo"); } else wish = true;
   clearTimeout(patience); patience = setTimeout(refused, WAIT);
@@ -80,7 +79,7 @@ function stop() {
 }
 function seek(sec: number) {
   if (!vid) return;
-  at = Math.max(0, Math.floor(sec)); rested = false;
+  at = Math.max(0, Math.floor(sec));
   saveVideoPos(vid.videoId, at); cmd("seekTo", [at, true]); tick(idOf(vid), at, len);
   if (sound.get()?.id !== idOf(vid)) offer();
 }
@@ -105,23 +104,21 @@ function onMsg(e: MessageEvent) {
   if (typeof i.currentTime === "number" && Number.isFinite(i.currentTime)) {
     if (playing || i.currentTime > 0) at = i.currentTime;
     tick(id, at, len);
-    if (playing && at > 1 && Date.now() - savedAt > 4500) { savedAt = Date.now(); saveVideoPos(v.videoId, at); }
+    if (playing && at > 1 && Date.now() - savedAt > 900) { savedAt = Date.now(); saveVideoPos(v.videoId, at); }
   }
   if (typeof i.playerState !== "number") return;
   if (i.playerState === 1) {
     clearTimeout(patience);
-    // a few seconds back also from the video's own button and after a call, unless a place was chosen in between
-    if (rested && at > 1 && Math.abs(at - restAt) < 2) cmd("seekTo", [at = rewindOnResume(at).sec, true]);
-    playing = true; rested = false;
+    playing = true;
     // started from the video's own button, or from the player's
     if (sound.get()?.id === id) change(id, { playing: true, busy: false }); else report(about(v, true), { at, len });
   } else if (i.playerState === 3) { change(id, { busy: true }); clearTimeout(patience); patience = setTimeout(refused, WAIT); }
   else if (i.playerState === 0) {
-    playing = false; at = 0; rested = false; clearVideoPos(v.videoId);
+    playing = false; at = 0; clearVideoPos(v.videoId);
     if (!slot) drop();
     offer(); silence(id, true);
   } else if (i.playerState === 2) {
-    playing = false; rested = true; restAt = at; if (at > 1) saveVideoPos(v.videoId, at);
+    playing = false; if (at > 1) saveVideoPos(v.videoId, at);
     change(id, { playing: false, busy: false });
   }
 }
@@ -191,7 +188,7 @@ export function show(el: HTMLElement, v: Vid, blocked: (code: number) => void) {
   const same = !!frame && vid?.videoId === v.videoId;
   if (vid && !same) { const old = idOf(vid); drop(); silence(old); }
   slot = el; last = ""; vid = v; onBlocked = blocked;
-  if (!same) { at = computeVideoResume(loadVideoPos(v.videoId)).sec; rested = false; load(captions()); }
+  if (!same) { at = resumeAt(v.videoId); load(captions()); }
   else change(idOf(v), { to: `/book/${v.book}`, book: v.book, title: v.title, author: v.author });
   host.classList.remove("away", "hidden");
   offer(); follow();

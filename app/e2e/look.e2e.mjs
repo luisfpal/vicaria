@@ -27,6 +27,7 @@ const ALLOW = [
   { rule: "twice", where: "button\\.link\\.small" },       // an answer is read aloud by its own button, the book by the bar's
   { rule: "cut", where: "libchat-item-btn" },               // a list of chats: one line each, the open one is whole beside it
 ];
+const innerPhone = s => SETUPS[s].width < 600;
 let failed = 0; const fail = m => { failed++; console.error("FAIL", m); };
 
 // ---- a library after some weeks: books, a PDF, essays in two languages, a two-hour episode, a talk, a post ----
@@ -130,6 +131,10 @@ const walk = async setup => {
     await p.locator(".pl-play").click(); await p.waitForTimeout(600); await p.locator(".pl-rate").click(); await p.waitForTimeout(500); await see("video, speed"); await p.keyboard.press("Escape");
     await btn("Transcript").click(); await p.waitForTimeout(500); await down(900); await see("video, transcript");
     await p.evaluate(() => scrollTo(0, 0)); await p.waitForTimeout(500); await p.locator("button.pl-more").click(); await p.locator(".sh-row", { hasText: "Full screen" }).click(); await p.waitForTimeout(600); await see("video, full screen");
+    // nothing of the page shows around the picture, also with a background picture: the strip above the video is black
+    const strip = (await p.screenshot({ clip: { x: 20, y: 150, width: 200, height: 100 } })).toString("base64");
+    const lit = await p.evaluate(async b64 => { const i = new Image(); i.src = "data:image/png;base64," + b64; await i.decode(); const c = document.createElement("canvas"); c.width = i.width; c.height = i.height; const g = c.getContext("2d"); g.drawImage(i, 0, 0); const d = g.getImageData(0, 0, c.width, c.height).data; let n = 0; for (let k = 0; k < d.length; k += 4) if (d[k] + d[k + 1] + d[k + 2] > 24) n++; return n; }, strip);
+    if (lit && innerPhone(setup)) fail(`${setup}: the page shows around a full-screen video (${lit} pixels)`);
   });
   await part("post", async () => { await open("Post by @slowwork"); await see("post"); });
   await part("pdf", async () => { await open("ledger"); await see("pdf"); });

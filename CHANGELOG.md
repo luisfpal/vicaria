@@ -2,6 +2,30 @@
 
 Notable changes for readers and contributors. Newest first. Versions follow `app/package.json`.
 
+## 1.4.1 (2026-12-30)
+
+- **Everything goes on from the exact moment it stopped.** A video, an episode, a book read aloud or a spoken answer used
+  to go back ten seconds after every pause, and a video also jumped back each time the phone was locked or you changed
+  app. Nothing goes back any more: lock, leave, close Vicaria, and it resumes at the same second. The
+  Studio voice goes on in the middle of a sentence; a voice of the device itself can only begin the sentence again.
+- **Nothing stands on a video.** YouTube's own controls and settings menu no longer open over the picture. A tap
+  shows a pause button and nothing else to close; speed, captions and full screen are in Vicaria's bar, which leaves the
+  screen while a video plays on its side and is back when it pauses. The way out of full screen was covered by the
+  picture on a phone held sideways, and works there now. YouTube chooses the picture quality by itself.
+- **Remove a shelf with one tap**, also an empty one: the bin stands beside the shelf's name. Its items stay in the
+  library, and Undo brings it back.
+- **What you add to Ideas can be removed.** A model or a discipline of your own shows in the tree at once, also before any
+  passage is under it, and goes with one tap. A model used to be nowhere until a passage was tied to it, and neither could
+  ever be removed. A saved thought and an Ask skill have an Undo now too.
+- **Messages keep off the buttons.** "Bookmarked" lay on the bookmark's own Remove and Done, and a message about the AI
+  key lay on the field of the chat; that one now opens Settings.
+- **Paired devices get a new item at once.** Something added while two devices were connected used to arrive only at the
+  next connection or after "Sync now".
+- The phone's Back leaves the full screen of a video and stays with the video; it used to leave the video.
+- On a computer, Add takes the keyboard every time it opens, so a link can be pasted at once.
+- The cross of a sheet works with a mouse in a narrow window, and the tools of a selection leave when a bookmark opens.
+- Opening a book draws its chapter once, not on every frame while the title of the bar folds.
+
 ## 1.4.0 (2026-12-25)
 
 - **Ask everything you have saved.** The library chat now searches the full text of every book, article, PDF, post,

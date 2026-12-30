@@ -152,7 +152,7 @@ export function Library() {
         {bs.length > 8 && <button type="button" class="icon" aria-label={t(rowsOn ? "library.showCovers" : "library.showRows")} title={t(rowsOn ? "library.showCovers" : "library.showRows")} onClick={flipView}><Icon d={rowsOn ? ICON.covers : ICON.rows} /></button>}
         </div>
       )}
-      {Tools && activeShelf && bs.length > 0 && <Tools.ShelfBar name={activeShelf} n={bs.filter(b => shelves.map[b.id]?.includes(activeShelf)).length} edit={from => setShelving({ name: activeShelf, from })} />}
+      {Tools && activeShelf && bs.length > 0 && <Tools.ShelfBar name={activeShelf} n={bs.filter(b => shelves.map[b.id]?.includes(activeShelf)).length} shelves={shelves} save={updateShelves} edit={from => setShelving({ name: activeShelf, from })} />}
       {Tools && shelving && <Tools.ShelfSheet {...shelving} shelves={shelves} save={updateShelves} done={name => { setShelving(null); setActiveShelf(name); }} />}
       {!bs.length ? (
         Start ? <Start onAddOwn={add} /> : null

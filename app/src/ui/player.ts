@@ -1,4 +1,4 @@
-// Reading a book aloud, sentence by sentence, going back ten seconds when it resumes. The voice comes from
+// Reading a book aloud, sentence by sentence, resuming in the middle of the one it stopped in. The voice comes from
 // models/voice.ts, the sound goes out through core/speaker.ts, and what is on screen and on the lock screen comes from
 // core/sound.ts.
 import "../core/i18n-more";
@@ -8,7 +8,7 @@ import { tidyPunctuation } from "../core/tts-normalize";
 import { sentences } from "../core/speech";
 import { mouth, type Clip } from "../core/speaker";
 import { change, drawLine, hush, report, silence, sound, tick, type Sound } from "../core/sound";
-import { saveListenMark, loadListenMark, computeSmartRewind, estimateSeconds, skipBySeconds, type ListenMark } from "../core/listen-state";
+import { saveListenMark, loadListenMark, estimateSeconds, skipBySeconds, type ListenMark } from "../core/listen-state";
 import { fetchStudio, hasStudio, hushDevice, initVoices, MAX_RATE, MIN_RATE, onVoices, pickDeviceVoice, sayOnDevice, canSpeak, setVoiceRate, speakStudio, studioDone, voiceRate, warmStudio } from "../models/voice";
 import { getStudioVoice, setStudioVoice } from "../models/native-tts";
 
@@ -177,7 +177,8 @@ export async function previewVoice(voiceId: string, lang = "en", mode: "studio" 
 
 let list: Utt[] = [], i = 0, meta: Meta = { title: "", author: "", chapter: "", lang: "en" };
 let sentenceAt = 0; // when the sentence being read was started
-let into = 0; // paused: the seconds of its sentence that were heard
+let into = 0; // paused: the seconds of its sentence that were heard, as the line shows them
+let mid = 0;  // the same in the voice's own file: where the sentence goes on (0 for a device's voice, which can only begin it again)
 
 // ---- what the player shows: how far the voice is, in seconds at normal speed, estimated from the words ----
 let starts: number[] = [], total = 0, clockTimer = 0, rateTimer = 0;
@@ -190,7 +191,7 @@ function setList(l: Utt[]) {
 }
 function place() {
   const at = starts[i] ?? 0, end = starts[i + 1] ?? total;
-  return listen.playing && !listen.waiting ? Math.min(end, at + (out.at() || (Date.now() - sentenceAt) / 1000 * voiceRate.get())) : at + into;
+  return listen.playing && !listen.waiting ? Math.min(end, at + (out.at() || mid + (Date.now() - sentenceAt) / 1000 * voiceRate.get())) : Math.min(end, at + into);
 }
 function about(): Sound {
   const was = sound.get(), chapter = meta.chapter && meta.chapter.trim() !== meta.title?.trim() ? meta.chapter : "";
@@ -207,7 +208,7 @@ function publish(start = false) {
   if (!listen.on) { silence(ID); return; }
   const here = sound.get()?.id === ID;
   if (here || listen.playing || start) { const c = { at: place(), len: total }; if (here) { sound.set(about()); tick(ID, c.at, c.len); } else report(about(), c); }
-  if (listen.playing) clockTimer = window.setInterval(() => tick(ID, place(), total), 1000);
+  if (listen.playing) clockTimer = window.setInterval(() => { tick(ID, place(), total); persistMark(); }, 1000); // every second: a phone that closes the app tells it nothing
 }
 // A new speed is heard at once: the sentence on the speaker is stretched and the ones after the next are spoken at it.
 // A device's voice cannot change mid-sentence: it starts the sentence again once the finger rests
@@ -225,7 +226,7 @@ function pickRate(r: number) {
 function moveTo(k: number) {
   k = Math.max(0, Math.min(list.length - 1, k));
   if (listen.playing) { void play(k); return; }
-  i = k; into = pausedAt = 0; ahead.clear(); show(list[k]); persistMark(); emit();
+  i = k; into = mid = 0; ahead.clear(); show(list[k]); persistMark(); emit();
 }
 function seek(sec: number) {
   if (!listen.on || !list.length) return;
@@ -246,7 +247,7 @@ export function heardRange(now = Date.now()): Range | null {
   const r = document.createRange(); r.setStart(r1.startContainer, r1.startOffset); r.setEnd(r2.endContainer, r2.endOffset);
   return r;
 }
-let onEnd: (() => void) | null = null, token = 0, userScrolled = 0, finger = 0, pausedAt = 0, pauseTimer = 0;
+let onEnd: (() => void) | null = null, token = 0, userScrolled = 0, finger = 0, pauseTimer = 0;
 const ahead = new Map<number, Promise<Clip | null>>();
 
 function persistMark() {
@@ -258,6 +259,7 @@ function persistMark() {
     section: meta.section ?? 0,
     block: u.block,
     sentence: i,
+    into: out.at() || mid,
     snippet: u.text.slice(0, 80),
     updatedAt: Date.now(),
   });
@@ -329,10 +331,10 @@ const speakSystem = (u: Utt, my: number, next: () => void) => sayOnDevice(u.spee
   failed: () => { if (my !== token) return; listen.playing = false; listen.engine = "none"; if (neuralReady(meta.lang)) { void play(i); return; } waitingForVoice = true; settle(); emit(); },
 });
 
-async function play(k: number) {
+async function play(k: number, from = 0) {
   const my = ++token; stopSound(); expectSound(my);
   if (k >= list.length) { show(undefined); if (onEnd) { ended = true; onEnd(); return; } stop(); return; }
-  ended = false; i = k; into = 0; sentenceAt = Date.now(); const u = list[k]; show(u); persistMark();
+  ended = false; i = k; into = mid = from; sentenceAt = Date.now(); const u = list[k]; show(u); persistMark();
   // a Studio voice that has just arrived may still be loading: the device voice goes on until it has written one,
   // or the reader hears nothing for several seconds
   const ready = neuralReady(meta.lang), useNeural = ready && (listen.engine !== "system" || loaded);
@@ -365,7 +367,7 @@ async function play(k: number) {
       if (!speakSystem(u, my, () => next(false))) next(false);
       return;
     }
-    await out.play(chunk, voiceRate.get(), () => { if (my === token) next(true); }, () => { if (my === token) settle(); });
+    await out.play(chunk, voiceRate.get(), () => { if (my === token) next(true); }, () => { if (my === token) settle(); }, from);
     ahead.delete(k - 1);
   } else {
     // the Studio voice downloads in the background after the first listen, also one cut off earlier (the app killed, the
@@ -405,13 +407,11 @@ export function resolveResumeIndex(
   scrollY: number,
   saved: ListenMark | null,
   section: number | undefined,
-  rate: number,
-  now = Date.now(),
   visible?: [number, number],
-): { index: number; rewound: boolean } {
+): number {
   const baseIdx = startIndex(full, block, scrollY);
   if (!saved || section === undefined || saved.section !== section || !full.length) {
-    return { index: baseIdx, rewound: false };
+    return baseIdx;
   }
   // Resume from the saved listening position when reopening at the top of the chapter or when the saved sentence is
   // still on screen; a reader who scrolled it out of view chose to start where they are looking.
@@ -422,16 +422,14 @@ export function resolveResumeIndex(
     if (full[candidate]?.block !== saved.block) {
       const byBlock = full.findIndex(u => u.block >= saved.block);
       if (byBlock >= 0) candidate = byBlock;
-      else return { index: baseIdx, rewound: false };
+      else return baseIdx;
     }
-    const awayMs = Math.max(0, now - saved.updatedAt);
-    return computeSmartRewind(full, candidate, rate, awayMs);
+    return candidate;
   }
-  return { index: baseIdx, rewound: false };
+  return baseIdx;
 }
 
-// Start reading in an element from a block. If the reader was listening to this section before
-// and returns after being away, automatically rewind ~10 seconds so they reconnect seamlessly.
+// Start reading in an element from a block, or from where this section was left.
 // m.lang is the language of the text on screen: the target language while a chapter is translated.
 export async function start(el: HTMLElement, block: number, m: Meta, onSectionEnd: (() => void) | null): Promise<void> {
   persistMark(); // of the book that was being read
@@ -441,14 +439,15 @@ export async function start(el: HTMLElement, block: number, m: Meta, onSectionEn
   const full = utterances(el, 0, m.lang, m.author);
   const y = typeof window !== "undefined" ? window.scrollY + Math.abs(el.scrollLeft) : 0;
   const saved = m.bookId ? loadListenMark(m.bookId) : null;
-  const resolved = resolveResumeIndex(full, block, y, saved, m.section, voiceRate.get(), Date.now(), visibleBlocks(el));
-  setList(full); i = resolved.index; into = 0;
+  i = resolveResumeIndex(full, block, y, saved, m.section, visibleBlocks(el)); setList(full);
+  const goesOn = saved?.sentence === i && saved.section === m.section && full[i]?.text.startsWith(saved.snippet) ? saved.into ?? 0 : 0;
+  into = mid = goesOn;
   listen.on = true;
   publish(true); emit();
   // the Studio voice must know whether it is installed before the engine is chosen
   if (!studioDone()) { await initVoices().catch(() => { /* the device voice reads instead */ }); if (my !== token) return; }
   if (neuralReady(m.lang)) warm();
-  void play(i);
+  void play(i, goesOn);
 }
 
 export function continueIn(el: HTMLElement, m: Meta, onSectionEnd: (() => void) | null) {
@@ -473,10 +472,9 @@ export function adoptIn(el: HTMLElement, m: Meta, onSectionEnd: (() => void) | n
 }
 
 export function pause() {
-  if (listen.playing) into = place() - (starts[i] ?? 0);
+  if (listen.playing) { into = place() - (starts[i] ?? 0); mid = out.at() || mid; }
   token++;
   stopSound();
-  pausedAt = Date.now();
   listen.playing = false;
   waitingForVoice = false;
   persistMark();
@@ -485,13 +483,7 @@ export function pause() {
 
 export function resume() {
   if (!listen.on) return;
-  if (pausedAt > 0 && list.length) {
-    const r = computeSmartRewind(list, i, voiceRate.get(), Date.now() - pausedAt, undefined, into / voiceRate.get());
-    pausedAt = 0;
-    void play(r.index);
-    return;
-  }
-  void play(i);
+  void play(i, mid);
 }
 
 // A tap on the text while the voice reads moves the voice there (Kindle and Speechify do this): the sentence that holds
@@ -523,7 +515,6 @@ export function setVoice(id: string) { listen.voice = id; setStudioVoice(id); ah
 export function stop() {
   persistMark();
   waitingForVoice = false;
-  pausedAt = 0;
   token++;
   stopSound();
   ahead.clear();

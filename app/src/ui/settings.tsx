@@ -16,7 +16,7 @@ import { USAGE_URL, chatgptAvailable, chatgptStatus, chatgptModels, signInChatGP
 import { startConnect as orStart, nativeConnect as orNativeConnect, cancelNativeConnect as orNativeCancel, openExternal, pendingCode as orPending, finishConnect as orFinish } from "../ai/openrouter";
 import { isNative } from "./nativeupdate";
 import { Link } from "./app";
-import { loadSkills, addSkill, updateSkill, deleteSkill, resetExampleSkills, draftSkillFromIdea, onSkills, type Skill } from "../ai/skills";
+import { loadSkills, addSkill, updateSkill, deleteSkill, restoreSkill, resetExampleSkills, draftSkillFromIdea, onSkills, type Skill } from "../ai/skills";
 import { t, tparts, lang, setLang, LANGS, type Lang } from "../core/i18n";
 import { howMany } from "../core/kinds";
 import { readDoc } from "../core/docs";
@@ -534,7 +534,7 @@ function SkillsSettings() {
       )}
       {list.length > 0 ? (
         <ul class="skills-list">
-          {list.map(sk => (
+          {list.map((sk, at) => (
             <li key={sk.id}>
               {editing === sk.id ? (
                 <div class="skill-edit">
@@ -549,7 +549,7 @@ function SkillsSettings() {
                   <span><b>{sk.name}</b> <span class="muted small">{sk.prompt.length > 90 ? sk.prompt.slice(0, 90) + "…" : sk.prompt}</span></span>
                   <span class="row">
                     <button type="button" class="link" onClick={() => setEditing(sk.id)}>{t("skills.edit")}</button>
-                    <button type="button" class="link danger" onClick={() => setList(deleteSkill(sk.id, lang))}>{t("settings.remove")}</button>
+                    <button type="button" class="link danger" onClick={() => { setList(deleteSkill(sk.id, lang)); toast(t("settings.removed", { title: sk.name }), { action: { label: t("settings.undo"), run: () => setList(restoreSkill(sk, at, lang)) }, ms: 8000 }); }}>{t("settings.remove")}</button>
                   </span>
                 </>
               )}

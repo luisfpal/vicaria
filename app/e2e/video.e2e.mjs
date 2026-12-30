@@ -108,6 +108,23 @@ await p.waitForTimeout(200);
 if ((await yt())?.rate !== 2) fail(`the ruler goes past what YouTube plays (${(await yt())?.rate})`);
 await p.keyboard.press("Escape");
 
+// full screen, also with the phone held sideways: the way out is above the picture, and it works
+await p.getByRole("button", { name: "Sound options" }).click(); await p.getByRole("button", { name: "Full screen" }).click();
+for (const size of [{ width: 390, height: 844 }, { width: 844, height: 390 }]) {
+  await p.setViewportSize(size); await p.waitForTimeout(300);
+  const top = await p.evaluate(() => { const x = document.querySelector(".yt-exit").getBoundingClientRect(), f = document.querySelector(".yt-host").getBoundingClientRect(), at = (x, y) => document.elementFromPoint(x, y); return { exit: !!at(x.x + 22, x.y + 22)?.closest(".yt-exit"), picture: at(f.x + f.width / 2, f.y + f.height / 2)?.tagName }; });
+  if (!top.exit || top.picture !== "IFRAME") fail(`full screen at ${size.width} px: ${JSON.stringify(top)}`);
+}
+await p.locator(".yt-exit").click({ timeout: 3000 }).catch(() => fail("full screen has no way out sideways"));
+await p.setViewportSize({ width: 390, height: 844 }); await p.waitForTimeout(300);
+// the phone's Back leaves the full screen and stays with the video, and so does Escape
+for (const [name, out] of [["Back", () => p.evaluate(() => history.back())], ["Escape", () => p.keyboard.press("Escape")]]) {
+  await p.getByRole("button", { name: "Sound options" }).click(); await p.getByRole("button", { name: "Full screen" }).click();
+  await p.locator(".yt-exit").waitFor({ timeout: 3000 }); await p.waitForTimeout(300); await out(); await p.waitForTimeout(500);
+  const now = await p.evaluate(() => ({ full: !!document.querySelector(".yt-exit"), video: !!document.querySelector(".yt-dock") }));
+  if (now.full || !now.video) fail(`${name} in full screen: ${JSON.stringify(now)}`);
+}
+
 // leave the reader: it goes on unseen, the same player
 await p.locator(`a.icon[href$="/"]`).first().click();
 await p.waitForSelector(".library");
@@ -161,13 +178,17 @@ if (await p.locator(".yt-host iframe").count()) fail("a paused video was kept pl
 if (await p.locator(".yt-host").isVisible()) fail("a video that is not playing left its empty frame over the library");
 if (await p.locator(".player").count()) fail("a player for a video that was closed");
 
-// a call takes the sound away and gives it back: a few seconds earlier, as after every pause, unless a place was chosen
+// a call, a locked screen and another app take the sound away and give it back: at the same moment, as in Brave; so
+// does the app closed and opened again
 {
   // back at a saved second, before YouTube has said how long the video is
   await p.evaluate(k => localStorage.setItem(k, JSON.stringify({ sec: 50, updatedAt: Date.now() })), "vic:yt:pos:" + "dQw4w9WgXcQ");
   await p.goto(bookUrl); await p.locator(".pl-play").waitFor(); await p.waitForTimeout(600);
   const [at, cut] = await p.evaluate(() => [document.querySelector(".pl-at").textContent, document.querySelector(".pl-bars .lit").style.clipPath]);
-  if (at !== "0:40" || !cut.startsWith("inset(0px 100%")) fail(`at ${at} of an unknown length the line is drawn as ${cut}`);
+  if (at !== "0:50" || !cut.startsWith("inset(0px 100%")) fail(`at ${at} of an unknown length the line is drawn as ${cut}`);
+  // looked at and left without a sound, twice: its place does not move back each time
+  await p.goto(BASE + "/"); await p.goto(bookUrl); await p.locator(".pl-play").waitFor(); await p.waitForTimeout(400);
+  if (await p.locator(".pl-at").textContent() !== "0:50") fail(`opened again without playing, the video stands at ${await p.locator(".pl-at").textContent()}, not 0:50`);
   await p.evaluate(k => localStorage.removeItem(k), "vic:yt:pos:" + "dQw4w9WgXcQ");
   await p.goto(bookUrl); await p.locator(".pl-play").waitFor(); await p.waitForTimeout(600);
   const own = (func, ...args) => embed().evaluate(d => dispatchEvent(new MessageEvent("message", { data: d })), JSON.stringify({ event: "command", func, args }));
@@ -175,7 +196,9 @@ if (await p.locator(".player").count()) fail("a player for a video that was clos
   await own("seekTo", 60); await p.waitForTimeout(300); await own("pauseVideo"); await p.waitForTimeout(300);
   if (await p.locator(".pl-play").getAttribute("aria-label") !== "Play") fail("paused by a call, the player still shows it playing");
   await own("playVideo"); await p.waitForTimeout(400);
-  const t1 = (await yt())?.t; if (!(t1 > 49 && t1 < 53)) fail(`after a call the video goes on at ${t1} s, not about ten seconds before 60`);
+  const t1 = (await yt())?.t; if (!(t1 >= 60 && t1 < 63)) fail(`after a call the video goes on at ${t1} s, not at 60`);
+  await p.locator(".pl-play").click(); await p.waitForTimeout(300); await p.locator(".pl-play").click(); await p.waitForTimeout(400);
+  const t3 = (await yt())?.t; if (!(t3 >= 60 && t3 < 65)) fail(`after a pause the video goes on at ${t3} s, not where it was`);
   await own("pauseVideo"); await own("seekTo", 200); await p.waitForTimeout(300); await own("playVideo"); await p.waitForTimeout(400);
   const t2 = (await yt())?.t; if (!(t2 >= 200 && t2 < 203)) fail(`a place chosen on the picture was moved (${t2} s, not 200)`);
   // a thumb that scrolls the page and starts on the player's line moves the page, not the video (Chromium: real touch)
@@ -218,7 +241,7 @@ if (await p.locator(".player").count()) fail("a player for a video that was clos
   const card = await last("show"); if (card?.[1] !== "The Patient Curve" || card[3] !== true || card[5] !== 60000 || card[6] !== 300000) fail(`the lock screen does not follow the overlay (${JSON.stringify(card)})`);
   await dev("__vicMediaAction", "fwd"); if (String(await last("command")) !== "command,seek:75000") fail(`forward on the lock screen: ${await last("command")}`);
   await dev("__vicMediaAction", "pause"); await dev("__vicWatchTime", 60, false, 300, 1); await dev("__vicMediaAction", "play");
-  const cmds = await q.evaluate(() => window.__said.filter(x => x[0] === "command").slice(-3).map(x => x[1]).join(" ")); if (cmds !== "pause seek:50000 play") fail(`pause and play on the lock screen: ${cmds}`);
+  const cmds = await q.evaluate(() => window.__said.filter(x => x[0] === "command").slice(-3).map(x => x[1]).join(" ")); if (cmds !== "seek:75000 pause play") fail(`pause and play on the lock screen: ${cmds}`);
   await dev("__vicWatchDone", 58, false, "dQw4w9WgXcQ"); await q.waitForTimeout(100);
   if ((await q.evaluate(() => window.__said.at(-1)[0])) !== "stop") fail("the overlay is closed and the lock screen still shows it");
   await q.getByRole("button", { name: "Transcript", exact: true }).click(); await q.locator("[data-yt-sec='42']").click({ position: { x: 20, y: 10 } }); await q.waitForTimeout(200);

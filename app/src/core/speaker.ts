@@ -9,7 +9,7 @@ export const clipOf = (pcm: Float32Array, hz: number, spoken: number, tailMs = 0
 
 export interface Mouth {
   prime(): void;                 // called inside the tap that asks for sound: Safari lets an element play later only if a tap played it once
-  play(c: Clip, rate: number, done: () => void, heard?: () => void): Promise<void>;
+  play(c: Clip, rate: number, done: () => void, heard?: () => void, from?: number): Promise<void>; // from: where in the clip, as at() told it
   pace(rate: number): boolean;   // a new speed for the words being said now; false when they cannot change without a break
   at(): number;                  // seconds into the clip, at normal speed
   stop(): void;
@@ -44,14 +44,15 @@ export function mouth(held?: () => () => void): Mouth {
       const quiet = url = URL.createObjectURL(encodeWav(new Float32Array(400), 8000));
       a.src = quiet; void Promise.resolve(a.play()).then(() => { primed = true; }).catch(() => { /* the clip itself will tell */ });
     },
-    async play(c, rate, done, heard) {
+    async play(c, rate, done, heard, from = 0) {
       halt(); owner = me; now = c;
       const my = turn, end = () => { if (my !== turn) return; turn++; over = null; clearTimeout(dog); done(); };
       over = end;
       const a = element(), was = url;
       url = URL.createObjectURL(c.blob); a.src = url; if (was) URL.revokeObjectURL(was);
       a.defaultPlaybackRate = a.playbackRate = rate / c.spoken;
-      a.onended = end; a.onloadedmetadata = watch; watch();
+      if (from) a.currentTime = from / c.spoken;
+      a.onended = end; a.onloadedmetadata = () => { if (from && a.currentTime < from / c.spoken - 0.2) a.currentTime = from / c.spoken; watch(); }; watch();
       a.onpause = () => {
         if (my !== turn || a.ended) return;
         const on = held?.(); if (on) a.onplay = () => { a.onplay = null; a.pause(); on(); };
@@ -71,7 +72,7 @@ export function mouth(held?: () => () => void): Mouth {
         if (ctx.state === "suspended") await ctx.resume();
         const buf = await ctx.decodeAudioData(await c.blob.arrayBuffer()); if (my !== turn) return;
         src = ctx.createBufferSource(); src.buffer = buf; src.connect(ctx.destination); src.onended = end;
-        src.start(); watch(); heard?.();
+        src.start(0, from / c.spoken); watch(); heard?.();
       } catch { end(); }
     },
     pace(rate) {

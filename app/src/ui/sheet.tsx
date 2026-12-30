@@ -65,7 +65,7 @@ function Drawn({ title, from, onClose, children }: SheetProps) {
     setSpot(b.top > innerHeight / 2 ? { right: `${right}px`, bottom: `${innerHeight - b.top + 10}px` } : { right: `${right}px`, top: `${b.bottom + 8}px` });
   }, []);
   const pull = {
-    onPointerDown: (e: PointerEvent) => { if (innerWidth >= 700) return; drag.current = { y: e.clientY, at: e.timeStamp }; (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId); },
+    onPointerDown: (e: PointerEvent) => { if (innerWidth >= 700 || (e.target as HTMLElement).closest("button")) return; drag.current = { y: e.clientY, at: e.timeStamp }; (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId); },
     onPointerMove: (e: PointerEvent) => { const d = drag.current; if (d && box.current) { box.current.style.transition = "none"; box.current.style.transform = `translateY(${Math.max(0, e.clientY - d.y)}px)`; } },
     onPointerUp: (e: PointerEvent) => {
       const d = drag.current, el = box.current; drag.current = null; if (!d || !el) return;

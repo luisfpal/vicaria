@@ -30,7 +30,7 @@
 .picks .sh-label { overflow: hidden; } .picks .sh-row { font-weight: 450; }
 .tick { flex: none; width: 24px; height: 24px; display: grid; place-items: center; border-radius: 50%; box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--ink) 30%, transparent); }
 [aria-checked=true] > .tick { background: var(--accent); color: var(--paper); box-shadow: none; }
-.shelf-acts { display: flex; gap: 8px; margin: -2px 0 14px; }
+.shelf-acts { display: flex; align-items: center; gap: 8px; margin: -2px 0 14px; }
 /* the voices: a tap chooses, the round button lets it be heard first */
 .voices { list-style: none; margin: 0; padding: 0; }
 .voices li { display: flex; align-items: center; gap: 4px; padding-right: 8px; }

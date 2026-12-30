@@ -210,6 +210,11 @@ describe("sync sessions", () => {
     // and both still pass new ops on
     await sa.local([a.m.write("pos", { book: "x", section: 5 }, 5)]); await drain();
     expect((await b.m.ops()).length).toBe(5);
+    // an item added while they are connected goes over at once, and no change is sent a second time
+    const file = new Uint8Array(3000).fill(7); a.m.files.set(shaOf(file), file); sent.A = sent.B = 0;
+    await sa.offer(); await drain();
+    expect([...b.m.files.keys()]).toEqual([shaOf(file)]); expect(sent).toEqual({ A: 0, B: 0 });
+    await sa.offer(); expect(q.length).toBe(0);
   });
 });
 

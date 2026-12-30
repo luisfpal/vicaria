@@ -208,6 +208,7 @@ export class SyncClient {
       { onevent: (e: { tags: string[][] }) => { if (e.tags.some(x => x[0] === "m")) { clearTimeout(t); t = setTimeout(() => this.fetchRelays().catch(() => {}), 1200); } } });
     this.schedule();
   }
+  offer() { this.session?.offer().catch(() => {}); }
   syncNow() { return Promise.allSettled([this.publish(), this.fetchRelays(), ...Object.keys(this.room?.getPeers() ?? {}).map(p => this.session.join(p))]); }
   // a sealed file for when nothing else works (same format as 0.x, readable by both)
   async exportFile() { const u8 = await seal(this.k, await v2Snapshot(this.p.lib, this.dev, await allOps())); return new Blob([te.encode("VICARIA-SYNC-1\n"), te.encode(b64.to(u8))], { type: "text/plain" }); }

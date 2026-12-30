@@ -184,3 +184,13 @@ export function treeOf(ties: Ties, passages: Passage[], lang: Lang): TreeDiscipl
     return { id, name: disciplineName(id, lang), models: ms, count: ms.reduce((s, m) => s + m.kept.length, 0) };
   }).filter(d => d.models.length).sort((a, b) => b.count - a.count || b.models.length - a.models.length);
 }
+// What the reader made stands in their tree also before any passage does: else a model just added is nowhere, and
+// one added by mistake cannot be removed.
+export function withOwn(tree: TreeDiscipline[], lang: Lang): TreeDiscipline[] {
+  const out = tree.map(d => ({ ...d, models: [...d.models] }));
+  const at = (id: string) => { let d = out.find(x => x.id === id); if (!d) out.push(d = { id, name: disciplineName(id, lang), models: [], count: 0 }); return d; };
+  for (const d of allDisciplines(lang)) if (d.custom) at(d.id);
+  for (const m of allModels(lang)) if (m.custom && !at(m.d).models.some(x => x.id === m.id)) at(m.d).models.push({ id: m.id, name: m.name, line: m.line, kept: [], suggested: [] });
+  return out;
+}
+export const withoutModel = (ties: Ties, model: string): Ties => Object.fromEntries(Object.entries(ties).filter(([k]) => splitKey(k).model !== model));

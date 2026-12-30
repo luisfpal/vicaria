@@ -5,6 +5,7 @@ import { Icon, ICON } from "./icons";
 import { howMany, kindCounts, kindName, kindNames, kindOf } from "../core/kinds";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { books, go, library, toast, use, BASE, mark } from "./state";
+import { needKey } from "./need-key";
 import {
   ideaBooks, search, rows, offsets, visibleRange, latticeGraphOf,
   loadSemanticLinks, saveSemanticLinks,
@@ -16,7 +17,7 @@ import { t, lang } from "../core/i18n";
 import { onDoc, readDoc, saveDoc } from "../core/docs";
 import {
   YOURS, allDisciplines, allModels, asTies, disciplineName, modelInfo, modelNote, ownDisciplineId, ownDisciplines, ownId, ownModels,
-  setOwnDisciplines, setOwnModels, splitKey, tieKey, treeOf,
+  setOwnDisciplines, setOwnModels, splitKey, tieKey, treeOf, withOwn, withoutModel,
   type ModelNote, type OwnDisciplines, type OwnModels, type Passage, type Tie, type Ties,
 } from "../core/tree";
 import type { ProposedModel } from "../ai/ties";
@@ -217,7 +218,7 @@ function TreeView({
     return list;
   }, [discs, everyModel]);
   const tree = useMemo(() => {
-    const all = ps ? treeOf(ties, ps, L) : [], f = q.trim().toLowerCase();
+    const tied = ps ? treeOf(ties, ps, L) : [], all = tied.length ? withOwn(tied, L) : tied, f = q.trim().toLowerCase();
     if (!f) return all;
     const hit = (p: Passage) => `${p.text} ${p.note} ${p.title}`.toLowerCase().includes(f);
     return all.map(d => ({ ...d, models: d.models.filter(m => `${m.name} ${m.line}`.toLowerCase().includes(f) || m.kept.some(hit) || m.suggested.some(hit)) })).filter(d => d.models.length);
@@ -230,19 +231,38 @@ function TreeView({
     if (!name) return;
     if (addMode === "disc") {
       const id = ownDisciplineId(name), prev = myDiscs, next = { ...prev, [id]: { name } };
-      setOwnDisciplines(next); setMyDiscs(next); setNewDisc(id);
+      setOwnDisciplines(next); setMyDiscs(next); setNewDisc(id); setOpenDiscs(o => ({ ...o, [id]: true }));
       saveDoc("mydisciplines", next, prev).catch(() => toast(t("reader.saveFailed")));
     } else if (addMode === "model") {
       const id = ownId(name), prev = myModels, line = newLine.trim().slice(0, 160);
       const next = { ...prev, [id]: { name, ...(line ? { line } : {}), d: newDisc } };
-      setOwnModels(next); setMyModels(next);
+      setOwnModels(next); setMyModels(next); setOpen(id); setOpenDiscs(o => ({ ...o, [newDisc]: true }));
       saveDoc("mymodels", next, prev).catch(() => toast(t("reader.saveFailed")));
     }
     setNewName(""); setNewLine(""); setAddMode(null);
   };
+  // each document is read again when it is written: another device may have changed it while the message was on screen
+  const putModels = (change: (now: OwnModels) => OwnModels) => { const prev = readDoc("mymodels") as OwnModels ?? {}, next = change(prev); setOwnModels(next); setMyModels(next); return saveDoc("mymodels", next, prev); };
+  const putDiscs = (change: (now: OwnDisciplines) => OwnDisciplines) => { const prev = readDoc("mydisciplines") as OwnDisciplines ?? {}, next = change(prev); setOwnDisciplines(next); setMyDiscs(next); return saveDoc("mydisciplines", next, prev); };
+  const putTies = (change: (now: Ties) => Ties) => { const prev = asTies(readDoc("ties")), next = change(prev); setTies(next); return saveDoc("ties", next, prev); };
+  const failed = () => toast(t("reader.saveFailed"));
+  const removed = (name: string, undo: () => void) => toast(t("tree.removed", { name }), { ms: 8000, action: { label: t("settings.undo"), run: undo } });
+  const removeModel = (id: string) => {
+    const was = myModels[id], tied = Object.fromEntries(Object.entries(ties).filter(([k]) => splitKey(k).model === id));
+    void Promise.all([putTies(now => withoutModel(now, id)), putModels(({ [id]: _, ...rest }) => rest)]).catch(failed);
+    removed(was.name, () => void Promise.all([putModels(now => ({ ...now, [id]: was })), putTies(now => ({ ...now, ...tied }))]).catch(failed));
+  };
+  // its models are kept: they go under "Your models"
+  const removeDisc = (id: string) => {
+    const was = myDiscs[id];
+    void putDiscs(({ [id]: _, ...rest }) => rest).catch(failed); if (newDisc === id) setNewDisc("math");
+    removed(was.name, () => void putDiscs(now => ({ ...now, [id]: was })).catch(failed));
+  };
+  const gone = (id: string) => myModels[id] ? <button type="button" class="link danger small" onClick={() => removeModel(id)}>{t("tree.removeModel")}</button> : null;
+  const goneDisc = (id: string) => myDiscs[id] ? <p class="small"><button type="button" class="link danger small" onClick={() => removeDisc(id)}>{t("tree.removeDiscipline")}</button></p> : null;
   async function suggest() {
     const { activeRoute } = await import("../ai/providers"), r = activeRoute();
-    if (!r) { toast(t("ideas.aiNeedKey")); return; }
+    if (!r) { needKey(); return; }
     const x = await import("../ai/ties"), todo = x.untied(ps ?? [], ties);
     if (!todo.length) { toast(t("tree.nothingNew")); return; }
     setAi([0, todo.length]);
@@ -258,7 +278,7 @@ function TreeView({
   async function discover() {
     if (discoverBusy) return;
     const { activeRoute } = await import("../ai/providers"), r = activeRoute();
-    if (!r) { toast(t("ideas.aiNeedKey")); return; }
+    if (!r) { needKey(); return; }
     setDiscoverBusy(true);
     try {
       const x = await import("../ai/ties");
@@ -386,12 +406,14 @@ function TreeView({
                                 + {t("studio.newThread")}
                               </button>
                             )}
+                            {gone(x.id)}
                           </div>
                         </div>
                       )}
                     </div>
                   );
                 })}
+                {goneDisc(d.id)}
               </details>
             );
           })}
@@ -429,6 +451,7 @@ function TreeView({
                         {(m.kept.length > 0 || m.suggested.length > 0) && (
                           <button type="button" class="chip small" onClick={() => onSeeInGraph(m.id)}>{t("tree.seeInGraph")}</button>
                         )}
+                        {gone(m.id)}
                       </div>
                       {new Set(m.kept.map(p => p.book)).size >= 2 && <Tensions model={m} />}
                     </div>
@@ -436,6 +459,7 @@ function TreeView({
                 </div>
               );
             })}
+            {goneDisc(d.id)}
           </details>
         );
       })}
@@ -463,7 +487,7 @@ function Tensions({ model }: { model: { name: string; line: string; kept: Passag
   const [pairs, setPairs] = useState<{ a: Passage; b: Passage; why: string }[]>([]);
   async function ask() {
     const { activeRoute } = await import("../ai/providers"), r = activeRoute();
-    if (!r) { toast(t("ideas.aiNeedKey")); return; }
+    if (!r) { needKey(); return; }
     setState("busy");
     try {
       const x = await import("../ai/ties"), byId = new Map(model.kept.map(p => [p.id, p]));
@@ -764,7 +788,7 @@ function GraphView({
     try {
       const { activeRoute, stream } = await import("../ai/providers");
       const r = activeRoute();
-      if (!r) { toast(t("ideas.aiNeedKey")); return; }
+      if (!r) { needKey(); return; }
       const sample = all.slice(0, 80).map(b => ({
         id: b.id,
         kind: b.kind,

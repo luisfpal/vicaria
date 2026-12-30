@@ -209,6 +209,7 @@ for (let i = 0; i < cfg.runs; i++) {
     }
     for (const [k, v] of Object.entries(await page.evaluate(t0 => Object.fromEntries(["vic:head", "vic:ops", "vic:sec", "vic:fold", "vic:book", "vic:marks"].map(n => [n, Math.round((performance.getEntriesByName(n).pop()?.startTime ?? NaN) - t0)])), t0))) add("open_breakdown marks " + k, v);
     add("paint_500_marks", await page.evaluate(() => performance.getEntriesByName("vic:marks").pop().startTime - performance.getEntriesByName("vic:paint0").pop().startTime));
+    await page.waitForFunction(() => !document.getAnimations().some(a => a.playState === "running")); // the title that folds as the book opens is not the panel's time
     const t1 = await page.evaluate(() => { const t = performance.now(); document.querySelector('[aria-label="Marks"]').click(); return t; });
     await page.waitForSelector(".marks li"); await paintAfter(page);
     add("marks_panel_2000", (await page.evaluate(() => performance.now())) - t1);

@@ -59,6 +59,11 @@ const told = await p.locator(".toast").evaluateAll(l => l.map(e => [...e.querySe
 if (process.env.SHOTS) await p.screenshot({ path: process.env.SHOTS + "/burst.png" });
 
 // a phone's keyboard lies over the page (iOS, and Chrome on Android): what is docked at the bottom stands on it, and comes down with it
+// on a computer the field takes the keyboard every time, not only the first
+{ const w = await ctx.newPage(); await w.setViewportSize({ width: 1100, height: 800 }); await w.goto(BASE + "/");
+  for (const k of [1, 2]) { await w.getByRole("button", { name: "Add", exact: true }).click(); await w.waitForTimeout(400);
+    if (await w.evaluate(() => document.activeElement?.tagName) !== "TEXTAREA") fail(`Add opened for the ${k}. time does not take the keyboard`); await w.keyboard.press("Escape"); await w.waitForTimeout(500); }
+  await w.close(); }
 const ph = await ctx.newPage(); await ph.setViewportSize({ width: 390, height: 844 }); await ph.goto(BASE + "/"); await ph.getByRole("button", { name: "Add", exact: true }).click(); await ph.locator(".sheet textarea").click(); await ph.waitForTimeout(500);
 const keys = async h => { await ph.evaluate(h => { Object.defineProperty(visualViewport, "height", { configurable: true, get: () => innerHeight - h }); visualViewport.dispatchEvent(new Event("resize")); }, h); await ph.waitForTimeout(100); return ph.evaluate(() => Math.round(innerHeight - document.querySelector(".sheet .btn").getBoundingClientRect().bottom)); };
 const small = await ph.evaluate(() => { const i = document.querySelector(".sheet textarea"); return matchMedia("(pointer: coarse)").matches ? parseFloat(getComputedStyle(i).fontSize) : 16; }); if (small < 16) fail(`a field of ${small} px makes iOS zoom the page`);

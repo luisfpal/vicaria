@@ -2,7 +2,7 @@
 // loaded only on a paired device (sync/client.ts).
 import "../core/i18n-more";
 import { useEffect, useState } from "preact/hooks";
-import { store, use, books, setLibrary, toast, route, go } from "./state";
+import { store, use, books, library, setLibrary, toast, route, go } from "./state";
 import { applySyncedBg } from "./background";
 import { pairing, savePairing, newPairing, parseCode, codeOf, type Pairing } from "../sync/pairing";
 import type { SyncClient, Status } from "../sync/client";
@@ -36,6 +36,7 @@ export function startSync() {
   });
   return starting;
 }
+library.sub(() => client?.offer()); // an item just added goes to the devices connected now
 async function stopSync() { await client?.stop(); free(); client = null; starting = null; syncStatus.set(null); }
 export function pickUpPairLink() {
   if (location.hash.startsWith("#pair=")) { pendingCode.set(location.hash.slice(6)); history.replaceState(null, "", location.pathname + location.search); go("/settings"); }

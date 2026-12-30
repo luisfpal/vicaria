@@ -176,44 +176,18 @@ describe("startIndex", () => {
 
 describe("resolveResumeIndex", () => {
   const mk = (n: number) => Array.from({ length: n }, (_, k) => ({ block: k, text: "A short sentence of prose here." }));
-  it("resumes mid-essay with 10s rewind even when scrolled to the top instead of restarting from sentence 0", () => {
-    const full = mk(40);
-    const now = 1_000_000;
-    const saved = { bookId: "b1", section: 0, block: 22, sentence: 22, snippet: "", updatedAt: now - 5_000 };
-    const r = player.resolveResumeIndex(full, 0, 0, saved, 0, 1, now);
-    expect(r.index).toBeLessThan(22);
-    expect(r.index).toBeGreaterThan(10);
-    expect(r.rewound).toBe(true);
-  });
-  it("resumes with smart rewind when returning after being away", () => {
-    const full = mk(40);
-    const now = 1_000_000;
-    const saved = { bookId: "b1", section: 0, block: 22, sentence: 22, snippet: "", updatedAt: now - 60_000 };
-    const r = player.resolveResumeIndex(full, 20, 900, saved, 0, 1, now);
-    expect(r.index).toBeLessThan(22);
-    expect(r.index).toBeGreaterThan(10);
-    expect(r.rewound).toBe(true);
+  const at = (block: number, sentence = block) => ({ bookId: "b1", section: 0, block, sentence, snippet: "", updatedAt: 1 });
+  it("goes on from the very sentence where it was left, also from the top of the page", () => {
+    expect(player.resolveResumeIndex(mk(40), 0, 0, at(22), 0)).toBe(22);
+    expect(player.resolveResumeIndex(mk(40), 20, 900, at(22), 0)).toBe(22);
   });
   it("falls back to saved block when sentence indexing shifted (e.g. after translation)", () => {
     const full = [0, 0, 1, 2, 5, 5, 10, 10, 15].map(block => ({ block, text: "Oración traducida de prueba con varias palabras." }));
-    const now = 1_000_000;
-    const saved = { bookId: "b1", section: 0, block: 10, sentence: 3, snippet: "", updatedAt: now - 2_000 };
-    const r = player.resolveResumeIndex(full, 0, 0, saved, 0, 1, now);
-    expect(r.index).toBeLessThan(6);
-    expect(r.rewound).toBe(true);
+    expect(player.resolveResumeIndex(full, 0, 0, at(10, 3), 0)).toBe(6);
   });
-  it("honors scrolling far away to start somewhere else", () => {
-    const full = mk(40);
-    const now = 1_000_000;
-    const saved = { bookId: "b1", section: 0, block: 5, sentence: 5, snippet: "", updatedAt: now - 2_000 };
-    const r = player.resolveResumeIndex(full, 30, 1200, saved, 0, 1, now);
-    expect(r.index).toBe(30);
-  });
+  it("honors scrolling far away to start somewhere else", () => expect(player.resolveResumeIndex(mk(40), 30, 1200, at(5), 0)).toBe(30));
   it("starts where the reader looks once the saved sentence is scrolled out of view, however close", () => {
-    const full = mk(40);
-    const now = 1_000_000;
-    const saved = { bookId: "b1", section: 0, block: 11, sentence: 11, snippet: "", updatedAt: now - 2_000 };
-    expect(player.resolveResumeIndex(full, 18, 5600, saved, 0, 1, now, [17, 18]).index).toBe(18);
-    expect(player.resolveResumeIndex(full, 10, 2000, saved, 0, 1, now, [10, 13]).rewound).toBe(true);
+    expect(player.resolveResumeIndex(mk(40), 18, 5600, at(11), 0, [17, 18])).toBe(18);
+    expect(player.resolveResumeIndex(mk(40), 10, 2000, at(11), 0, [10, 13])).toBe(11);
   });
 });

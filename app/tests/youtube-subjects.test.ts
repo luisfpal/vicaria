@@ -9,7 +9,6 @@ import { renderAnswer } from "../src/ai/render";
 import { extractVideoQuestions, transcribeYouTubeWithGemini, firstPrinciplesVideoPrompt } from "../src/ai/youtube";
 import { systemPrompt } from "../src/ai/ask";
 import { setKey } from "../src/ai/providers";
-import { computeVideoResume } from "../src/core/listen-state";
 import { unzipSync, strFromU8 } from "fflate";
 
 describe("subject vs. author resolution", () => {
@@ -201,12 +200,7 @@ describe("YouTube chaptered transcripts, Gemini native video understanding, and 
     expect(text).not.toMatch(/NordVPN|new book|example\.com/);
   });
 
-  it("applies universal 10s video resume rewind and bakes natural audiobook breath silence into WAV buffers", () => {
-    const now = 1_700_000_000_000;
-    expect(computeVideoResume({ sec: 240, updatedAt: now - 60_000 }, now)).toEqual({ sec: 230, rewound: true });
-    expect(computeVideoResume({ sec: 240, updatedAt: now - 5_000 }, now)).toEqual({ sec: 230, rewound: true });
-    expect(computeVideoResume({ sec: 8, updatedAt: now - 60_000 }, now)).toEqual({ sec: 0, rewound: true });
-
+  it("bakes natural audiobook breath silence into WAV buffers", () => {
     const pcm = new Float32Array(2400); // 100 ms at 24 kHz
     const dry = encodeWavBytes(pcm, 24000, 0);
     const padded = encodeWavBytes(pcm, 24000, 440);

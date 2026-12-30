@@ -27,6 +27,7 @@ import type { Passage } from "../core/tree";
 import { useDictation, MicButton } from "./mic";
 import { VoicePickerButton } from "./voice-picker";
 import { toast, go, BASE } from "./state";
+import { needKey } from "./need-key";
 
 const L = lang === "es" ? "es" : "en";
 
@@ -236,7 +237,7 @@ export function ModelStudio({
     if (!q || busy) return;
     const { activeRoute } = await import("../ai/providers");
     const r = activeRoute();
-    if (!r) { toast(t("ideas.aiNeedKey")); return; }
+    if (!r) { needKey(); return; }
 
     const ac = new AbortController();
     stopRef.current = ac;

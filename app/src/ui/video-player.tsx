@@ -1,5 +1,6 @@
 // A video in the reader: its picture, and nothing else. The controls are the app's one player (now-playing.tsx), the
 // YouTube player itself is one iframe laid over this place (video-host.ts), and it plays on when the reader leaves.
+import { useBackCloses } from "./sheet";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { t } from "../core/i18n";
 import "../core/i18n-reader";
@@ -44,12 +45,6 @@ export function VideoPlayer({ videoId, title, author = "YouTube", seekTo, bookId
     ]);
     return () => extras.set([]);
   }, [blocked, cc]);
-  useEffect(() => {
-    if (!cinema) return;
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setCinema(false); };
-    addEventListener("keydown", onKey);
-    return () => removeEventListener("keydown", onKey);
-  }, [cinema]);
 
   return (
     <section class={`yt-dock${cinema ? " cinema" : ""}${playing ? " playing" : ""}`} dir="ltr" aria-label={t("video.playerLabel")}>
@@ -67,7 +62,13 @@ export function VideoPlayer({ videoId, title, author = "YouTube", seekTo, bookId
           </div>
         )}
       </div>
-      {cinema && <button type="button" class="yt-exit" onClick={() => setCinema(false)} aria-label={t("video.exitCinema")}><svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d={ICON.close} fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" /></svg></button>}
+      {cinema && <Exit gone={() => setCinema(false)} />}
     </section>
   );
+}
+
+// Back and Escape leave the full screen, and only that
+function Exit({ gone }: { gone: () => void }) {
+  const box = useRef<HTMLButtonElement>(null), close = useBackCloses(gone, box);
+  return <button ref={box} type="button" class="yt-exit" onClick={() => close()} aria-label={t("video.exitCinema")}><svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d={ICON.close} fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" /></svg></button>;
 }

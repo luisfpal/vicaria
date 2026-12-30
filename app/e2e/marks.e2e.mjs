@@ -116,7 +116,7 @@ for (const [label, viewport] of [["desktop", { width: 1280, height: 860 }], ["ph
   // bookmarks come from the ribbon (the selection toolbar keeps six actions in two rows on a phone)
   await p.evaluate(b => document.querySelector(`.prose [data-b="${b}"]`).scrollIntoView({ block: "start" }), blocks[5]); await p.waitForTimeout(300);
   await tool(p, "Bookmark here");
-  await p.locator(".toast", { hasText: "Bookmarked" }).waitFor({ timeout: 3000 }).catch(() => fail(`${label}: no bookmark toast`));
+  await p.locator(".popover.sheet").getByRole("button", { name: "Done" }).click({ timeout: 3000 }).catch(() => fail(`${label}: a new bookmark does not open to be named, or something lies on its Done`));
   await p.evaluate(() => scrollBy(0, 900)); await p.waitForTimeout(300);
   await tool(p, "Bookmark here");
   await p.waitForTimeout(400);

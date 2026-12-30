@@ -99,6 +99,13 @@ export function deleteSkill(id: string, lang = "en"): Skill[] {
   return next;
 }
 
+// back where it was, among the skills there are now
+export function restoreSkill(sk: Skill, at: number, lang = "en"): Skill[] {
+  const now = loadSkills(lang).filter(s => s.id !== sk.id), next = [...now.slice(0, at), sk, ...now.slice(at)];
+  saveSkills(next);
+  return next;
+}
+
 export function resetExampleSkills(lang = "en"): Skill[] {
   const ex = exampleSkills(lang);
   saveSkills(ex);

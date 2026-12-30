@@ -420,7 +420,7 @@ function Home({ all, tab, autoReview }: { all: All; tab: Tab; autoReview?: boole
                     <span class="muted small">{[th.by, th.from].filter(Boolean).join(" · ")}</span>{" "}
                     {th.book && <><button type="button" class="link small" onClick={() => go(`/book/${th.book}`)}>{t("wiser.reviewOpenBook", { k: kindIn(th.book) })}</button>{" "}</>}
                     <button type="button" class="link small" onClick={() => import("./share").then(m => m.openShare({ text: th.text, note: th.act, author: th.by, source: th.from, domain: th.domain }))}>{t("share.button")}</button>{" "}
-                    <button class="link danger" onClick={() => putThought({ ...th, gone: true })}>{t("wiser.unsave")}</button>
+                    <button class="link danger" onClick={() => { putThought({ ...th, gone: true }); toast(t("settings.removed", { title: `“${th.text.length > 40 ? th.text.slice(0, 40).trimEnd() + "…" : th.text}”` }), { ms: 8000, action: { label: t("wiser.undo"), run: () => { putThought(th); } } }); }}>{t("wiser.unsave")}</button>
                   </li>
                 ))}
               </ul>

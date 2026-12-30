@@ -179,12 +179,12 @@ for (const [w, h] of [[390, 844], [1280, 860]]) {
   await p.locator(".player.full").waitFor({ timeout: 3000 }).catch(() => fail(`${w}px: the open episode's player is not whole once it plays`));
   await p.locator(".pl-play").click();
 
-  // back at the first one: it goes on ten seconds before the place where it stopped, and the page shows it whole
+  // back at the first one: it goes on from the place where it stopped, and the page shows it whole
   const was = await audio(() => Object.entries(localStorage).filter(([k]) => /^vic:yt:pos:pod:/.test(k)).map(([, v]) => JSON.parse(v).sec).sort((a, b) => b - a)[0]);
   await p.goto(bookUrl); await p.locator(".player.full").waitFor();
   await p.locator(".pl-play").click(); await p.waitForFunction(() => window.__vicAudio && !window.__vicAudio.paused && window.__vicAudio.currentTime > 1, null, { timeout: 6000 }).catch(() => fail(`${w}px: the first episode did not play again`));
   const now = await audio(() => window.__vicAudio.currentTime);
-  if (!(was > 12) || Math.abs(now - (was - 10)) > 3) fail(`${w}px: it did not go on ten seconds before its place (${was} -> ${now})`);
+  if (!(was > 12) || Math.abs(now - was) > 3) fail(`${w}px: it did not go on from its place (${was} -> ${now})`);
 
   // Ask, in the header, opens beside the episode, which keeps playing in its slim shape on a phone
   await p.locator(".rbar .icon.ask").click();

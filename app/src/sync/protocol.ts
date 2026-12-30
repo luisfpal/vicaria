@@ -133,6 +133,8 @@ export type SyncEvent =
   | { e: "book"; sha: string; done: number; n: number }
   | { e: "bookdone"; sha: string } | { e: "bookbad"; sha: string } | { e: "error"; msg: string };
 
+const shas = (books: BookHave[]) => books.map(b => b.sha).sort().join();
+
 export class Session {
   private hello = new Map<string, Extract<Msg, { t: "hello" }>>();
   private fetching = new Map<string, string>(); // sha -> peer
@@ -143,16 +145,24 @@ export class Session {
   private mine = new Map<string, string>();   // my nonce for this connection to the peer
   private theirs = new Map<string, string>(); // the peer's nonce, from its last hello
   private sentFor = new Map<string, string>(); // the peer nonce the missing ops were sent for
+  private told = new Map<string, string>();    // the items named in the last hello to the peer
   constructor(private s: SyncStore, private w: Wire, private o: { focus?: () => Set<string>; on?: (e: SyncEvent) => void; chunk?: number; batch?: number } = {}) {}
   private ev(e: SyncEvent) { try { this.o.on?.(e); } catch { /* a listener never breaks sync */ } }
   peers() { return [...this.hello.keys()]; }
   async join(peer: string) {
     let n = this.mine.get(peer); if (!n) this.mine.set(peer, n = Math.random().toString(36).slice(2, 12));
     const ops = await this.s.ops();
-    await this.w.send(peer, encode({ t: "hello", proto: PROTO, lib: this.s.lib, dev: this.s.dev, sum: summarize(ops), books: await this.s.books(), n, ack: this.theirs.get(peer) ?? "" }));
+    const books = await this.s.books(); this.told.set(peer, shas(books));
+    await this.w.send(peer, encode({ t: "hello", proto: PROTO, lib: this.s.lib, dev: this.s.dev, sum: summarize(ops), books, n, ack: this.theirs.get(peer) ?? "" }));
+  }
+  // An item added while the devices are connected: only a hello lists the items, so without this one it waited for the
+  // next connection. The nonce is the same, so no change is sent a second time.
+  async offer() {
+    const now = shas(await this.s.books());
+    for (const p of this.hello.keys()) if (this.told.get(p) !== now) await this.join(p).catch(() => {});
   }
   leave(peer: string) {
-    this.hello.delete(peer); this.mine.delete(peer); this.theirs.delete(peer); this.sentFor.delete(peer);
+    this.hello.delete(peer); this.mine.delete(peer); this.theirs.delete(peer); this.sentFor.delete(peer); this.told.delete(peer);
     if (!this.hello.size) this.bad.clear(); // a new connection gets new tries
     for (const [sha, p] of this.fetching) if (p === peer) this.fetching.delete(sha);
   }

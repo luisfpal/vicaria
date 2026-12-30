@@ -553,13 +553,14 @@ export function Reader({ id }: { id: string }) {
   const pointAt = (a: Anchor): Anchor => ({ section: a.section, block: a.block, offset: a.offset, endBlock: a.block, endOffset: a.offset, exact: a.exact.slice(0, 60), prefix: a.prefix, suffix: "" });
   // a named place: from a selection, or the top of the page from the ribbon button
   const bookmark = async (a: Anchor, x: number, y: number) => {
+    setSel(null);
     const existing = marks.find(m => m.bookmark && !m.gone && m.at && m.at.section === a.section && m.at.block === a.block);
     if (existing) { setEdit({ id: existing.id, x, y }); return; }
     // named by its first words (note numbers left out); the chapter is shown next to it anyway
     const words = plainText(prose.current?.querySelector(`[data-b="${a.block}"]`), a.offset).replace(/\s+/g, " ").trim();
     const name = (words.length > 56 ? words.slice(0, 56).replace(/\s+\S*$/, "") + "…" : words) || chapterOf(a.section, a.block);
     // the sheet opens at once so the reader can name the bookmark and tag it
-    try { const op = await createMark(id, { at: pointAt(a), bookmark: { name } }); toast(t("reader.bookmarked")); setEdit({ id: String((op.v as { id: string }).id), x, y }); } catch (e) { failed(e); }
+    try { const op = await createMark(id, { at: pointAt(a), bookmark: { name } }); setEdit({ id: String((op.v as { id: string }).id), x, y }); } catch (e) { failed(e); }
   };
   const topAnchor = (): Anchor | null => {
     const x = prose.current && firstSeen(prose.current); if (!x || !sec) return null;
@@ -586,12 +587,8 @@ export function Reader({ id }: { id: string }) {
   const prev = pos > 0 ? linear[pos - 1] : null, next = pos >= 0 && pos < linear.length - 1 ? linear[pos + 1] : null;
   const chapterAt = (s: number, b = 0) => {
     if (h?.toc.length) {
-      if (h.meta.format === "pdf") {
-        const exact = h.toc.find(x => x.section === s);
-        if (exact) return exact.title;
-      }
-      const idx = activeTocIndex(h.toc, s, b);
-      if (idx >= 0) return h.toc[idx].title;
+      const it = h.meta.format === "pdf" && h.toc.find(x => x.section === s) || h.toc[activeTocIndex(h.toc, s, b)];
+      if (it) return it.title;
     }
     return info?.[s]?.title || "";
   };
