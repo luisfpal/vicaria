@@ -3,7 +3,7 @@
 import { books, go } from "./state";
 import { activeRoute } from "../ai/providers";
 import { todayThought, type Today } from "../wiser/today";
-import { readAll, type BundledThought, type BundledLesson, type Thought } from "../wiser/data";
+import { readAll, memoryFor, type BundledThought, type BundledLesson, type Thought } from "../wiser/data";
 import type { Cand, Say, Source } from "../wiser/pick";
 import { section } from "../core/read";
 import { lang, t } from "../core/i18n";
@@ -37,25 +37,29 @@ const say: Say = (k, a) => t(k, a);
 const paragraph = async (c: Cand) => c.at && (await section(c.book, c.at.s))?.blocks[c.at.b];
 let pending: Promise<Today> | null = null;
 export function getToday(): Promise<Today> {
-  return pending ??= readAll().then(({ thoughts }) => todayThought({
+  return pending ??= readAll().then(({ thoughts, lessons, prefs }) => todayThought({
     load: async () => withPersonalClips(await loadSource(), thoughts),
     bundled: async () => (await loadBundled()).thoughts,
     say,
     lang,
     paragraph,
     ai: dailyOff() ? null : activeRoute(),
-    recent: thoughts.slice(0, 3).map(x => x.text),
+    prefs,
+    memory: memoryFor(lessons),
+    recent: thoughts.slice(0, 12).map(x => x.text),
   })).finally(() => { pending = null; });
 }
 export function getAnotherThought(recentText?: string): Promise<Today> {
-  return readAll().then(({ thoughts }) => todayThought({
+  return readAll().then(({ thoughts, lessons, prefs }) => todayThought({
     load: async () => withPersonalClips(await loadSource(), thoughts),
     bundled: async () => (await loadBundled()).thoughts,
     say,
     lang,
     paragraph,
     ai: dailyOff() ? null : activeRoute(),
-    recent: [recentText, ...thoughts.slice(0, 3).map(x => x.text)].filter((x): x is string => !!x),
+    prefs,
+    memory: memoryFor(lessons),
+    recent: [recentText, ...thoughts.slice(0, 12).map(x => x.text)].filter((x): x is string => !!x),
     fresh: true,
   }));
 }

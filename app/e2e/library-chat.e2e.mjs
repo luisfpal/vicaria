@@ -32,6 +32,14 @@ for (const [label, viewport] of [["desktop", { width: 1280, height: 860 }], ["ph
   await p.waitForFunction(() => document.querySelectorAll(".book-card").length >= 4, null, { timeout: 60000 });
   await p.goto(BASE + "/ideas?tab=chat"); await p.locator(".libchat-starter", { hasText: "Where do my sources disagree?" }).click();
   await p.locator(".libchat-stream .answer .cite").nth(1).waitFor({ timeout: 15000 }).catch(() => fail(`${label}: no sources under the answer`));
+  // Sources opens as a floating sheet without crushing the chat stream or pushing the composer off-screen
+  const bodyBefore = await p.locator(".libchat-body").evaluate(el => el.getBoundingClientRect().height);
+  await p.getByRole("button", { name: "Sources" }).click();
+  await p.locator(".sheetwrap > .sheet .libchat-src-sheet").waitFor({ timeout: 3000 }).catch(() => fail(`${label}: Sources did not open as a sheet`));
+  const bodyWhile = await p.locator(".libchat-body").evaluate(el => el.getBoundingClientRect().height);
+  if (Math.abs(bodyWhile - bodyBefore) > 4) fail(`${label}: Sources sheet resized the chat body (${bodyBefore} -> ${bodyWhile})`);
+  await p.keyboard.press("Escape");
+  await p.locator(".sheetwrap").waitFor({ state: "detached", timeout: 3000 }).catch(() => fail(`${label}: Escape did not close Sources sheet`));
   const sys = sent.at(-1)?.[0].content ?? "", chips = await p.locator(".libchat-stream .answer .cite").allInnerTexts();
   for (const [k, words] of [["article", "Effort is the root"], ["podcast", "mostly luck"], ["post", "lucky ones"]]) if (!sys.includes(`(${k})`) || !sys.includes(words)) fail(`${label}: the ${k} was not searched to its last line`);
   if (sent.length !== 2) fail(`${label}: ${sent.length} calls to the AI for one question`);

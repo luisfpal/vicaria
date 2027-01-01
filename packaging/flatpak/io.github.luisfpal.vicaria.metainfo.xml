@@ -42,6 +42,11 @@
     </screenshot>
   </screenshots>
   <releases>
+    <release version="1.4.2" date="2027-01-01">
+      <description>
+        <p>Listen skips running headers, footers and page numbers in PDFs and EPUBs. Wiser rotates thinkers and topics, adds continuous-prose lesson styles, and lets you keep editable Standing principles in Settings. Library Chat Sources opens as a floating sheet without shrinking the chat.</p>
+      </description>
+    </release>
     <release version="1.4.1" date="2026-12-30">
       <description>
         <p>Videos, episodes and text read aloud go on from the exact moment they stopped. No menus of YouTube over the picture. Shelves, and the models and disciplines you add to Ideas, are removed with one tap and an undo. Messages no longer cover the buttons you need.</p>

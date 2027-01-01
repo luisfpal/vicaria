@@ -3,7 +3,7 @@
 // lattice links, and saved Thoughts), customizable with Saved Prompts (Skills), multi-thread history
 // with branching, on-the-spot natural voice selection, dictation, and hands-free Voice Conversation (Talk).
 import { Icon, ICON } from "./icons";
-import { focusOnce } from "./sheet";
+import { Sheet, Row, focusOnce } from "./sheet";
 import { wakeVoice } from "../core/wake";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { SpeakButton } from "./speak-controls";
@@ -119,6 +119,7 @@ export function LibraryChat({
 
   const stopRef = useRef<AbortController | null>(null), writing = useRef(""); // the thread an answer is being written in
   const bodyRef = useRef<HTMLDivElement>(null);
+  const sourcesBtnRef = useRef<HTMLButtonElement>(null);
   const stickBottom = useRef(true);
   const dictation = useDictation({ text: input, setText: setInput });
 
@@ -534,14 +535,19 @@ export function LibraryChat({
             >
               {t("studio.chatsBtn", { n: threads.length })}
             </button>}
+            {activeThread && (
+              <button
+                type="button"
+                class="chip small libchat-mob-new"
+                aria-label={t("studio.newThread")}
+                title={t("studio.newThread")}
+                onClick={() => { if (!busy) { setPickedShelf(shelf); setActiveId(null); setRenaming(false); } }}
+              >
+                <Icon d={ICON.add} size={15} w={2.2} />
+              </button>
+            )}
             <button
-              type="button"
-              class="chip small libchat-mob-new"
-              onClick={() => { if (!busy) { setPickedShelf(shelf); setActiveId(null); setRenaming(false); } }}
-            >
-              + {t("studio.newThread")}
-            </button>
-            <button
+              ref={sourcesBtnRef}
               type="button"
               class={`chip small libchat-ctx-pill ${showSources ? "on" : ""}`}
               aria-expanded={showSources}
@@ -581,48 +587,57 @@ export function LibraryChat({
         )}
 
         {showSources && (
-          <div class="libchat-sources">
-            <div class="libchat-src-grid">
-              <div>
-                <b class="small">{t("studio.srcBooks", { n: booksList.length })}</b>
-                <div class="libchat-src-chips">
-                  {(showAllSrcBooks ? booksList : booksList.slice(0, 14)).map(b => (
-                    <button key={b.id} type="button" class="chip small" onClick={() => go(`/book/${b.id}`)}>
-                      {b.title.length > 28 ? b.title.slice(0, 27) + "…" : b.title}
-                    </button>
-                  ))}
-                  {booksList.length > 14 && (
-                    <button type="button" class="link small" onClick={() => setShowAllSrcBooks(v => !v)}>
-                      {showAllSrcBooks ? t("studio.showLess") : `+${booksList.length - 14}`}
-                    </button>
+          <Sheet title={t("studio.sources")} from={sourcesBtnRef.current} onClose={() => setShowSources(false)}>
+            {close => (
+              <div class="libchat-src-sheet">
+                <div class="libchat-src-sec">
+                  <b class="small">{t("studio.srcBooks", { n: booksList.length })}</b>
+                  <div class="libchat-src-chips">
+                    {(showAllSrcBooks ? booksList : booksList.slice(0, 12)).map(b => (
+                      <button key={b.id} type="button" class="chip small" onClick={() => close(() => go(`/book/${b.id}`))}>
+                        {b.title.length > 28 ? b.title.slice(0, 27) + "…" : b.title}
+                      </button>
+                    ))}
+                    {booksList.length > 12 && (
+                      <button type="button" class="link small" onClick={() => setShowAllSrcBooks(v => !v)}>
+                        {showAllSrcBooks ? t("studio.showLess") : `+${booksList.length - 12}`}
+                      </button>
+                    )}
+                  </div>
+                </div>
+                <div class="sh-line" />
+                <div class="libchat-src-sec">
+                  <b class="small">{t("studio.srcNetwork", { models: activeModelCount, links: brainLinks.length, thoughts: thoughts.length })}</b>
+                  {!shelf && mentors.length > 0 && (
+                    <p class="muted small" style="margin:6px 0 0;line-height:1.5">
+                      <b>{t("studio.srcMentors", { n: mentors.length })}</b> {(showAllSrcMentors ? mentors : mentors.slice(0, 8)).join(", ")}
+                      {mentors.length > 8 && (
+                        <>
+                          {" "}
+                          <button type="button" class="link small" onClick={() => setShowAllSrcMentors(v => !v)}>
+                            {showAllSrcMentors ? t("studio.showLess") : `+${mentors.length - 8}`}
+                          </button>
+                        </>
+                      )}{" "}
+                      <button type="button" class="link small" onClick={() => close(() => go("/settings#wiser"))}>{t("skills.edit")}</button>
+                    </p>
                   )}
                 </div>
+                <div class="sh-line" />
+                <Row
+                  icon={ICON.listen}
+                  label={t("voice.autoSpeak")}
+                  on={autoSpeak}
+                  onClick={() => {
+                    const next = !autoSpeak; setAutoSpeak(next);
+                    try { localStorage.setItem("vic:libchat:speak", next ? "1" : "0"); } catch { /* ignore */ }
+                    if (!next) void import("../ai/speak").then(m => m.stopSpeaking()).catch(console.warn);
+                  }}
+                />
+                <p class="sh-note" style="margin-top:4px">{t("studio.srcHint")}</p>
               </div>
-              <div>
-                <b class="small">{t("studio.srcNetwork", { models: activeModelCount, links: brainLinks.length, thoughts: thoughts.length })}</b>
-                {!shelf && mentors.length > 0 && (
-                  <p class="muted small" style="margin:4px 0 0">
-                    <b>{t("studio.srcMentors", { n: mentors.length })}</b> {(showAllSrcMentors ? mentors : mentors.slice(0, 8)).join(", ")}
-                    {mentors.length > 8 && (
-                      <>
-                        {" "}
-                        <button type="button" class="link small" onClick={() => setShowAllSrcMentors(v => !v)}>
-                          {showAllSrcMentors ? t("studio.showLess") : `+${mentors.length - 8}`}
-                        </button>
-                      </>
-                    )}{" "}
-                    <button type="button" class="link small" onClick={() => go("/settings#wiser")}>{t("skills.edit")}</button>
-                  </p>
-                )}
-                <label class="small libchat-aloud"><input type="checkbox" checked={autoSpeak} onChange={() => {
-                  const next = !autoSpeak; setAutoSpeak(next);
-                  try { localStorage.setItem("vic:libchat:speak", next ? "1" : "0"); } catch { /* ignore */ }
-                  if (!next) void import("../ai/speak").then(m => m.stopSpeaking()).catch(console.warn);
-                }} /> {t("voice.autoSpeak")}</label>
-                <p class="muted small" style="margin:4px 0 0">{t("studio.srcHint")}</p>
-              </div>
-            </div>
-          </div>
+            )}
+          </Sheet>
         )}
 
         <div class="libchat-lenses" aria-label={t("studio.lensLabel")}>

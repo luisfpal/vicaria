@@ -6,13 +6,15 @@ import { get, put } from "../core/idb";
 import { stream, type Route } from "../ai/providers";
 import { THOUGHT_MAX_OUT, estimate, room, spent, loadSpend, saveSpend, dayOf } from "./budget";
 import { thoughtMessages, parseThought, MAX_ITEMS, MAX_TAGS } from "./prompts";
+import { pickThinkers, pickTopic, pickThoughtAngle, type MemoryItem } from "./rotate";
 import { tierOf, sample, spread, rng, seenAfter, highlightThought, inSentences, latticeThought, bundledPick, bundledThought, type Source, type Seen, type Tier, type Say, type Cand } from "./pick";
-import type { BundledThought, Thought } from "./data";
+import type { BundledThought, Prefs, Thought } from "./data";
 
 export interface Today { thought: Thought; tier: Tier; lang: string }
 export interface TodayDeps {
   load: () => Promise<Source>; bundled: () => Promise<BundledThought[]>; say: Say; lang: string;
   ai?: { route: Route; key: string } | null; recent?: string[]; now?: number;
+  prefs?: Prefs; memory?: MemoryItem[];
   paragraph?: (c: Cand) => Promise<string | undefined>; // the page a highlight sits in, to show it in its whole sentence
   fetch?: typeof fetch; timeoutMs?: number;
   fresh?: boolean;
@@ -50,7 +52,13 @@ async function viaModel(d: TodayDeps, src: Source, seen: Seen, day: string, now:
   if (!d.ai) return null;
   const items = spread(sample(src.items, seen, MAX_ITEMS, now, rand));
   const tags = [...new Set(src.books.flatMap(b => b.tags))].sort((a, b) => rand() - 0.5 || (a < b ? -1 : 1)).slice(0, MAX_TAGS);
-  const msgs = thoughtMessages(items, tags, d.recent ?? [], d.lang);
+  const seed = d.fresh ? `${day}:${now}` : day;
+  const people = d.prefs?.people?.length ? pickThinkers(d.prefs.people, d.memory ?? [], 2, now, `th:${seed}`) : undefined;
+  const topic = d.prefs?.topics?.length ? pickTopic(d.prefs.topics, d.memory ?? [], `th:${seed}`) : undefined;
+  const remList = d.prefs?.reminders ?? [];
+  const reminder = remList.length && (d.recent?.length ?? 0) % 7 === 6 ? remList[Math.floor(rand() * remList.length)] : undefined;
+  const angle = pickThoughtAngle(d.recent ?? [], seed);
+  const msgs = thoughtMessages(items, tags, d.recent ?? [], d.lang, { people, topic, reminder, angle });
   const need = estimate(msgs.reduce((n, m) => n + (typeof m.content === "string" ? m.content.length : 0), 0)) + THOUGHT_MAX_OUT;
   if (!room(loadSpend(), day, need)) return null;
   const ac = new AbortController(), timer = setTimeout(() => ac.abort(), d.timeoutMs ?? 12_000);

@@ -31,7 +31,7 @@ if (await p.locator(".sheet").count()) fail("the sheet stayed open"); if (!/\/(n
 
 // the page is closed while the link is fetched
 hold = true; await add.click(); await box.fill("essays.example/three"); await p.getByRole("button", { name: "Save link" }).click(); await p.waitForTimeout(800);
-await p.close(); hold = false; p = await ctx.newPage(); p.on("pageerror", e => errors.push(String(e))); await p.goto(BASE + "/"); await until("Essay one|Essay three|Essay two|Meditations", "a link whose page was closed");
+await p.close(); hold = false; p = await ctx.newPage(); p.on("pageerror", e => errors.push(String(e))); await p.goto(BASE + "/"); await until("Essay one|Essay three|Essay two|Meditations", "a link whose page was closed"); await p.waitForTimeout(1000); // the link leaves the waiting list just after its item is there
 
 // files, from the same place
 await p.goto(BASE + "/"); await p.getByRole("button", { name: "Add", exact: true }).click();
@@ -42,7 +42,7 @@ if (!chooser?.setFiles) fail("no file chooser"); else { await chooser.setFiles("
 // room for it, and the same paper by its other addresses is not a second item
 let paper = false; const paste = async l => { await p.goto(BASE + "/"); await p.getByRole("button", { name: "Add", exact: true }).click(); await p.locator(".sheet textarea").fill(l); await p.getByRole("button", { name: /^Save / }).click(); };
 await ctx.route("https://arxiv.org/**", r => !/\/pdf\//.test(r.request().url()) ? r.fulfill({ status: 200, contentType: "text/html", body: essay("summary") }) : paper ? r.fulfill({ status: 200, contentType: "application/pdf", body: readFileSync(new URL("../tests/fixtures/ledger.pdf", import.meta.url)) }) : r.fulfill({ status: 404, body: "" }));
-await paste("https://arxiv.org/abs/2310.03744"); await p.waitForURL(/\/book\//, { timeout: 15000 }).catch(() => fail("a paper with no PDF is not saved as its page")); if (!/Essay summary/.test(await shelf())) fail("a paper with no PDF is not saved as its page");
+await paste("https://arxiv.org/abs/2310.03744"); await p.waitForURL(/\/book\//, { timeout: 15000 }).catch(() => fail("a paper with no PDF is not saved as its page")); for (let i = 0; i < 20 && !/Essay summary/.test(await shelf()); i++) await p.waitForTimeout(100); /* the list is written just after the page opens */ if (!/Essay summary/.test(await shelf())) fail(`the page of a paper with no PDF is not in the library: ${await shelf()}`);
 paper = true; const had = (await shelf()).split("|").length;
 await paste("https://www.arxiv.org/pdf/2310.03744"); await p.locator(".pdfpage").first().waitFor({ timeout: 15000 }).catch(() => fail("an arXiv link did not open as the paper"));
 if (/Essay summary/.test(await shelf())) fail(`the summary saved before stays beside the paper: ${await shelf()}`);

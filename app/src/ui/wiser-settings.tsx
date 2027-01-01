@@ -1,19 +1,23 @@
 // Settings > Thoughts and lessons: the card, the reminder, and what shapes a lesson (people, tone, length, topics, and
 // for advanced readers the prompt template). Saved as one "wiser" op, so it follows the reader to every device.
 import { Icon, ICON } from "./icons";
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { library, use, toast } from "./state";
-import { readAll, putPrefs, DEFAULT_PREFS, TONES, LENGTHS, type Prefs } from "../wiser/data";
+import { readAll, putPrefs, DEFAULT_PREFS, TONES, LENGTHS, LENSES, STARTER_REMINDERS, type Prefs, type Lens } from "../wiser/data";
 import { DEFAULT_TEMPLATE, SLOTS } from "../wiser/prompts";
 import { thinkerOf } from "../core/subjects";
+import { readDoc } from "../core/docs";
+import { allModels, asTies, splitKey } from "../core/tree";
 import * as notify from "../wiser/notify";
-import { t } from "../core/i18n";
+import { t, lang } from "../core/i18n";
 
 export function WiserSettings() {
   const bs = use(library);
+  const L = lang === "es" ? "es" : "en";
   const [p, setP] = useState<Prefs>(DEFAULT_PREFS);
   const [ready, setReady] = useState(false);
   const [name, setName] = useState("");
+  const [remText, setRemText] = useState("");
   const [topicsText, setTopicsText] = useState("");
   const [tplText, setTplText] = useState(DEFAULT_TEMPLATE);
   const [showAllPeople, setShowAllPeople] = useState(false);
@@ -92,7 +96,54 @@ export function WiserSettings() {
     return out;
   })();
   const visiblePeople = showAllPeople || p.people.length <= 8 ? p.people : p.people.slice(-8);
-  const toneLabel = { plain: t("wiser.set.tonePlain"), warm: t("wiser.set.toneWarm"), blunt: t("wiser.set.toneBlunt") }, lenLabel = { short: t("wiser.set.short"), medium: t("wiser.set.medium"), long: t("wiser.set.long") };
+  const reminders = p.reminders ?? [];
+  const addReminder = (raw: string) => {
+    const clean = raw.replace(/\s+/g, " ").trim().slice(0, 240);
+    if (!clean) return;
+    if (reminders.some(x => normPerson(x) === normPerson(clean))) {
+      setRemText("");
+      return;
+    }
+    save({ reminders: [...reminders, clean] });
+    setRemText("");
+  };
+  const remSuggestions = useMemo(() => {
+    const have = new Set(reminders.map(normPerson));
+    const out: string[] = [];
+    // Offer the reader's own active Ideas mental models first, then universal starters.
+    const counts = new Map<string, number>();
+    for (const [k, tie] of Object.entries(asTies(readDoc("ties")))) {
+      if (tie.s === "rejected") continue;
+      const { model } = splitKey(k);
+      counts.set(model, (counts.get(model) ?? 0) + 1);
+    }
+    const ranked = allModels(L)
+      .filter(m => (counts.get(m.id) ?? 0) > 0)
+      .sort((a, b) => (counts.get(b.id) ?? 0) - (counts.get(a.id) ?? 0));
+    for (const m of ranked) {
+      const text = `${m.name}: ${m.line}`.slice(0, 240);
+      const k = normPerson(text);
+      if (have.has(k)) continue;
+      have.add(k);
+      out.push(text);
+      if (out.length >= 4) break;
+    }
+    for (const s of STARTER_REMINDERS[L] ?? STARTER_REMINDERS.en) {
+      const k = normPerson(s);
+      if (have.has(k)) continue;
+      have.add(k);
+      out.push(s);
+    }
+    return out;
+  }, [reminders, L]);
+  const toneLabel = { plain: t("wiser.set.tonePlain"), warm: t("wiser.set.toneWarm"), blunt: t("wiser.set.toneBlunt") };
+  const lenLabel = { short: t("wiser.set.short"), medium: t("wiser.set.medium"), long: t("wiser.set.long") };
+  const lensLabel: Record<Lens, string> = {
+    auto: t("wiser.set.lensAuto"),
+    mechanism: t("wiser.set.lensMechanism"),
+    ground: t("wiser.set.lensGround"),
+    truth: t("wiser.set.lensTruth"),
+  };
   async function toggleNotify(v: boolean) {
     if (!v) { notify.disable(); setOn(false); setMsg(""); return; }
     const r = await notify.enable(time); setOn(r === "on"); setMsg(r === "denied" ? t("wiser.set.notifyDenied") : r === "unsupported" ? t("wiser.set.notifyNo") : "");
@@ -128,11 +179,42 @@ export function WiserSettings() {
           <label class="row">{t("wiser.set.tone")} <select value={p.tone} onChange={e => save({ tone: (e.target as HTMLSelectElement).value as Prefs["tone"] })}>{TONES.map(x => <option key={x} value={x}>{toneLabel[x]}</option>)}</select></label>
           <label class="row">{t("wiser.set.length")} <select value={p.length} onChange={e => save({ length: (e.target as HTMLSelectElement).value as Prefs["length"] })}>{LENGTHS.map(x => <option key={x} value={x}>{lenLabel[x]}</option>)}</select></label>
         </div>
+        <div class="row" style="margin-top:8px">
+          <label class="row">{t("wiser.set.lens")} <select value={p.lens ?? "auto"} onChange={e => save({ lens: (e.target as HTMLSelectElement).value as Lens })}>{LENSES.map(x => <option key={x} value={x}>{lensLabel[x]}</option>)}</select></label>
+        </div>
         <label class="field">{t("wiser.set.topics")}<input type="text" value={topicsText} onInput={e => {
           const raw = (e.target as HTMLInputElement).value;
           setTopicsText(raw);
           saveLater({ topics: raw.split(",").map(s => s.trim()).filter(Boolean).slice(0, 500) });
         }} onBlur={flushPending} /></label>
+        <div class="wrem">
+          <h3 style="margin:12px 0 4px">{t("wiser.set.reminders")}{reminders.length > 0 ? <span class="muted small"> ({reminders.length})</span> : null}</h3>
+          <p class="muted small" style="margin:0 0 8px">{t("wiser.set.remindersBody")}</p>
+          {reminders.length > 0 && (
+            <ul class="wrem-list">
+              {reminders.map(r => (
+                <li key={r} class="wrem-item">
+                  <span>{r}</span>
+                  <button type="button" class="icon" aria-label={t("wiser.set.remove", { name: r.slice(0, 32) })} onClick={() => save({ reminders: reminders.filter(y => y !== r) })}><Icon d={ICON.close} size={18} /></button>
+                </li>
+              ))}
+            </ul>
+          )}
+          <form class="row" onSubmit={e => { e.preventDefault(); addReminder(remText); }}>
+            <input type="text" value={remText} maxLength={240} placeholder={t("wiser.set.addReminder")} aria-label={t("wiser.set.addReminder")} onInput={e => setRemText((e.target as HTMLInputElement).value)} />
+            <button class="btn ghost" disabled={!remText.trim()}>{t("wiser.nuggetSave")}</button>
+          </form>
+          {remSuggestions.length > 0 && (
+            <>
+              <p class="muted small" style="margin:8px 0 0">{t("wiser.set.remindersSuggest")}</p>
+              <div class="strip" role="group" aria-label={t("wiser.set.remindersSuggest")}>
+                {remSuggestions.map(s => (
+                  <button type="button" class="chip" key={s} onClick={() => addReminder(s)}>+ {s.length > 52 ? s.slice(0, 51) + "…" : s}</button>
+                ))}
+              </div>
+            </>
+          )}
+        </div>
         <details class="wtemplate"><summary>{t("wiser.set.template")}</summary>
           <p class="muted small">{t("wiser.set.templateBody")} {SLOTS.map(s => `{${s}}`).join(" ")}</p>
           <textarea rows={8} spellcheck={false} aria-label={t("wiser.set.template")} value={tplText}

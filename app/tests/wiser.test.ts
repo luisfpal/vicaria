@@ -4,8 +4,9 @@ import { resetDb } from "../src/core/idb";
 import { allOps } from "../src/core/ops";
 import { weight, sample, rng, tierOf, bundledPick, latticeThought, highlightThought, seenAfter, spread, type Cand, type Source, type Seen } from "../src/wiser/pick";
 import { room, spent, estimate, DAY_TOKENS, dayOf } from "../src/wiser/budget";
-import { thoughtMessages, parseThought, lessonMessages, parseLesson, DEFAULT_TEMPLATE, BLUEPRINT, ITEM_CHARS, MAX_ITEMS } from "../src/wiser/prompts";
+import { thoughtMessages, parseThought, lessonMessages, parseLesson, DEFAULT_TEMPLATE, BLUEPRINT, ITEM_CHARS, MAX_ITEMS, MAX_RECENT_THOUGHTS } from "../src/wiser/prompts";
 import { foldThoughts, foldLessons, foldPrefs, searchLessons, memoryFor, putThought, putLesson, putPrefs, DEFAULT_PREFS, type Lesson } from "../src/wiser/data";
+import { pickThinkers, pickTopic, pickLens, pickReminder, pickThoughtAngle } from "../src/wiser/rotate";
 import { todayThought, cachedToday } from "../src/wiser/today";
 import { makeLesson, foldThread, needsSummary, chatMessages, saveThread, loadThread, LimitError, UnreadableError, THREAD_KEEP } from "../src/wiser/lesson";
 import { thoughts as bundledEn, lessons as lessonsEn } from "../src/wiser/bundled-en";
@@ -116,12 +117,13 @@ describe("caps", () => {
   });
   it("what goes to the model is a few clipped highlights, never a book", () => {
     const items = Array.from({ length: 40 }, (_, i) => C(String(i), { text: "long ".repeat(500), note: "n ".repeat(300) }));
-    const m = thoughtMessages(items, ["a", "b", "c", "d", "e", "f"], ["r1", "r2", "r3", "r4"], "en");
+    const recent = Array.from({ length: 14 }, (_, i) => `r${i + 1}`);
+    const m = thoughtMessages(items, ["a", "b", "c", "d", "e", "f"], recent, "en");
     const user = m[1].content as string;
     expect((user.match(/^\[\d+\]/gm) ?? []).length).toBe(MAX_ITEMS);
-    expect(user.length).toBeLessThan(MAX_ITEMS * (ITEM_CHARS + 260) + 700);
+    expect(user.length).toBeLessThan(MAX_ITEMS * (ITEM_CHARS + 260) + 1200);
     expect(user).not.toContain("f"); // five tags are cut to four: no "e", "f"
-    expect(user.match(/r\d/g)!.length).toBe(3);
+    expect(user.match(/\br\d+\b/g)!.length).toBe(MAX_RECENT_THOUGHTS);
     const l = lessonMessages({ prefs: DEFAULT_PREFS, lang: "en", library: [], memory: [], items });
     expect((l[1].content as string).length).toBeLessThan(MAX_ITEMS * (ITEM_CHARS + 260) + 300);
   });
@@ -189,7 +191,7 @@ describe("saved thoughts, lessons and memory (ops)", () => {
     expect(searchLessons(ls, "inversion").map(l => l.id)).toEqual(["b"]); expect(searchLessons(ls, "nobody")).toEqual([]);
     await putLesson({ ...ls[1], fav: true }); expect(foldLessons(await allOps()).find(l => l.id === "a")!.fav).toBe(true);
     await putLesson({ ...ls[1], gone: true }); expect(foldLessons(await allOps()).map(l => l.id)).toEqual(["b"]);
-    expect(memoryFor(foldLessons(await allOps()), 1)).toEqual([{ title: "Inversión", people: ["Jacobi"], models: ["inversion"], summary: "about time b" }]);
+    expect(memoryFor(foldLessons(await allOps()), 1)).toEqual([{ title: "Inversión", people: ["Jacobi"], models: ["inversion"], summary: "about time b", made: NOW }]);
   });
   it("preferences fold to the newest op and ignore junk", async () => {
     expect(foldPrefs(await allOps())).toEqual(DEFAULT_PREFS);
@@ -333,5 +335,78 @@ describe("a highlight reads as words and a thought as a sentence", () => {
     expect(inSentences("overcome all passion for boys; and", p)).toBe("I observed that he had overcome all passion for boys; and he considered himself no more than any other citizen.");
     expect(inSentences("not on this page", p)).toBe("not on this page");
     expect(inSentences("overcome", p, 40)).toBe("overcome");
+  });
+});
+
+describe("wiser rotation, lenses, and standing principles", () => {
+  it("prioritizes fresh thinkers and enforces a 2x/30d heavy-hitter cap across a large bench", () => {
+    const bench = Array.from({ length: 43 }, (_, i) => `Thinker ${i + 1}`);
+    const memory = [
+      { title: "L1", people: ["Thinker 1", "Thinker 2"], models: [], summary: "s", made: NOW - 2 * DAY },
+      { title: "L2", people: ["Thinker 1", "Thinker 3"], models: [], summary: "s", made: NOW - 5 * DAY },
+      { title: "L3", people: ["Thinker 2"], models: [], summary: "s", made: NOW - 8 * DAY },
+    ];
+    const picked = pickThinkers(bench, memory, 3, NOW, "rot-1");
+    expect(picked).toHaveLength(3);
+    // Thinker 1 hit the 2x/30d cap and Thinker 2 & 3 were seen recently, so all 3 picks must be fresh thinkers
+    expect(picked).not.toContain("Thinker 1");
+    expect(picked).not.toContain("Thinker 2");
+    expect(picked).not.toContain("Thinker 3");
+    // Over 20 lessons across a 43-thinker bench, no thinker repeats more than twice
+    const hist: { title: string; people: string[]; models: string[]; summary: string; made: number }[] = [];
+    const counts = new Map<string, number>();
+    for (let i = 0; i < 20; i++) {
+      const ps = pickThinkers(bench, hist, 2, NOW + i * DAY, `day-${i}`);
+      for (const p of ps) counts.set(p, (counts.get(p) ?? 0) + 1);
+      hist.unshift({ title: `L${i}`, people: ps, models: [], summary: "s", made: NOW + i * DAY });
+    }
+    expect(Math.max(...counts.values())).toBeLessThanOrEqual(2);
+    expect(counts.size).toBeGreaterThanOrEqual(30);
+  });
+
+  it("rotates topics, lenses, and standing principles without repeating", () => {
+    const topics = ["systems", "decision making", "design", "writing"];
+    const t1 = pickTopic(topics, [{ title: "Systems", people: [], models: [], summary: "about systems", made: NOW - DAY }], "t1");
+    expect(t1).not.toBe("systems");
+    expect(pickLens("ground", [], "s0")).toBe("ground");
+    const l1 = pickLens("auto", [], "s1");
+    const l2 = pickLens("auto", [{ title: "a", people: [], models: [], summary: "s", lens: l1 }], "s2");
+    const l3 = pickLens("auto", [
+      { title: "b", people: [], models: [], summary: "s", lens: l2 },
+      { title: "a", people: [], models: [], summary: "s", lens: l1 },
+    ], "s3");
+    expect(new Set([l1, l2, l3])).toEqual(new Set(["mechanism", "ground", "truth"]));
+    const rems = ["Ship before polishing.", "Remove before optimizing."];
+    // Surfaces every cadence (6th lesson, when memory has 5 items) and skips intermediate lessons
+    expect(pickReminder(rems, [], "r0")).toBeNull();
+    const five = Array.from({ length: 5 }, (_, i) => ({ title: `L${i}`, people: [], models: [], summary: "s" }));
+    expect(pickReminder(rems, five, "r5")).toBeTruthy();
+    expect(pickThoughtAngle([], "a1")).toBeTruthy();
+  });
+
+  it("thoughtMessages avoids the old decision-put-off cliché and injects rotated context", () => {
+    const m = thoughtMessages([C("1")], ["design"], ["old thought"], "en", {
+      people: ["Feynman", "Meadows"],
+      topic: "systems",
+      reminder: "Remove before optimizing.",
+      angle: "Name a hidden mechanism.",
+    });
+    const sys = m[0].content as string;
+    const usr = m[1].content as string;
+    expect(sys).not.toMatch(/decision put off|in under an hour/i);
+    expect(usr).toContain("Feynman, Meadows");
+    expect(usr).toContain("systems");
+    expect(usr).toContain("Remove before optimizing.");
+    expect(usr).toContain("Name a hidden mechanism.");
+  });
+
+  it("persists lens and reminders cleanly in prefs and rejects junk", () => {
+    const c = cleanPrefs({
+      lens: "ground",
+      reminders: ["Ship before polishing.", "ship before polishing.", "", "Remove before optimizing."],
+    });
+    expect(c.lens).toBe("ground");
+    expect(c.reminders).toEqual(["Ship before polishing.", "Remove before optimizing."]);
+    expect(cleanPrefs({ lens: "invalid" }).lens).toBe("auto");
   });
 });

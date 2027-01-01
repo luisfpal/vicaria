@@ -113,3 +113,31 @@ it("the stamp in a paper's margin is not one of its chapters", async () => {
   expect(doc.meta.title).toBe("The Large N Limit");
   expect(doc.toc.map(t => t.title)).toEqual(["The Large N Limit", "Black Holes"]);
 });
+
+it("marks running headers, footers, and numbered page counters as asides for Listen", async () => {
+  const { markAsides } = await import("../src/core/pdf");
+  const blk = (text: string, size: number, y0: number, y1: number) => ({
+    page: 0, items: [{ str: text, x: 40, y: y1, size, w: 400, asc: 0.8 }], text, x0: 40, y0, x1: 440, y1, aside: false as boolean | undefined,
+  });
+  const p1 = {
+    w: 612, h: 792, blocks: [
+      blk("Gumirov Brothers   Research Report", 10, 32, 44),
+      blk("As AI gets faster, this trap only gets sharper.", 12, 200, 214),
+      blk("▪ ▪ ▪  Gumirov Brothers · The Deslop System   02 / 15", 10, 742, 754),
+    ],
+  };
+  const p2 = {
+    w: 612, h: 792, blocks: [
+      blk("Gumirov Brothers   Research Report", 10, 34, 46),
+      blk("In the past, at least a few thousand dollars stood between you and a bad idea.", 12, 200, 214),
+      blk("▪ ▪ ▪  Gumirov Brothers · Chapter Two   03 / 15", 10, 744, 756),
+    ],
+  };
+  markAsides([p1, p2]);
+  expect(p1.blocks[0].aside).toBe(true);
+  expect(p1.blocks[1].aside).toBe(false);
+  expect(p1.blocks[2].aside).toBe(true);
+  expect(p2.blocks[0].aside).toBe(true);
+  expect(p2.blocks[1].aside).toBe(false);
+  expect(p2.blocks[2].aside).toBe(true);
+});

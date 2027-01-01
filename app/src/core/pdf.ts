@@ -76,13 +76,41 @@ function bodySize(blocks: Block[]): number {
   let half = by.reduce((n, x) => n + x[1], 0) / 2;
   return by.find(x => (half -= x[1]) <= 0)?.[0] ?? 0;
 }
-// What is on the page and is not its text: a stamp in the margin, a page number, the line repeated on every page, the
-// labels of a chart (in six papers no running text was under 0.72 of the body's size). The voice passes over these.
-function markAsides(pages: PdfPage[]) {
-  const body = bodySize(pages.flatMap(p => p.blocks)), seen = new Map<string, number>();
-  const size = (b: Block) => Math.max(...b.items.map(i => i.size)), spot = (b: Block, p: PdfPage) => `${b.text.replace(/\d+/g, "#")}@${Math.round(b.y0 / p.h * 50)}`;
-  for (const p of pages) for (const k of new Set(p.blocks.map(b => spot(b, p)))) seen.set(k, (seen.get(k) ?? 0) + 1);
-  for (const p of pages) for (const b of p.blocks) b.aside = !!b.items[0].side || !/\p{L}{2}/u.test(b.text) || size(b) < body * 0.72 || (seen.get(spot(b, p))! > 2 && size(b) < body * 1.15);
+// What is on the page and is not its text: a stamp in the margin, a page number, a running header or footer repeated
+// across pages (even when page numbers or section labels shift), or tiny chart labels (in six papers no running text
+// was under 0.72 of the body's size). The voice passes over these while the visual page stays untouched.
+const PAGE_COUNTER = /(?:^|\s)(?:page|pág\.?|p\.)\s*\d{1,4}(?:\s*(?:of|de|\/)\s*\d{1,4})?(?:\s|$)|\b\d{1,4}\s*\/\s*\d{1,4}\b/i;
+const CHROME_GLYPHS = /[\d▪▫■□●○•·◦▸▹‣⁃|\u2014\u2013-]+/g;
+const normChrome = (s: string) => s.replace(CHROME_GLYPHS, " ").replace(/\s+/g, " ").trim().toLowerCase();
+const chromePrefix = (s: string) => normChrome(s).split(" ").slice(0, 3).join(" ");
+export function markAsides(pages: PdfPage[]) {
+  const body = bodySize(pages.flatMap(p => p.blocks));
+  const seen = new Map<string, number>(), bandText = new Map<string, number>(), bandPrefix = new Map<string, number>();
+  const size = (b: Block) => Math.max(...b.items.map(i => i.size));
+  const spot = (b: Block, p: PdfPage) => `${normChrome(b.text)}@${Math.round(b.y0 / p.h * 20)}`;
+  const edgeOf = (b: Block, p: PdfPage) => b.y1 <= p.h * 0.12 ? "top" : b.y0 >= p.h * 0.88 ? "bot" : "";
+  for (const p of pages) {
+    for (const k of new Set(p.blocks.map(b => spot(b, p)))) seen.set(k, (seen.get(k) ?? 0) + 1);
+    const bt = new Set<string>(), bp = new Set<string>();
+    for (const b of p.blocks) {
+      const e = edgeOf(b, p); if (!e || b.text.length > 140) continue;
+      const n = normChrome(b.text), pre = chromePrefix(b.text);
+      if (n) bt.add(`${e}:${n}`);
+      if (pre.length >= 6) bp.add(`${e}:${pre}`);
+    }
+    for (const k of bt) bandText.set(k, (bandText.get(k) ?? 0) + 1);
+    for (const k of bp) bandPrefix.set(k, (bandPrefix.get(k) ?? 0) + 1);
+  }
+  for (const p of pages) for (const b of p.blocks) {
+    const sz = size(b), e = edgeOf(b, p), n = normChrome(b.text), pre = chromePrefix(b.text);
+    const shortEdge = !!e && b.text.length <= 140 && sz < body * 1.15;
+    const repeatedEdge = shortEdge && (
+      (n && (bandText.get(`${e}:${n}`) ?? 0) >= 2) ||
+      (pre.length >= 6 && (bandPrefix.get(`${e}:${pre}`) ?? 0) >= 2 && !/[.!?]$/.test(b.text.trim()))
+    );
+    const numberedEdge = shortEdge && PAGE_COUNTER.test(b.text) && !/[.!?]\s+\p{Lu}/u.test(b.text);
+    b.aside = !!b.items[0]?.side || !/\p{L}{2}/u.test(b.text) || sz < body * 0.72 || repeatedEdge || numberedEdge || (seen.get(spot(b, p))! > 2 && sz < body * 1.15);
+  }
 }
 
 // One page as html: the canvas PDF.js draws into, then each block as a box at its place holding its words.

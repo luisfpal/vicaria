@@ -62,7 +62,7 @@ const NOTE_MARK = /\[\s*\d{1,3}(?:\s*[,\u2013-]\s*\d{1,3})*\s*\]/g;
 export function speechText(text: string): string {
   return tidyPunctuation(text
     .replace(/https?:\/\/\S+/gi, " ")
-    .replace(/[↗→←]/g, " ")
+    .replace(/[↗→←▪▫■□●○◦▸▹‣⁃]+/g, " ")
     .replace(NOTE_MARK, " ")
     .replace(/\[\d{1,2}:\d{2}(?::\d{2})?\]/g, " ")
     .replace(/\s*\|\s*/g, ", ")
@@ -70,9 +70,48 @@ export function speechText(text: string): string {
     .replace(/(\p{Ll}{2}[.!?])(\p{Lu}\p{Ll})/gu, "$1 $2"));
 }
 
-// a saved article's source line ("waitbutwhy.com · Open original"): the old pattern forbade dots, so every domain
-// slipped through and was read aloud
-const SKIP_SPEECH_BLOCK = /^(?:https?:\/\/\S+|[^\n]{1,80}?\s*·\s*Open original\s*↗?)$/i;
+// a saved article's source line ("waitbutwhy.com · Open original"), standalone page numbers, or decorative dividers:
+// skipped so Listen flows like a human narrator rather than reading page chrome aloud.
+const SKIP_SPEECH_BLOCK = /^(?:https?:\/\/\S+|[^\n]{1,80}?\s*·\s*Open original\s*↗?|(?:page|pág\.?|p\.)\s*\d{1,4}(?:\s*(?:of|de|\/)\s*\d{1,4})?|[\-\u2013\u2014·•*▪▫■□\s]*\d{1,4}(?:\s*\/\s*\d{1,4})?[\-\u2013\u2014·•*▪▫■□\s]*|[*•·▪▫■□~\u2014\u2013\-\s]{2,})$/i;
+const PDF_PAGE_COUNTER = /(?:^|\s)(?:page|pág\.?|p\.)\s*\d{1,4}(?:\s*(?:of|de|\/)\s*\d{1,4})?(?:\s|$)|\b\d{1,4}\s*\/\s*\d{1,4}\b/i;
+const normPdfEdge = (s: string) => s.replace(/[\d▪▫■□●○•·◦▸▹‣⁃|\u2014\u2013-]+/g, " ").replace(/\s+/g, " ").trim().toLowerCase();
+const pdfEdgePrefix = (s: string) => normPdfEdge(s).split(" ").slice(0, 3).join(" ");
+
+// Runtime running-header / running-footer detector over rendered .pdfpage blocks so already-imported PDFs also
+// skip margin chrome (page counters, repeated report titles/authors) without requiring re-import.
+function pdfChromeBlocks(el: HTMLElement): Set<HTMLElement> {
+  const skip = new Set<HTMLElement>();
+  const pages = el.querySelectorAll?.<HTMLElement>(".pdfpage");
+  if (!pages || !pages.length) return skip;
+  const edgeText = new Map<string, number>(), edgePre = new Map<string, number>();
+  const meta: { b: HTMLElement; edge: string; text: string; norm: string; pre: string }[] = [];
+  for (const pg of pages) {
+    const bt = new Set<string>(), bp = new Set<string>();
+    for (const b of pg.querySelectorAll<HTMLElement>("[data-b]")) {
+      if (b.dataset.aside != null) continue;
+      const top = parseFloat(b.style.top || "");
+      const h = parseFloat(b.style.height || "0") || 0;
+      if (!Number.isFinite(top)) continue;
+      const edge = top + h <= 12 ? "top" : top >= 87 ? "bot" : "";
+      if (!edge) continue;
+      const text = (b.textContent || "").replace(/\s+/g, " ").trim();
+      if (!text || text.length > 140) continue;
+      const norm = normPdfEdge(text), pre = pdfEdgePrefix(text);
+      meta.push({ b, edge, text, norm, pre });
+      if (norm) bt.add(`${edge}:${norm}`);
+      if (pre.length >= 6) bp.add(`${edge}:${pre}`);
+    }
+    for (const k of bt) edgeText.set(k, (edgeText.get(k) ?? 0) + 1);
+    for (const k of bp) edgePre.set(k, (edgePre.get(k) ?? 0) + 1);
+  }
+  for (const m of meta) {
+    const repeated = (m.norm && (edgeText.get(`${m.edge}:${m.norm}`) ?? 0) >= 2)
+      || (m.pre.length >= 6 && (edgePre.get(`${m.edge}:${m.pre}`) ?? 0) >= 2 && !/[.!?]$/.test(m.text));
+    const numbered = PDF_PAGE_COUNTER.test(m.text) && !/[.!?]\s+\p{Lu}/u.test(m.text);
+    if (repeated || numbered) skip.add(m.b);
+  }
+  return skip;
+}
 
 // a saved post's "▶ Video · 2:30" link to a video the EPUB cannot hold: shown, never read aloud
 const VIDEO_LINK = /^▶ (?:Video|GIF)(?: · [\d:]+)?$/;
@@ -87,11 +126,13 @@ const BY: Record<string, string> = { en: "By", es: "Por", fr: "Par", de: "Von", 
 export function utterances(el: HTMLElement, fromBlock: number, lang: string, author = ""): Utt[] {
   const out: Utt[] = [];
   const byline = author.trim().toLowerCase(), paper = !!el.querySelector?.(".pdfpage, .pdfno");
+  const skipChrome = paper ? pdfChromeBlocks(el) : null;
   for (const b of el.querySelectorAll<HTMLElement>("[data-b]")) {
     const block = +b.dataset.b!; if (block < fromBlock || b.parentElement?.closest("[data-b]")) continue;
-    // the voice reads what the screen shows: a footnote's text waits, hidden, in its aside until the number is tapped
+    // the voice reads what the screen shows: skip footnotes, code, pagebreaks, headers/footers, and PDF running chrome
     if (b.tagName === "PRE" && isCode(b)) continue; // a program is looked at, not listened to
-    if (b.classList?.contains("src") || b.dataset.aside != null || b.closest("[hidden]")) continue;
+    if (b.closest?.('header, footer, [role="doc-pagebreak"]') || b.getAttribute?.("epub:type") === "pagebreak") continue;
+    if (b.classList?.contains("src") || b.dataset.aside != null || skipChrome?.has(b) || b.closest("[hidden]")) continue;
     const nodes: { node: Text; at: number }[] = [], sums: { el: Element; at: number; end: number; say: string }[] = []; let text = "";
     // a <br>, or a block inside the block (an inline subheading, a sidenote), adds no character of its own: without
     // a line break here "like.<br>The test" was read as "like.The test" and a subheading ran into its paragraph.

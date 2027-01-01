@@ -5,6 +5,7 @@ import { loadChat, saveChat, type Turn } from "../ai/ask";
 import { searchWeb, formatWebContext } from "../ai/web-rag";
 import { LESSON_MAX_OUT, SUMMARY_MAX_OUT, estimate, room, spent, loadSpend, saveSpend, dayOf } from "./budget";
 import { lessonMessages, parseLesson, LANG_NAME } from "./prompts";
+import { pickLens, pickReminder, pickThinkers, pickTopic } from "./rotate";
 import { sample, spread, rng, type Source } from "./pick";
 import { memoryFor, putLesson, type Lesson, type Prefs } from "./data";
 
@@ -17,24 +18,31 @@ export interface LessonDeps {
 const chars = (ms: Msg[]) => ms.reduce((n, m) => n + (typeof m.content === "string" ? m.content.length : 0), 0);
 
 export async function makeLesson(d: LessonDeps): Promise<Lesson> {
-  const now = d.now ?? Date.now(), day = dayOf(now), src = await d.load();
-  const items = spread(sample(src.items, {}, 4, now, rng(`lesson${now}`)));
-  // Enrich on-demand lessons with live ad-free web context (Wikipedia / DuckDuckGo) when online and not mocked
+  const now = d.now ?? Date.now(), day = dayOf(now), src = await d.load(), seed = `lesson:${day}:${now}`;
+  const items = spread(sample(src.items, {}, 4, now, rng(seed)));
+  const memory = memoryFor(d.lessons);
+  const lens = pickLens(d.prefs.lens, memory, seed);
+  const chosenPeople = d.people?.length
+    ? d.people
+    : pickThinkers(d.prefs.people, memory, lens === "truth" ? 3 : 2, now, seed);
+  const chosenTopic = d.topic?.trim() || pickTopic(d.prefs.topics, memory, seed) || undefined;
+  const reminder = d.topic?.trim() ? null : pickReminder(d.prefs.reminders ?? [], memory, seed);
+  // Enrich on-demand lessons with live ad-free web context (Wikipedia / DuckDuckGo) for THIS lesson's rotated thinkers/topic
   let webContext = "";
   if (!d.fetch) {
-    const query = [d.topic, ...(d.people?.length ? d.people : d.prefs.people.slice(0, 2)), ...(!d.topic ? d.prefs.topics.slice(0, 1) : [])].filter(Boolean).join(" ").trim();
+    const query = [chosenTopic, ...chosenPeople.slice(0, 2)].filter(Boolean).join(" ").trim();
     if (query) {
       const hits = await searchWeb(query, d.lang, 3).catch(() => []);
       webContext = formatWebContext(hits);
     }
   }
-  const msgs = lessonMessages({ prefs: d.prefs, lang: d.lang, library: src.books, memory: memoryFor(d.lessons), items, topic: d.topic, people: d.people, webContext });
+  const msgs = lessonMessages({ prefs: d.prefs, lang: d.lang, library: src.books, memory, items, topic: d.topic?.trim() || undefined, focusTopic: d.topic?.trim() ? undefined : chosenTopic, people: chosenPeople, webContext, lens, reminder });
   const need = estimate(chars(msgs)) + LESSON_MAX_OUT;
   if (!room(loadSpend(), day, need)) throw new LimitError();
   const r = await stream(d.ai.route, d.ai.key, msgs, { json: true, maxTokens: LESSON_MAX_OUT, signal: d.signal, fetch: d.fetch });
   saveSpend(spent(loadSpend(), day, r.usage ? r.usage.input + r.usage.output : need));
   const p = parseLesson(r.text); if (!p) throw new UnreadableError();
-  const lesson: Lesson = { id: `les-${now.toString(36)}${Math.floor(Math.random() * 1296).toString(36)}`, ...p, topics: d.topic ? [d.topic] : d.prefs.topics.slice(0, 4), lang: d.lang, src: "ai", made: now };
+  const lesson: Lesson = { id: `les-${now.toString(36)}${Math.floor(Math.random() * 1296).toString(36)}`, ...p, topics: chosenTopic ? [chosenTopic] : d.prefs.topics.slice(0, 4), lang: d.lang, src: "ai", lens, made: now };
   await putLesson(lesson);
   return lesson;
 }

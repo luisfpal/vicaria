@@ -716,6 +716,10 @@ button.cite:hover, button.cite:focus-visible { background: color-mix(in srgb, va
 .wprefs .wtemplate textarea { width: 100%; font: 13px/1.45 ui-monospace, monospace; }
 .wnotify { margin: 6px 0; }
 .wprefs .chip.on .icon { color: var(--paper); }
+.wrem-list { list-style: none; margin: 0 0 8px; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.wrem-item { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px 8px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface, var(--paper)); font-size: 14px; line-height: 1.4; }
+.wrem-item > span { flex: 1; min-width: 0; }
+.wrem-item > .icon { flex: none; color: var(--muted); }
 .revbox { margin: 18px 0; }
 .revhead { justify-content: space-between; align-items: baseline; margin-top: 18px; }
 .revhead h2 { margin: 0; }
@@ -881,9 +885,9 @@ input[type="range"] { accent-color: var(--ink); }
 .libchat-head > .row { flex: 0 0 auto; margin-left: auto; }
 .libchat-hist-btn, .libchat-mob-new { display: none; }
 .scope { position: relative; display: inline-flex; align-items: center; gap: 6px; } .scope span { max-width: 26ch; overflow: hidden; text-overflow: ellipsis; } .scope select { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; } .scope:has(select:focus-visible) { outline: 2px solid var(--accent); }
-.libchat-sources { padding: 12px 14px; border-bottom: 1px solid var(--line); background: var(--surface, var(--paper)); flex: 0 0 auto; max-height: 44vh; overflow-y: auto; }
-.libchat-src-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
-.libchat-src-chips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
+.libchat-src-sheet { display: flex; flex-direction: column; gap: 4px; }
+.libchat-src-sec { padding: 6px 14px 8px; }
+.libchat-src-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .libchat-lenses { display: flex; align-items: center; gap: 6px; padding: 7px 26px 7px 14px; border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: none; flex: 0 0 auto; -webkit-mask-image: linear-gradient(to right, #000 0%, #000 calc(100% - 22px), transparent 100%); mask-image: linear-gradient(to right, #000 0%, #000 calc(100% - 22px), transparent 100%); }
 .ico-inline { display: inline-flex; align-items: center; gap: 5px; }
 .ico-inline svg { flex: none; opacity: .85; }
@@ -936,7 +940,7 @@ input[type="range"] { accent-color: var(--ink); }
 @media (max-width: 859px) {
   .page.ideas.chat-mode { padding: 8px 8px calc(8px + var(--sab)); }
   .page.ideas.chat-mode > h1 { display: none; }
-  .libchat { height: calc(100dvh - var(--sat) - var(--sab) - 130px); min-height: 280px; border: 0; background: none; } .libchat-composer { border: 0; background: none; } .libchat-head { border: 0; }
+  .libchat { height: calc(100dvh - var(--sat) - var(--sab) - 130px - var(--dock, 0px)); min-height: 280px; border: 0; background: none; } .libchat-composer { border: 0; background: none; } .libchat-head { border: 0; }
   .libchat-main { border-radius: 12px; }
   .libchat-composer { border-radius: 0 0 12px 12px; padding: 8px 10px; }
   .libchat-rail { position: fixed; top: 0; left: 0; bottom: 0; z-index: 75; width: min(296px, 84vw); border-radius: 0; padding-top: var(--sat); padding-bottom: var(--sab); transform: translateX(-105%); visibility: hidden; transition: transform .2s ease, visibility .2s; }
@@ -944,7 +948,8 @@ input[type="range"] { accent-color: var(--ink); }
   .libchat-rail-close { display: grid; width: 32px; height: 32px; }
   .libchat-rail-scrim { display: block; position: fixed; inset: 0; z-index: 70; background: rgba(0,0,0,.45); }
   .libchat-hist-btn { display: inline-flex; }
-  .libchat-mob-new, .libchat-desk-act { display: none; }
+  .libchat-mob-new { display: inline-flex; align-items: center; justify-content: center; padding: 5px 8px; }
+  .libchat-desk-act { display: none; }
   .libchat-head { padding: 7px 10px; overflow: visible; gap: 6px; }
   .libchat-head .chip.small { padding: 5px 10px; font-size: 12.5px; }
   .libchat-head-left { min-width: 0; flex: 1 1 auto; overflow-x: auto; scrollbar-width: none; padding: 6px 4px 6px 0; }

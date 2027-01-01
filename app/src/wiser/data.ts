@@ -9,13 +9,30 @@ import { cleanTags } from "../core/tags";
 export type ThoughtSrc = "ai" | "mine" | "ideas" | "bundled";
 export type NuggetKind = "book" | "article" | "note" | "video" | "quote" | "image";
 export interface Thought { id: string; text: string; act?: string; by?: string; from?: string; book?: string; domain?: string; tags?: string[]; kind?: NuggetKind; img?: string; imgW?: number; imgH?: number; ocr?: "none" | "done"; src: ThoughtSrc; day: string; made: number; gone?: boolean }
-export interface Lesson { id: string; title: string; body: string; people: string[]; models: string[]; summary: string; topics: string[]; lang: string; src: "ai" | "bundled"; made: number; fav?: boolean; gone?: boolean }
+export interface Lesson { id: string; title: string; body: string; people: string[]; models: string[]; summary: string; topics: string[]; lang: string; src: "ai" | "bundled"; made: number; lens?: Exclude<Lens, "auto">; fav?: boolean; gone?: boolean }
 export const TONES = ["plain", "warm", "blunt"] as const;
 export const LENGTHS = ["short", "medium", "long"] as const;
+export const LENSES = ["auto", "mechanism", "ground", "truth"] as const;
 export type Tone = typeof TONES[number];
 export type Length = typeof LENGTHS[number];
-export interface Prefs { people: string[]; outside: boolean; tone: Tone; length: Length; topics: string[]; template: string }
-export const DEFAULT_PREFS: Prefs = { people: [], outside: true, tone: "plain", length: "medium", topics: [], template: "" };
+export type Lens = typeof LENSES[number];
+export interface Prefs { people: string[]; outside: boolean; tone: Tone; length: Length; topics: string[]; template: string; lens?: Lens; reminders?: string[] }
+export const DEFAULT_PREFS: Prefs = { people: [], outside: true, tone: "plain", length: "medium", topics: [], template: "", lens: "auto", reminders: [] };
+// Universal starter principles a reader can add with one tap in Settings (editable, never hardcoded onto anyone).
+export const STARTER_REMINDERS: Record<string, readonly string[]> = {
+  en: [
+    "Excellence is a repeated act, not a mood (Will Durant summarizing Aristotle).",
+    "Simplicity is subtraction: remove everything that does not serve the purpose (attributed to Leonardo).",
+    "Take a simple idea and take it seriously: follow one plain rule further than is comfortable (Charlie Munger).",
+    "Reality rewards mechanisms, not intentions: build a structure that makes the right move automatic.",
+  ],
+  es: [
+    "La excelencia es un acto repetido, no un estado de ánimo (Will Durant resumiendo a Aristóteles).",
+    "La simplicidad es sustracción: quita todo lo que no sirve al propósito (atribuido a Leonardo).",
+    "Toma una idea sencilla y llévala en serio más lejos de lo cómodo (Charlie Munger).",
+    "La realidad premia mecanismos, no intenciones: diseña una estructura que vuelva automático el paso correcto.",
+  ],
+};
 export interface BundledThought { id: string; by: string; work: string; text: string; act: string }
 export interface BundledLesson { id: string; title: string; people: string[]; models: string[]; summary: string; body: string }
 
@@ -43,8 +60,9 @@ export function cleanThought(v: Record<string, unknown>, t = 0): Thought | null 
 export function cleanLesson(v: Record<string, unknown>, t = 0): Lesson | null {
   const id = str(v.id, 80), title = str(v.title, 200), body = str(v.body, 8000);
   if (!id || !title || !body) return null;
+  const lens = v.lens === "mechanism" || v.lens === "ground" || v.lens === "truth" ? v.lens : undefined;
   return { id, title, body, people: strs(v.people, 8, 80), models: strs(v.models, 8, 80), summary: str(v.summary, 600), topics: strs(v.topics, 8, 60), lang: str(v.lang, 5) || "en",
-    src: v.src === "bundled" ? "bundled" : "ai", made: num(v.made, t), ...(v.fav === true ? { fav: true } : {}), ...(v.gone === true ? { gone: true } : {}) };
+    src: v.src === "bundled" ? "bundled" : "ai", made: num(v.made, t), ...(lens ? { lens } : {}), ...(v.fav === true ? { fav: true } : {}), ...(v.gone === true ? { gone: true } : {}) };
 }
 export function cleanPrefs(v: Record<string, unknown>): Prefs {
   const seen = new Set<string>();
@@ -54,8 +72,16 @@ export function cleanPrefs(v: Record<string, unknown>): Prefs {
     seen.add(k);
     return true;
   });
+  const seenRem = new Set<string>();
+  const reminders = strs(v.reminders, 40, 240).filter(rem => {
+    const k = fold(rem);
+    if (!k || seenRem.has(k)) return false;
+    seenRem.add(k);
+    return true;
+  });
   return { people, outside: v.outside !== false, tone: TONES.includes(v.tone as Tone) ? v.tone as Tone : "plain",
-    length: LENGTHS.includes(v.length as Length) ? v.length as Length : "medium", topics: strs(v.topics, 500, 60), template: str(v.template, 4000) };
+    length: LENGTHS.includes(v.length as Length) ? v.length as Length : "medium", topics: strs(v.topics, 500, 60), template: str(v.template, 4000),
+    lens: LENSES.includes(v.lens as Lens) ? v.lens as Lens : "auto", reminders };
 }
 
 // the newest op of each record id
@@ -76,8 +102,8 @@ export function searchLessons(ls: Lesson[], q: string): Lesson[] {
   return ls.filter(l => { const k = fold([l.title, l.summary, ...l.people, ...l.models, ...l.topics].join(" ")); return words.every(w => k.includes(w)); });
 }
 // what the next lesson must not repeat and may build on: the newest titles with their summaries
-export function memoryFor(ls: Lesson[], n = 12): { title: string; people: string[]; models: string[]; summary: string }[] {
-  return ls.slice(0, n).map(l => ({ title: l.title, people: l.people, models: l.models, summary: l.summary }));
+export function memoryFor(ls: Lesson[], n = 24): { title: string; people: string[]; models: string[]; summary: string; made?: number; lens?: Exclude<Lens, "auto"> }[] {
+  return ls.slice(0, n).map(l => ({ title: l.title, people: l.people, models: l.models, summary: l.summary, ...(l.made ? { made: l.made } : {}), ...(l.lens ? { lens: l.lens } : {}) }));
 }
 
 // ---- writers ----

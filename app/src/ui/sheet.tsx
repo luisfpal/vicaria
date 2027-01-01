@@ -1,6 +1,6 @@
 // A sheet: from the bottom edge on a phone, beside its button on a wide screen. Rows with a name, never a wall of
 // buttons. A tap outside, a drag down, Escape and the system's back all close it, and back closes only the sheet.
-import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
+import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import { render, type ComponentChildren } from "preact";
 import { t } from "../core/i18n";
 import { inTurn, stepBack } from "./state"; // not from core/step: the first load would carry it as a file of its own
@@ -44,7 +44,7 @@ export function useBackCloses(onClose: () => void, box: { current: HTMLElement |
     const k = open.indexOf(mine.current); if (k < 0) return;
     open.splice(k, 1); stepBack(after); leave.current();
   };
-  useEffect(() => {
+  useLayoutEffect(() => {
     const was = document.activeElement as HTMLElement | null, me = mine.current, el = box.current;
     inTurn(() => history.pushState({ ...(history.state ?? {}), vicSheet: true }, "", location.href)); open.push(me);
     if (!box.current?.contains(document.activeElement)) box.current?.focus({ preventScroll: true }); // a field that asked for it keeps it

@@ -2,6 +2,12 @@
 
 Notable changes for readers and contributors. Newest first. Versions follow `app/package.json`.
 
+## 1.4.2 (2027-01-01)
+
+- **Listen skips running headers, footers, and page numbers.** Both newly imported and already saved PDFs and EPUBs skip margin headers, footers, page counters, and decorative symbols when read aloud while leaving the visual pages untouched.
+- **Richer Daily Thoughts and Lessons in Wiser.** Thinkers and topics now rotate with a cap so large thinker lists stay fresh instead of repeating the same names. Lessons support continuous-prose styles (Rotate, Causal mechanism, Evening reset, Universal truth), and Settings lets you keep editable Standing principles that resurface periodically.
+- **Library Chat Sources opens as a floating sheet.** Tapping Sources in Ideas > Chat no longer crushes the conversation or pushes the composer behind the mini-player on phones. A compact + button in the phone header starts a new chat in one tap, and Back or Escape closes the sheet immediately.
+
 ## 1.4.1 (2026-12-30)
 
 - **Everything goes on from the exact moment it stopped.** A video, an episode, a book read aloud or a spoken answer used

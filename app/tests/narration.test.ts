@@ -3,14 +3,17 @@ import { describe, it, expect, vi, beforeAll } from "vitest";
 // A tiny stand-in for the DOM: just what utterances() touches, so the test runs in plain Node.
 class FText { nodeType = 3; parentElement: FEl | null = null; constructor(public data: string) {} }
 class FEl {
-  nodeType = 1; dataset: Record<string, string> = {}; parentElement: FEl | null = null; kids: (FEl | FText)[] = [];
+  nodeType = 1; dataset: Record<string, string> = {}; attrs: Record<string, string> = {}; style: Record<string, string> = {}; parentElement: FEl | null = null; kids: (FEl | FText)[] = [];
   constructor(public tagName: string, public cls = "", b?: number) { if (b !== undefined) this.dataset.b = String(b); }
   add(...k: (FEl | FText)[]) { for (const x of k) { x.parentElement = this; this.kids.push(x); } return this; }
+  get textContent(): string { return this.kids.map(k => (k instanceof FText ? k.data : k.textContent)).join(""); }
   closest(sel: string): FEl | null {
     const ok = (e: FEl) => sel.split(",").some(raw => {
       const p = raw.trim();
       if (p === "[data-b]") return e.dataset.b !== undefined;
       if (p === "[hidden]") return (e as unknown as { hidden?: boolean }).hidden === true;
+      if (p.includes('role="doc-pagebreak"')) return e.attrs.role === "doc-pagebreak";
+      if (p.includes('pagebreak')) return (e.attrs["epub:type"] ?? "").split(/\s+/).includes("pagebreak");
       const [tag, cls] = p.split(".");
       return (tag ? e.tagName.toLowerCase() === tag : true) && (cls ? e.cls.split(" ").includes(cls) : true);
     });
@@ -18,8 +21,19 @@ class FEl {
     return null;
   }
   all(): (FEl | FText)[] { return this.kids.flatMap(k => (k instanceof FEl ? [k, ...k.all()] : [k])); }
-  getAttribute(name: string) { return name === "data-say" ? this.dataset.say ?? null : null; }
-  querySelectorAll(sel: string) { return this.all().filter((k): k is FEl => k instanceof FEl && k.dataset.b !== undefined && sel === "[data-b]"); }
+  getAttribute(name: string) { return name === "data-say" ? this.dataset.say ?? null : this.attrs[name] ?? null; }
+  querySelectorAll(sel: string) {
+    if (sel === "[data-b]") return this.all().filter((k): k is FEl => k instanceof FEl && k.dataset.b !== undefined);
+    if (sel === ".pdfpage") return this.all().filter((k): k is FEl => k instanceof FEl && k.cls.split(" ").includes("pdfpage"));
+    return [];
+  }
+  querySelector(sel: string) {
+    for (const part of sel.split(",")) {
+      const hit = this.querySelectorAll(part.trim())[0];
+      if (hit) return hit;
+    }
+    return null;
+  }
 }
 const p = (b: number, ...k: (FEl | FText)[]) => new FEl("P", "", b).add(...k);
 const root = (...k: FEl[]) => new FEl("ARTICLE").add(...k);
@@ -51,6 +65,7 @@ describe("speechText", () => {
     expect(player.speechText("See [3, 4] and [5-7].")).toBe("See and.");
     expect(player.speechText("  Plain   prose \n here. ")).toBe("Plain prose here.");
     expect(player.speechText("An [aside] stays.")).toBe("An [aside] stays.");
+    expect(player.speechText("▪ ▪ ▪  Gumirov Brothers · The Deslop System")).toBe("Gumirov Brothers · The Deslop System");
   });
 });
 
@@ -156,6 +171,51 @@ describe("utterances", () => {
   it("can start from a later block", () => {
     const el = root(p(0, new FText("First block of text here.")), p(1, new FText("Second block of text here.")));
     expect(player.utterances(el as unknown as HTMLElement, 1, "en").map(x => x.block)).toEqual([1]);
+  });
+
+  it("skips runtime PDF running headers, footers, and page counters even without data-aside", () => {
+    const box = (b: number, top: string, text: string) => {
+      const el = new FEl("SPAN", "pdfline", b).add(new FText(text));
+      el.style = { top, height: "2%" };
+      return el;
+    };
+    const pg1 = new FEl("DIV", "pdfpage").add(
+      box(0, "3%", "Gumirov Brothers   Research Report"),
+      box(1, "24%", "First page body sentence about building crisp systems."),
+      box(2, "95%", "▪ ▪ ▪  Gumirov Brothers · The Deslop System   01 / 15"),
+    );
+    const pg2 = new FEl("DIV", "pdfpage").add(
+      box(3, "3.2%", "Gumirov Brothers   Research Report"),
+      box(4, "24%", "Second page body sentence continuing the argument."),
+      box(5, "95.1%", "▪ ▪ ▪  Gumirov Brothers · The Deslop System   02 / 15"),
+    );
+    const el = root(pg1, pg2);
+    const u = player.utterances(el as unknown as HTMLElement, 0, "en");
+    expect(u.map(x => x.speech)).toEqual([
+      "First page body sentence about building crisp systems.",
+      "Second page body sentence continuing the argument.",
+    ]);
+  });
+
+  it("skips EPUB header/footer chrome, page breaks, and standalone page numbers", () => {
+    const hdr = new FEl("HEADER").add(p(0, new FText("Running Chapter Title")));
+    const pb = new FEl("SPAN", "", 2).add(new FText("42"));
+    pb.attrs.role = "doc-pagebreak";
+    const ftr = new FEl("FOOTER").add(p(4, new FText("Copyright 2026")));
+    const el = root(
+      hdr,
+      p(1, new FText("Real prose starts here cleanly.")),
+      pb,
+      p(3, new FText("Page 2 of 15")),
+      p(5, new FText("▪ ▪ ▪")),
+      p(6, new FText("Real prose continues without interruption.")),
+      ftr,
+    );
+    const u = player.utterances(el as unknown as HTMLElement, 0, "en");
+    expect(u.map(x => x.speech)).toEqual([
+      "Real prose starts here cleanly.",
+      "Real prose continues without interruption.",
+    ]);
   });
 });
 
